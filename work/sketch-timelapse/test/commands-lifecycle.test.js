@@ -5,14 +5,15 @@ const {root,png,target}=require('./helpers');
 const {createSession,loadSession}=require('../src/session');
 
 function fixture(t){
- const values={},metadata={},alerts=[],exports=[],offers=[];
+ const values={},metadata={},alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null};
  let open=true,interval,captures=0;
  const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
  const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v,
   settingForKey:k=>values[k],setSettingForKey:(k,v)=>values[k]=v,
   documentSettingForKey:(_doc,k)=>metadata[k],setDocumentSettingForKey:(_doc,k,v)=>metadata[k]=v};
  const sketch={getDocuments:()=>open?[doc]:[],getSelectedDocument:()=>open?doc:null,fromNative:x=>x,
-  UI:{message(){},alert:(_title,message)=>alerts.push(message)}};
+  UI:{message(){},alert:(_title,message)=>alerts.push(message),INPUT_TYPE:{selection:'selection'},
+   getInputFromUser(message,options,callback){prompts.push({message,options});picker.answer===null?callback('cancelled'):callback(null,picker.answer(options));}}};
  const mocks={'sketch':sketch,'sketch/settings':settings,
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
   'timers':{setInterval:fn=>(interval=fn,1),clearInterval(){}},
@@ -23,10 +24,12 @@ function fixture(t){
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
-  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x}};
+  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x},
+  NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
+   runModal:()=>picker.folder?1:0,URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
  const commands=module.exports,session=createSession(root(t),target);
- return {commands,session,doc,values,metadata,alerts,exports,offers,
+ return {commands,session,doc,values,metadata,alerts,exports,offers,prompts,picker,
   async start(){assert.equal(commands.launch(session),true);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof interval,'function');},
   close(){open=false;commands.onCloseDocument({actionContext:{document:doc}});},
   reopen(){open=true;},
@@ -109,4 +112,24 @@ test('only artwork edits in the recorded document mark it as changed',async t=>{
  const before=Date.now();edit('pages[0].layers[0].layers[3].style.fills[0].color');
  assert.equal(f.values.lastArtworkChange.documentId,f.doc.id);assert.ok(f.values.lastArtworkChange.at>=before);
  f.close();await f.tick();
+});
+test('Start with nothing selected asks which artboard to record instead of refusing',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ const frame=(id,name)=>({id,name,isFrame:true,parent:page,frame:{width:3,height:3}});
+ page.layers=[frame('frame','Header'),frame('other','Footer')];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.commands.start();
+ assert.equal(f.prompts.length,1);assert.match(f.prompts[0].message,/which artboard/i);
+ assert.deepEqual(Array.from(f.prompts[0].options.possibleValues),['Footer  ·  3×3','Header  ·  3×3']);
+ assert.deepEqual(f.alerts,[],'cancelling the picker is silent');assert.equal(f.values.recorder,undefined);
+ f.picker.answer=options=>options.possibleValues[1];f.picker.folder=root(t);
+ f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);
+ const folder=fs.readdirSync(f.picker.folder).map(name=>path.join(f.picker.folder,name)).find(dir=>fs.existsSync(path.join(dir,'session.json')));
+ assert.equal(loadSession(folder).manifest.layerId,'frame');
+});
+test('Start explains when the document has no artboards at all',t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1',layers:[]};
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.commands.start();assert.equal(f.prompts.length,0);assert.match(f.alerts[0],/no artboards/i);
 });

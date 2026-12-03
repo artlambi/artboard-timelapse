@@ -100,7 +100,7 @@ exports.preview=guard(context=>{
  const state=String(context.state||'recording'),frames=Number(context.frames||5);
  pill.update({state,count:frames,name:'Preview'});
  const subs=win.contentView().subviews(),found=[];
- for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(0).title()):null});}}
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(2).stringValue()):null,pulse:String(v.className())==='NSGlassEffectView'?!!v.contentView().subviews().objectAtIndex(0).layer().animationForKey('pulse'):null});}}
  write({previewed:true,state,frames,found});
 });
 exports.unpreview=guard(()=>{

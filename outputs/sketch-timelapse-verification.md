@@ -1,4 +1,29 @@
-# Verification — Artboard Time-lapse 0.4.1
+# Verification — Artboard Time-lapse 0.4.2
+
+## Centred, pulsing dot and artboard picker — 0.4.2
+
+Built and checked on 3 December 2026. 65 automated tests pass. The installed plugin matches the delivered bundle.
+
+**Pill.** The dot sat low because it was an SF Symbol image inside the button's title layout.
+- **Centring:** the dot is now its own 8 pt layer, placed on the label's cap-height centre using the font's ascender and cap-height metrics. A test checks the centres line up to within 0.25 pt.
+- **Paused glyph:** the pause sign is drawn as two 3 pt bars at the same spot.
+- **Clicks:** a transparent button covers the whole pill and opens the menu.
+- **Pulse:** a Core Animation opacity animation (1 → 0.3, 0.9 s each way, ease-in-out) runs in the render server, so it adds no main-thread work. It isn't added when Reduce Motion is on, and it stops while paused.
+
+**Artboard picker.** Start / Continue and Start New Recording no longer refuse when nothing is selected.
+- **Picker:** they ask "Which artboard do you want to record?" using Sketch's standard input dialog.
+  - The list shows the current page first, in layer-list order, then other pages.
+  - Each artboard is listed with its size, plus its page when that isn't the current one. Duplicate names are numbered.
+  - The default is the first artboard touched by any partial selection.
+- **One artboard:** if the document has only one, it is used without asking.
+- **No artboards:** the alert says so.
+- **Cancel:** cancelling is silent.
+- **Tests:** they cover the list, the default, cancel, pick-then-record, and the no-artboards message.
+
+**Live checks.** The production pill code was previewed in the user's front window through the unshipped harness, then removed.
+- Recording: the dot is centred on the text. Two captures a moment apart show different dot opacity, and the harness confirmed the pulse animation is attached.
+- Paused: the bars are centred and there is no pulse.
+- **Not checked live:** the picker dialog itself. Showing it would have interrupted the user's open documents, so the user should try it.
 
 ## Glass toolbar pill — 0.4.1
 

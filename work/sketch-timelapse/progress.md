@@ -33,3 +33,6 @@ User reports: floating panel in the way; Sketch felt slower while recording. Liv
 
 ## 0.4.1 — glass toolbar pill (2026-12-03)
 User asked for the pill to use liquid glass at Sketch's own toolbar size. Inspection showed Sketch's groups are NSGlassEffectView: y 8, h 36, radius 18, regular style, 28 pt items inset 4, system 13 pt. The pill now uses NSGlassEffectView with those values (NSBox fallback before macOS 26), label-colour text, a 36 pt dot mode, and self-ignoring toolbar scan. 62 tests pass. Live preview in the user's window verified the Recording and Paused states. Dot mode, dark mode and the menu click were not checked live.
+
+## 0.4.2 — centred pulsing dot, artboard picker (2026-12-03)
+User reported the red dot sat off-centre, asked for a recording-light animation, and asked that starting with no artboard selected ask which artboard to record. The pill now draws the dot as its own layer, centred on the label's cap height, with a Core Animation pulse (skipped with Reduce Motion, stopped while paused). Start asks via Sketch's selection prompt, using one artboard automatically and staying silent on cancel. 65 tests pass. The pill was previewed live in both states; the picker dialog was not shown live.

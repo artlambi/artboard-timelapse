@@ -33,7 +33,7 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
 // window's accessibility tree. Clicking the capsule opens Pause/Finish/Folder.
 // Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
-const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,textPadding:10};
+const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,trail:14,pulse:0.9,dim:0.3};
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,COMPACT_WIDTH=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING}){
  if(!items.length)return full+2*pad<=width?{mode:'full',x:Math.round((width-full)/2)}:{mode:'hidden'};
@@ -77,12 +77,16 @@ function toolbarItems(window,ignore){
  walk(window.contentView(),0);
  return items;
 }
-function symbol(name,color,size){
- const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,null);
- const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(size,0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
- return image.imageWithSymbolConfiguration(config);
+// Pill layout in the glass view's bottom-up coordinates. The glyph is centred on the label's
+// cap height (not its line box), which is where the eye reads the middle of "Recording".
+function pillWidth(labelWidth){return Math.ceil(labelWidth)+PILL.lead+PILL.glyph+PILL.gap+PILL.trail;}
+function pillLayout({compact,labelWidth,labelHeight,ascender,capHeight}){
+ const h=PILL.height,g=PILL.glyph;
+ if(compact)return {width:h,glyph:{x:(h-g)/2,y:(h-g)/2},label:null};
+ const labelY=Math.round((h-labelHeight)/2),labelTop=h-labelY-labelHeight;
+ const capCentre=labelTop+ascender-capHeight/2,glyphY=Math.round((h-capCentre-g/2)*2)/2;
+ return {width:pillWidth(labelWidth),glyph:{x:PILL.lead,y:glyphY},label:{x:PILL.lead+g+PILL.gap,y:labelY,w:Math.ceil(labelWidth),h:labelHeight}};
 }
-function pillWidth(contentWidth){return Math.ceil(contentWidth)+2*PILL.textPadding+2*PILL.inset;}
 function pillContainer(){
  const rect=NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT),Glass=NSClassFromString('NSGlassEffectView');
  if(Glass){
@@ -96,16 +100,36 @@ function pillContainer(){
  box.setBorderColor(NSColor.separatorColor());box.setFillColor(NSColor.controlBackgroundColor());box.setContentViewMargins(NSMakeSize(0,0));
  return {view:box,content:box.contentView(),glass:false};
 }
+function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
+function recordingGlyphs(){
+ const g=PILL.glyph,dot=layerView(g,g),pause=layerView(g,g+1);
+ dot.layer().setCornerRadius(g/2);dot.layer().setBackgroundColor(NSColor.systemRedColor().CGColor());
+ for(const x of [0,5]){const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());pause.layer().addSublayer(bar);}
+ return {dot,pause};
+}
+function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
+// A slow breathing pulse, like a recording light. Core Animation runs it in the render server,
+// so it costs Sketch's main thread nothing. Skipped when Reduce Motion is on.
+function setPulse(view,on){
+ const layer=view.layer();if(!layer)return;
+ if(!on||reduceMotion()){layer.removeAnimationForKey('pulse');return;}
+ if(layer.animationForKey('pulse'))return;
+ const pulse=CABasicAnimation.animationWithKeyPath('opacity');
+ pulse.setFromValue(1);pulse.setToValue(PILL.dim);pulse.setDuration(PILL.pulse);pulse.setAutoreverses(true);pulse.setRepeatCount(Number.MAX_VALUE);
+ pulse.setTimingFunction(CAMediaTimingFunction.functionWithName('easeInEaseOut'));
+ layer.addAnimation_forKey(pulse,'pulse');
+}
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
- const container=pillContainer(),box=container.view;
+ const container=pillContainer(),box=container.view,content=container.content;
  box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
- const button=NSButton.alloc().initWithFrame(NSMakeRect(PILL.inset,PILL.inset,COMPACT_WIDTH-2*PILL.inset,PILL.item));
- button.setBordered(false);button.setImagePosition(2);button.setImageHugsTitle(true);button.setFont(NSFont.systemFontOfSize(PILL.font));
- // Sketch's toolbar items use full-strength label colour, not the dimmed default of a borderless button.
- if(button.setContentTintColor)button.setContentTintColor(NSColor.labelColor());
- container.content.addSubview(button);
- const dots={recording:symbol('circle.fill',NSColor.systemRedColor(),8),paused:symbol('pause.fill',NSColor.secondaryLabelColor(),10)};
- let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false;
+ const font=NSFont.systemFontOfSize(PILL.font),label=NSTextField.labelWithString('');
+ label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);
+ const glyphs=recordingGlyphs();
+ // A transparent button on top takes the click for the whole pill.
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
+ button.setBordered(false);button.setTitle('');button.setTransparent(true);
+ for(const view of [glyphs.dot,glyphs.pause,label,button])content.addSubview(view);
+ let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  button.setCOSJSTargetFunction(()=>{
   if(!status||closed)return;
@@ -119,21 +143,27 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-6),box);
  });
  function render(){
-  const paused=status.state==='paused',title=pillTitle(status);
-  button.setImage(paused?dots.paused:dots.recording);button.setTitle(' '+title);
+  const paused=status.state==='paused';
+  label.setStringValue(pillTitle(status));label.sizeToFit();
+  glyphs.dot.setHidden(paused);glyphs.pause.setHidden(!paused);setPulse(glyphs.dot,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
-  button.sizeToFit();fullWidth=pillWidth(Number(button.frame().size.width));
+  const size=label.frame().size;
+  metrics={labelWidth:Number(size.width),labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
+  fullWidth=pillWidth(metrics.labelWidth);
  }
  function place(window){
-  const content=window.contentView(),bounds=content.frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
+  const bounds=window.contentView().frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
   const spot=placePill({items,width:w,full:fullWidth});
   if(spot.mode==='hidden'){box.setHidden(true);return;}
-  const compact=spot.mode==='compact',pillW=compact?COMPACT_WIDTH:fullWidth;
-  button.setImagePosition(compact?1:2);
-  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,pillW,PILL_HEIGHT));
-  container.content.setFrame(NSMakeRect(0,0,pillW,PILL_HEIGHT));
-  button.setFrame(NSMakeRect(PILL.inset,PILL.inset,pillW-2*PILL.inset,PILL.item));box.setHidden(false);
+  const layout=pillLayout({...metrics,compact:spot.mode==='compact'}),g=PILL.glyph;
+  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
+  content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));
+  glyphs.dot.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y,g,g));
+  glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
+  label.setHidden(!layout.label);
+  if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
+  button.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));box.setHidden(false);
  }
  return {
   update(next){
@@ -141,7 +171,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
    if(textKey!==key){render();key=textKey;resized=true;}
-   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;}
+   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs.dot,status.state!=='paused');}
    const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
     const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
@@ -151,4 +181,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,PILL};
+module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL};

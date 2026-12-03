@@ -1,6 +1,6 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
-const {selectedTarget}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
+const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
 const {createSession,loadSession,setSessionState,bindDocument,id}=require('./session');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,KEY}=require('./control');
@@ -87,10 +87,28 @@ function startRecording(target,folder){
  if(busy()){report(Error('A time-lapse is already running. Close that document or Finish it first.'));return false;}
  try{const result=launch(createSession(folder,target));if(result)settings.setSettingForKey('captureRoot',folder);return result;}catch(e){report(e);return false;}
 }
+// Nothing usable selected: ask which artboard to record instead of refusing.
+// Returns null when the person cancels.
+function askForTarget(doc){
+ const choices=artboardChoices(doc);
+ if(!choices.length)throw Error('This document has no artboards yet. Add an artboard, then start recording.');
+ if(choices.length===1)return choices[0].target;
+ const labels=choices.map(choice=>choice.label),touched=touchedArtboard(doc);
+ const initial=(choices.find(choice=>choice.target.layerId===touched)||choices[0]).label;
+ let picked=null;
+ sketch.UI.getInputFromUser('Which artboard do you want to record?',{type:sketch.UI.INPUT_TYPE.selection,possibleValues:labels,initialValue:initial,
+  description:'Recording then follows your edits to same-sized artboards in this document.'},(error,value)=>{
+  if(error)return;const index=labels.indexOf(String(value));if(index>=0)picked=choices[index].target;
+ });
+ return picked;
+}
 function beginNew(doc,target,automatic=false){
  if(busy()||!getDocument(doc.id))return false;
  try{target=selectedTarget(doc);}catch(_){target=target||null;}
- if(!target){report(Error('Select one artboard or a layer inside it.'));return false;}
+ if(!target){
+  if(automatic)return false;
+  target=askForTarget(doc);if(!target)return false;
+ }
  let folder=automatic&&settings.settingForKey('captureRoot');
  if(!folder||!fs.existsSync(folder))folder=pickFolder('Choose where to save your time-lapses and frames.');
  if(!folder)return false;
@@ -102,10 +120,10 @@ function start(){
   const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');
   const session=savedFor(doc);
   if(session&&!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return;}
-  beginNew(doc,selectedTarget(doc));
+  beginNew(doc,null);
  }catch(e){report(e);}
 }
-function startNew(){try{const doc=sketch.getSelectedDocument();beginNew(doc,selectedTarget(doc));}catch(e){report(e);}}
+function startNew(){try{const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');beginNew(doc,null);}catch(e){report(e);}}
 function considerDocument(doc,event,target){
  if(!doc||busy()||settings.sessionVariable(seenKey(doc)))return;
  const record=recordFor(doc);let session=null;
@@ -169,7 +187,7 @@ function finish(){
 }
 function status(){
  const active=settings.sessionVariable(KEY);
- if(!active){sketch.UI.alert('Artboard Time-lapse','No active recording. Select an artboard and choose Start / Continue.');return;}
+ if(!active){sketch.UI.alert('Artboard Time-lapse','No active recording. Choose Start / Continue to record an artboard.');return;}
  sketch.UI.alert('Artboard Time-lapse',`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`);
 }
 function preferences(){

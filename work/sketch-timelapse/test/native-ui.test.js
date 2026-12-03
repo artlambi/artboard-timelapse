@@ -59,9 +59,16 @@ test('the pill menu offers the right controls for recording and paused states',(
  assert.equal(pillTitle({state:'recording',count:3}),'Recording · 3');assert.equal(pillTitle({state:'paused',count:3}),'Paused · 3');
 });
 test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',()=>{
- const {PILL,pillWidth}=fixture().ui;
+ const {PILL,pillWidth,pillLayout}=fixture().ui;
  // Measured from Sketch's own NSGlassEffectView tool groups: y 8, height 36, radius 18, 28 pt items inset by 4.
  assert.deepEqual([PILL.top,PILL.height,PILL.radius,PILL.inset,PILL.item,PILL.font],[8,36,18,4,28,13]);
  assert.equal(PILL.top+PILL.height,44);assert.equal(PILL.inset*2+PILL.item,PILL.height);
- assert.equal(pillWidth(90.2),91+2*10+2*4);
+ assert.equal(pillWidth(90.2),91+13+8+6+14);
+ // SF Pro 13 pt metrics as AppKit reports them: line box 16, ascender 12.38, cap height 9.14.
+ const full=pillLayout({compact:false,labelWidth:90.2,labelHeight:16,ascender:12.38,capHeight:9.14});
+ const labelTop=36-full.label.y-full.label.h,capCentre=labelTop+12.38-9.14/2,dotCentre=36-(full.glyph.y+PILL.glyph/2);
+ assert.ok(Math.abs(dotCentre-capCentre)<=0.25,`dot ${dotCentre} vs text ${capCentre}`);
+ assert.equal(full.label.y,10);assert.equal(full.glyph.x,13);assert.equal(full.label.x,13+8+6);
+ const dot=pillLayout({compact:true,labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
+ assert.deepEqual(JSON.parse(JSON.stringify(dot)),{width:36,glyph:{x:14,y:14},label:null});
 });

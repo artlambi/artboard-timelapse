@@ -1164,21 +1164,47 @@ var TimeLapse = (() => {
   // src/target.js
   var require_target = __commonJS({
     "src/target.js"(exports, module) {
+      function frameTarget(doc, layer) {
+        return { documentId: doc.id, layerId: layer.id, name: layer.name, width: layer.frame.width, height: layer.frame.height };
+      }
       function selectedTarget(doc) {
         if (!doc) throw Error("Open a Sketch document and select one artboard.");
         const targets = {};
         for (const selected of doc.selectedLayers.layers) {
-          let layer2 = selected;
-          while (layer2 && layer2.parent && layer2.parent.type !== "Page") layer2 = layer2.parent;
-          if (!layer2 || !layer2.parent || !layer2.isFrame) throw Error("Select one artboard or layers inside that artboard.");
-          targets[layer2.id] = layer2;
+          let layer = selected;
+          while (layer && layer.parent && layer.parent.type !== "Page") layer = layer.parent;
+          if (!layer || !layer.parent || !layer.isFrame) throw Error("Select one artboard or layers inside that artboard.");
+          targets[layer.id] = layer;
         }
         const ids = Object.keys(targets);
         if (ids.length !== 1) throw Error("Select one artboard or layers inside that artboard.");
-        const layer = targets[ids[0]];
-        return { documentId: doc.id, layerId: layer.id, name: layer.name, width: layer.frame.width, height: layer.frame.height };
+        return frameTarget(doc, targets[ids[0]]);
       }
-      module.exports = { selectedTarget };
+      function artboardChoices(doc) {
+        const current = doc.selectedPage, pages = (doc.pages || []).slice(), choices = [], seen = {};
+        const ordered = current ? [current].concat(pages.filter((page) => page.id !== current.id)) : pages;
+        for (const page of ordered) {
+          const layers = (page.layers || []).slice().reverse();
+          for (const layer of layers) {
+            if (!layer || !layer.isFrame || !layer.frame) continue;
+            let label = (layer.name || "Artboard") + "  \xB7  " + Math.round(layer.frame.width) + "\xD7" + Math.round(layer.frame.height);
+            if (current && page.id !== current.id) label += "  \xB7  " + (page.name || "Page");
+            seen[label] = (seen[label] || 0) + 1;
+            if (seen[label] > 1) label += " (" + seen[label] + ")";
+            choices.push({ label, target: frameTarget(doc, layer) });
+          }
+        }
+        return choices;
+      }
+      function touchedArtboard(doc) {
+        for (const selected of doc.selectedLayers && doc.selectedLayers.layers || []) {
+          let layer = selected;
+          while (layer && layer.parent && layer.parent.type !== "Page") layer = layer.parent;
+          if (layer && layer.isFrame && layer.parent) return layer.id;
+        }
+        return null;
+      }
+      module.exports = { selectedTarget, artboardChoices, touchedArtboard };
     }
   });
 
@@ -1753,7 +1779,7 @@ var TimeLapse = (() => {
         window.makeKeyAndOrderFront(null);
         return { close };
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, textPadding: 10 };
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, trail: 14, pulse: 0.9, dim: 0.3 };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var COMPACT_WIDTH = PILL.height;
@@ -1826,13 +1852,15 @@ var TimeLapse = (() => {
         walk(window.contentView(), 0);
         return items;
       }
-      function symbol(name, color, size) {
-        const image = NSImage.imageWithSystemSymbolName_accessibilityDescription(name, null);
-        const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(size, 0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
-        return image.imageWithSymbolConfiguration(config);
+      function pillWidth(labelWidth) {
+        return Math.ceil(labelWidth) + PILL.lead + PILL.glyph + PILL.gap + PILL.trail;
       }
-      function pillWidth(contentWidth) {
-        return Math.ceil(contentWidth) + 2 * PILL.textPadding + 2 * PILL.inset;
+      function pillLayout({ compact, labelWidth, labelHeight, ascender, capHeight }) {
+        const h = PILL.height, g = PILL.glyph;
+        if (compact) return { width: h, glyph: { x: (h - g) / 2, y: (h - g) / 2 }, label: null };
+        const labelY = Math.round((h - labelHeight) / 2), labelTop = h - labelY - labelHeight;
+        const capCentre = labelTop + ascender - capHeight / 2, glyphY = Math.round((h - capCentre - g / 2) * 2) / 2;
+        return { width: pillWidth(labelWidth), glyph: { x: PILL.lead, y: glyphY }, label: { x: PILL.lead + g + PILL.gap, y: labelY, w: Math.ceil(labelWidth), h: labelHeight } };
       }
       function pillContainer() {
         const rect = NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT), Glass = NSClassFromString("NSGlassEffectView");
@@ -1852,19 +1880,63 @@ var TimeLapse = (() => {
         box.setContentViewMargins(NSMakeSize(0, 0));
         return { view: box, content: box.contentView(), glass: false };
       }
+      function layerView(w, h) {
+        const view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, w, h));
+        view.setWantsLayer(true);
+        return view;
+      }
+      function recordingGlyphs() {
+        const g = PILL.glyph, dot = layerView(g, g), pause = layerView(g, g + 1);
+        dot.layer().setCornerRadius(g / 2);
+        dot.layer().setBackgroundColor(NSColor.systemRedColor().CGColor());
+        for (const x of [0, 5]) {
+          const bar = CALayer.layer();
+          bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
+          bar.setCornerRadius(1);
+          bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());
+          pause.layer().addSublayer(bar);
+        }
+        return { dot, pause };
+      }
+      function reduceMotion() {
+        try {
+          return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        } catch (_) {
+          return false;
+        }
+      }
+      function setPulse(view, on) {
+        const layer = view.layer();
+        if (!layer) return;
+        if (!on || reduceMotion()) {
+          layer.removeAnimationForKey("pulse");
+          return;
+        }
+        if (layer.animationForKey("pulse")) return;
+        const pulse = CABasicAnimation.animationWithKeyPath("opacity");
+        pulse.setFromValue(1);
+        pulse.setToValue(PILL.dim);
+        pulse.setDuration(PILL.pulse);
+        pulse.setAutoreverses(true);
+        pulse.setRepeatCount(Number.MAX_VALUE);
+        pulse.setTimingFunction(CAMediaTimingFunction.functionWithName("easeInEaseOut"));
+        layer.addAnimation_forKey(pulse, "pulse");
+      }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
-        const container = pillContainer(), box = container.view;
+        const container = pillContainer(), box = container.view, content = container.content;
         box.setIdentifier("timelapse-indicator");
         box.setAutoresizingMask(1 | 4 | 8);
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(PILL.inset, PILL.inset, COMPACT_WIDTH - 2 * PILL.inset, PILL.item));
+        const font = NSFont.systemFontOfSize(PILL.font), label2 = NSTextField.labelWithString("");
+        label2.setFont(font);
+        label2.setTextColor(NSColor.labelColor());
+        label2.setLineBreakMode(4);
+        const glyphs = recordingGlyphs();
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
         button2.setBordered(false);
-        button2.setImagePosition(2);
-        button2.setImageHugsTitle(true);
-        button2.setFont(NSFont.systemFontOfSize(PILL.font));
-        if (button2.setContentTintColor) button2.setContentTintColor(NSColor.labelColor());
-        container.content.addSubview(button2);
-        const dots = { recording: symbol("circle.fill", NSColor.systemRedColor(), 8), paused: symbol("pause.fill", NSColor.secondaryLabelColor(), 10) };
-        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false;
+        button2.setTitle("");
+        button2.setTransparent(true);
+        for (const view of [glyphs.dot, glyphs.pause, label2, button2]) content.addSubview(view);
+        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null;
         function run(action) {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
@@ -1890,26 +1962,33 @@ var TimeLapse = (() => {
           menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -6), box);
         });
         function render() {
-          const paused = status.state === "paused", title = pillTitle(status);
-          button2.setImage(paused ? dots.paused : dots.recording);
-          button2.setTitle(" " + title);
+          const paused = status.state === "paused";
+          label2.setStringValue(pillTitle(status));
+          label2.sizeToFit();
+          glyphs.dot.setHidden(paused);
+          glyphs.pause.setHidden(!paused);
+          setPulse(glyphs.dot, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
-          button2.sizeToFit();
-          fullWidth = pillWidth(Number(button2.frame().size.width));
+          const size = label2.frame().size;
+          metrics = { labelWidth: Number(size.width), labelHeight: Number(size.height), ascender: Number(font.ascender()), capHeight: Number(font.capHeight()) };
+          fullWidth = pillWidth(metrics.labelWidth);
         }
         function place(window) {
-          const content = window.contentView(), bounds = content.frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
+          const bounds = window.contentView().frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
           const spot = placePill({ items, width: w, full: fullWidth });
           if (spot.mode === "hidden") {
             box.setHidden(true);
             return;
           }
-          const compact = spot.mode === "compact", pillW = compact ? COMPACT_WIDTH : fullWidth;
-          button2.setImagePosition(compact ? 1 : 2);
-          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, pillW, PILL_HEIGHT));
-          container.content.setFrame(NSMakeRect(0, 0, pillW, PILL_HEIGHT));
-          button2.setFrame(NSMakeRect(PILL.inset, PILL.inset, pillW - 2 * PILL.inset, PILL.item));
+          const layout = pillLayout({ ...metrics, compact: spot.mode === "compact" }), g = PILL.glyph;
+          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
+          content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
+          glyphs.dot.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y, g, g));
+          glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
+          label2.setHidden(!layout.label);
+          if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
+          button2.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
           box.setHidden(false);
         }
         return {
@@ -1929,6 +2008,7 @@ var TimeLapse = (() => {
               box.removeFromSuperview();
               window.contentView().addSubview_positioned_relativeTo(box, 1, null);
               scannedAt = -Infinity;
+              setPulse(glyphs.dot, status.state !== "paused");
             }
             const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
             if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
@@ -1946,7 +2026,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, PILL };
+      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL };
     }
   });
 
@@ -1959,7 +2039,7 @@ var TimeLapse = (() => {
       var timers = __require("timers");
       var fs = require_sketch_io();
       var { spawn } = require_child_process();
-      var { selectedTarget } = require_target();
+      var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange } = require_follow();
       var { createSession, loadSession, setSessionState, bindDocument, id } = require_session();
       var { createRecorder } = require_recorder();
@@ -2180,6 +2260,25 @@ var TimeLapse = (() => {
           return false;
         }
       }
+      function askForTarget(doc) {
+        const choices = artboardChoices(doc);
+        if (!choices.length) throw Error("This document has no artboards yet. Add an artboard, then start recording.");
+        if (choices.length === 1) return choices[0].target;
+        const labels = choices.map((choice) => choice.label), touched = touchedArtboard(doc);
+        const initial = (choices.find((choice) => choice.target.layerId === touched) || choices[0]).label;
+        let picked = null;
+        sketch.UI.getInputFromUser("Which artboard do you want to record?", {
+          type: sketch.UI.INPUT_TYPE.selection,
+          possibleValues: labels,
+          initialValue: initial,
+          description: "Recording then follows your edits to same-sized artboards in this document."
+        }, (error, value) => {
+          if (error) return;
+          const index = labels.indexOf(String(value));
+          if (index >= 0) picked = choices[index].target;
+        });
+        return picked;
+      }
       function beginNew(doc, target, automatic = false) {
         if (busy() || !getDocument(doc.id)) return false;
         try {
@@ -2188,8 +2287,9 @@ var TimeLapse = (() => {
           target = target || null;
         }
         if (!target) {
-          report(Error("Select one artboard or a layer inside it."));
-          return false;
+          if (automatic) return false;
+          target = askForTarget(doc);
+          if (!target) return false;
         }
         let folder = automatic && settings.settingForKey("captureRoot");
         if (!folder || !fs.existsSync(folder)) folder = pickFolder("Choose where to save your time-lapses and frames.");
@@ -2206,7 +2306,7 @@ var TimeLapse = (() => {
             launch(session, true);
             return;
           }
-          beginNew(doc, selectedTarget(doc));
+          beginNew(doc, null);
         } catch (e) {
           report(e);
         }
@@ -2214,7 +2314,8 @@ var TimeLapse = (() => {
       function startNew() {
         try {
           const doc = sketch.getSelectedDocument();
-          beginNew(doc, selectedTarget(doc));
+          if (!doc) throw Error("Open a document first.");
+          beginNew(doc, null);
         } catch (e) {
           report(e);
         }
@@ -2345,7 +2446,7 @@ var TimeLapse = (() => {
       function status() {
         const active = settings.sessionVariable(KEY);
         if (!active) {
-          sketch.UI.alert("Artboard Time-lapse", "No active recording. Select an artboard and choose Start / Continue.");
+          sketch.UI.alert("Artboard Time-lapse", "No active recording. Choose Start / Continue to record an artboard.");
           return;
         }
         sketch.UI.alert("Artboard Time-lapse", `${active.name || "Artboard"}
