@@ -1753,9 +1753,10 @@ var TimeLapse = (() => {
         window.makeKeyAndOrderFront(null);
         return { close };
       }
-      var PILL_TOP = 11;
-      var PILL_HEIGHT = 30;
-      var COMPACT_WIDTH = 30;
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, textPadding: 10 };
+      var PILL_TOP = PILL.top;
+      var PILL_HEIGHT = PILL.height;
+      var COMPACT_WIDTH = PILL.height;
       var ROW_BOTTOM = 52;
       var LEFT_RESERVED = 90;
       var RIGHT_RESERVED = 8;
@@ -1811,7 +1812,7 @@ var TimeLapse = (() => {
           }
           const x = Number(rect.origin.x) - originX, y = top - (Number(rect.origin.y) + Number(rect.size.height)), w = Number(rect.size.width), h = Number(rect.size.height);
           if (depth > 0 && (y >= ROW_BOTTOM || y + h <= 0)) return;
-          if (depth > 0 && w > 0 && w < 700 && h >= 12 && y + h <= ROW_BOTTOM + 4 && !(ignore && Math.abs(x - ignore.x) < 2 && Math.abs(w - ignore.w) < 2)) items.push({ x, w });
+          if (depth > 0 && w > 0 && w < 700 && h >= 12 && y + h <= ROW_BOTTOM + 4 && !(ignore && x >= ignore.x - 2 && x + w <= ignore.x + ignore.w + 2)) items.push({ x, w });
           if (depth > 10) return;
           let children;
           try {
@@ -1830,25 +1831,39 @@ var TimeLapse = (() => {
         const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(size, 0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
         return image.imageWithSymbolConfiguration(config);
       }
-      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
-        const box = NSBox.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
+      function pillWidth(contentWidth) {
+        return Math.ceil(contentWidth) + 2 * PILL.textPadding + 2 * PILL.inset;
+      }
+      function pillContainer() {
+        const rect = NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT), Glass = NSClassFromString("NSGlassEffectView");
+        if (Glass) {
+          const glass = Glass.alloc().initWithFrame(rect), content = NSView.alloc().initWithFrame(rect);
+          glass.setCornerRadius(PILL.radius);
+          glass.setContentView(content);
+          return { view: glass, content, glass: true };
+        }
+        const box = NSBox.alloc().initWithFrame(rect);
         box.setBoxType(4);
         box.setTitlePosition(0);
         box.setBorderWidth(1);
-        box.setCornerRadius(PILL_HEIGHT / 2);
+        box.setCornerRadius(PILL.radius);
         box.setBorderColor(NSColor.separatorColor());
         box.setFillColor(NSColor.controlBackgroundColor());
         box.setContentViewMargins(NSMakeSize(0, 0));
+        return { view: box, content: box.contentView(), glass: false };
+      }
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
+        const container = pillContainer(), box = container.view;
         box.setIdentifier("timelapse-indicator");
         box.setAutoresizingMask(1 | 4 | 8);
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(PILL.inset, PILL.inset, COMPACT_WIDTH - 2 * PILL.inset, PILL.item));
         button2.setBordered(false);
         button2.setImagePosition(2);
         button2.setImageHugsTitle(true);
-        button2.setFont(NSFont.systemFontOfSize_weight(12, 0.23));
-        button2.setAutoresizingMask(2 | 16);
-        box.contentView().addSubview(button2);
-        const dots = { recording: symbol("circle.fill", NSColor.systemRedColor(), 8), paused: symbol("pause.fill", NSColor.secondaryLabelColor(), 9) };
+        button2.setFont(NSFont.systemFontOfSize(PILL.font));
+        if (button2.setContentTintColor) button2.setContentTintColor(NSColor.labelColor());
+        container.content.addSubview(button2);
+        const dots = { recording: symbol("circle.fill", NSColor.systemRedColor(), 8), paused: symbol("pause.fill", NSColor.secondaryLabelColor(), 10) };
         let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false;
         function run(action) {
           if (action === "toggle") onToggle();
@@ -1881,7 +1896,7 @@ var TimeLapse = (() => {
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
           button2.sizeToFit();
-          fullWidth = Math.ceil(Number(button2.frame().size.width)) + 22;
+          fullWidth = pillWidth(Number(button2.frame().size.width));
         }
         function place(window) {
           const content = window.contentView(), bounds = content.frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
@@ -1890,10 +1905,11 @@ var TimeLapse = (() => {
             box.setHidden(true);
             return;
           }
-          const compact = spot.mode === "compact", pillWidth = compact ? COMPACT_WIDTH : fullWidth;
+          const compact = spot.mode === "compact", pillW = compact ? COMPACT_WIDTH : fullWidth;
           button2.setImagePosition(compact ? 1 : 2);
-          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, pillWidth, PILL_HEIGHT));
-          button2.setFrame(NSMakeRect(0, 0, pillWidth, PILL_HEIGHT));
+          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, pillW, PILL_HEIGHT));
+          container.content.setFrame(NSMakeRect(0, 0, pillW, PILL_HEIGHT));
+          button2.setFrame(NSMakeRect(PILL.inset, PILL.inset, pillW - 2 * PILL.inset, PILL.item));
           box.setHidden(false);
         }
         return {
@@ -1930,7 +1946,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle };
+      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, PILL };
     }
   });
 

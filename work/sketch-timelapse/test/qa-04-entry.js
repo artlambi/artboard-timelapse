@@ -62,3 +62,49 @@ exports.onDocumentChanged=context=>{
  if(d&&q&&d.id===q.id)commands.onDocumentChanged(context);
 };
 exports.onCloseDocument=context=>commands.onCloseDocument(context);
+// Read-only: dump the view tree of the front window's toolbar band (window coordinates, top-down).
+exports.views=guard(context=>{
+ const d=sketch.getSelectedDocument(),win=d.sketchObject.windowForSheet(),content=win.contentView();
+ const H=Number(content.frame().size.height),out=[];let visited=0;
+ function walk(v,depth){
+  if(++visited>3000||depth>30)return;
+  const r=v.convertRect_toView(v.bounds(),null),x=Number(r.origin.x),h=Number(r.size.height),top=H-(Number(r.origin.y)+h),w=Number(r.size.width);
+  if(top<Number(context.band||80)&&h<=Number(context.maxH||90)&&w<Number(context.maxW||800)){
+   const layer=v.layer();out.push({d:depth,cls:String(v.className()),x:Math.round(x*10)/10,y:Math.round(top*10)/10,w:Math.round(w*10)/10,h:Math.round(h*10)/10,r:layer?Number(layer.cornerRadius()):null,hidden:!!v.isHidden()});
+  }
+  const subs=v.subviews();for(let i=0;i<subs.count();i++)walk(subs.objectAtIndex(i),depth+1);
+ }
+ walk(win.contentView().superview()||content,0);
+ write({glassClass:!!NSClassFromString('NSGlassEffectView'),os:String(NSProcessInfo.processInfo().operatingSystemVersionString()),H,count:out.length,views:out.slice(0,400)});
+});
+// Read-only: properties of Sketch's own toolbar glass groups and a text item.
+exports.glassinfo=guard(()=>{
+ const win=sketch.getSelectedDocument().sketchObject.windowForSheet(),out={glass:[],buttons:[],pill:null};let visited=0;
+ const safe=f=>{try{return f();}catch(e){return 'ERR '+e;}};
+ function walk(v,depth){
+  if(++visited>4000||depth>30)return;const cls=String(v.className());
+  if(cls==='NSGlassEffectView'&&out.glass.length<3)out.glass.push({w:Number(v.frame().size.width),cornerRadius:safe(()=>Number(v.cornerRadius())),style:safe(()=>Number(v.style())),tint:safe(()=>String(v.tintColor())),content:safe(()=>String(v.contentView().className())),wantsLayer:!!v.wantsLayer(),superview:String(v.superview().className())});
+  if(/ChevronButton|Item6Button/.test(cls)&&out.buttons.length<3)out.buttons.push({cls,font:safe(()=>String(v.font())),title:safe(()=>String(v.title())),tint:safe(()=>String(v.contentTintColor())),bordered:safe(()=>!!v.isBordered()),bezel:safe(()=>Number(v.bezelStyle())),r:safe(()=>v.layer()?Number(v.layer().cornerRadius()):null),bg:safe(()=>v.layer()&&v.layer().backgroundColor()?String(NSColor.colorWithCGColor(v.layer().backgroundColor())):null)});
+  if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();out.pill={x:Number(f.origin.x),w:Number(f.size.width),h:Number(f.size.height),cls};}
+  const subs=v.subviews();for(let i=0;i<subs.count();i++)walk(subs.objectAtIndex(i),depth+1);
+ }
+ walk(win.contentView().superview()||win.contentView(),0);
+ out.appearance=String(NSApp.effectiveAppearance().name());
+ write(out);
+});
+// Live preview of the production pill in the front window with a fake status; unpreview removes it.
+const ui=require('../src/native-ui');
+exports.preview=guard(context=>{
+ const win=sketch.getSelectedDocument().sketchObject.windowForSheet();
+ const pill=ui.recordingIndicator({getWindow:()=>win,onToggle(){},onFinish(){},onShowFolder(){}});
+ const state=String(context.state||'recording'),frames=Number(context.frames||5);
+ pill.update({state,count:frames,name:'Preview'});
+ const subs=win.contentView().subviews(),found=[];
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(0).title()):null});}}
+ write({previewed:true,state,frames,found});
+});
+exports.unpreview=guard(()=>{
+ const win=sketch.getSelectedDocument().sketchObject.windowForSheet(),subs=win.contentView().subviews(),gone=[];
+ for(let i=subs.count()-1;i>=0;i--){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'&&String(v.className())==='NSGlassEffectView'){v.removeFromSuperview();gone.push(i);}}
+ write({removed:gone.length});
+});

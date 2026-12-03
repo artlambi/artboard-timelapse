@@ -1,4 +1,26 @@
-# Verification — Artboard Time-lapse 0.4.0
+# Verification — Artboard Time-lapse 0.4.1
+
+## Glass toolbar pill — 0.4.1
+
+Built and checked on 3 December 2026 with Sketch 2026.4.1 on macOS 27.0.1. 62 automated tests pass. The installed plugin matches the delivered bundle.
+
+**What Sketch uses.** A read-only inspection of Sketch's window showed that its toolbar groups are `NSGlassEffectView`s:
+- 36 pt tall and 8 pt from the top of the window;
+- corner radius 18, regular style, no tint;
+- 28 pt items inset by 4 pt, with system 13 pt text.
+
+**What changed.**
+- **Glass:** the pill is now an `NSGlassEffectView` with those exact values, replacing the 30 pt NSBox capsule. Where macOS has no glass view (before macOS 26), it falls back to the old capsule at the new size.
+- **Text:** the title uses full-strength label colour, matching Sketch's icons.
+- **Dot mode:** on narrow windows the pill shrinks to a 36 pt circle, the same size as Sketch's one-button groups.
+- **Placement scan:** it now ignores any toolbar element inside the pill's own frame. Without this, the inset button would have made the pill avoid itself.
+
+**Live checks.** The production pill code was shown in the user's own window, next to the running 0.4.0 pill, through the unshipped harness (`preview` / `unpreview`), then removed.
+- The Recording and Paused states rendered at Sketch's group height, with matching glass edges and text weight.
+- The harness confirmed the titles " Recording · 5" and " Paused · 12".
+- **Not checked live:** dot mode, dark mode, and opening the menu from the glass pill.
+
+The harness build now uses one script name for every command. A millisecond mismatch had left Sketch unable to find the script.
 
 ## Toolbar indicator and faster capture — 0.4.0
 

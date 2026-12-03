@@ -31,7 +31,10 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
 // placed in the widest empty stretch of Sketch's toolbar row. Sketch draws its
 // toolbar in SwiftUI without an NSToolbar, so free space is found through the
 // window's accessibility tree. Clicking the capsule opens Pause/Finish/Folder.
-const PILL_TOP=11,PILL_HEIGHT=30,COMPACT_WIDTH=30,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
+// Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
+// corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
+const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,textPadding:10};
+const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,COMPACT_WIDTH=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING}){
  if(!items.length)return full+2*pad<=width?{mode:'full',x:Math.round((width-full)/2)}:{mode:'hidden'};
  const spans=items.filter(i=>i.w>0&&i.x+i.w>left&&i.x<width-right).map(i=>[i.x,i.x+i.w]).sort((a,b)=>a[0]-b[0]);
@@ -65,7 +68,7 @@ function toolbarItems(window,ignore){
   let rect;try{rect=element.accessibilityFrame();}catch(_){return;}
   const x=Number(rect.origin.x)-originX,y=top-(Number(rect.origin.y)+Number(rect.size.height)),w=Number(rect.size.width),h=Number(rect.size.height);
   if(depth>0&&(y>=ROW_BOTTOM||y+h<=0))return;
-  if(depth>0&&w>0&&w<700&&h>=12&&y+h<=ROW_BOTTOM+4&&!(ignore&&Math.abs(x-ignore.x)<2&&Math.abs(w-ignore.w)<2))items.push({x,w});
+  if(depth>0&&w>0&&w<700&&h>=12&&y+h<=ROW_BOTTOM+4&&!(ignore&&x>=ignore.x-2&&x+w<=ignore.x+ignore.w+2))items.push({x,w});
   if(depth>10)return;
   let children;try{children=element.accessibilityChildren();}catch(_){return;}
   if(!children)return;
@@ -79,15 +82,29 @@ function symbol(name,color,size){
  const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(size,0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
  return image.imageWithSymbolConfiguration(config);
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
- const box=NSBox.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
- box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(1);box.setCornerRadius(PILL_HEIGHT/2);
+function pillWidth(contentWidth){return Math.ceil(contentWidth)+2*PILL.textPadding+2*PILL.inset;}
+function pillContainer(){
+ const rect=NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT),Glass=NSClassFromString('NSGlassEffectView');
+ if(Glass){
+  // Same liquid glass Sketch uses for its tool groups (macOS 26 and later).
+  const glass=Glass.alloc().initWithFrame(rect),content=NSView.alloc().initWithFrame(rect);
+  glass.setCornerRadius(PILL.radius);glass.setContentView(content);
+  return {view:glass,content,glass:true};
+ }
+ const box=NSBox.alloc().initWithFrame(rect);
+ box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(1);box.setCornerRadius(PILL.radius);
  box.setBorderColor(NSColor.separatorColor());box.setFillColor(NSColor.controlBackgroundColor());box.setContentViewMargins(NSMakeSize(0,0));
+ return {view:box,content:box.contentView(),glass:false};
+}
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
+ const container=pillContainer(),box=container.view;
  box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
- const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
- button.setBordered(false);button.setImagePosition(2);button.setImageHugsTitle(true);button.setFont(NSFont.systemFontOfSize_weight(12,0.23));
- button.setAutoresizingMask(2|16);box.contentView().addSubview(button);
- const dots={recording:symbol('circle.fill',NSColor.systemRedColor(),8),paused:symbol('pause.fill',NSColor.secondaryLabelColor(),9)};
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(PILL.inset,PILL.inset,COMPACT_WIDTH-2*PILL.inset,PILL.item));
+ button.setBordered(false);button.setImagePosition(2);button.setImageHugsTitle(true);button.setFont(NSFont.systemFontOfSize(PILL.font));
+ // Sketch's toolbar items use full-strength label colour, not the dimmed default of a borderless button.
+ if(button.setContentTintColor)button.setContentTintColor(NSColor.labelColor());
+ container.content.addSubview(button);
+ const dots={recording:symbol('circle.fill',NSColor.systemRedColor(),8),paused:symbol('pause.fill',NSColor.secondaryLabelColor(),10)};
  let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  button.setCOSJSTargetFunction(()=>{
@@ -106,16 +123,17 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   button.setImage(paused?dots.paused:dots.recording);button.setTitle(' '+title);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
-  button.sizeToFit();fullWidth=Math.ceil(Number(button.frame().size.width))+22;
+  button.sizeToFit();fullWidth=pillWidth(Number(button.frame().size.width));
  }
  function place(window){
   const content=window.contentView(),bounds=content.frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
   const spot=placePill({items,width:w,full:fullWidth});
   if(spot.mode==='hidden'){box.setHidden(true);return;}
-  const compact=spot.mode==='compact',pillWidth=compact?COMPACT_WIDTH:fullWidth;
+  const compact=spot.mode==='compact',pillW=compact?COMPACT_WIDTH:fullWidth;
   button.setImagePosition(compact?1:2);
-  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,pillWidth,PILL_HEIGHT));
-  button.setFrame(NSMakeRect(0,0,pillWidth,PILL_HEIGHT));box.setHidden(false);
+  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,pillW,PILL_HEIGHT));
+  container.content.setFrame(NSMakeRect(0,0,pillW,PILL_HEIGHT));
+  button.setFrame(NSMakeRect(PILL.inset,PILL.inset,pillW-2*PILL.inset,PILL.item));box.setHidden(false);
  }
  return {
   update(next){
@@ -133,4 +151,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle};
+module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,PILL};
