@@ -1,4 +1,24 @@
-# Verification — Artboard Time-lapse 0.4.2
+# Verification — Artboard Time-lapse 0.4.3
+
+## Steady pill position — 0.4.3
+
+The user reported that the pill sometimes jumped left or right while recording.
+
+**Cause.** Sketch 2026.4's toolbar is contextual. In the same 1920 pt window, the left tool groups end at 515 pt with nothing selected and extend to about 616 pt when a layer is selected (measured live in both states). The pill was centred in the free gap, so each selection change moved that gap's centre by about 50 pt. The pill followed at its next 10-second rescan, which made the moves look random. Frame-count changes also re-centred it by a few points.
+
+**Fix.**
+- **Start:** the pill starts at the window centre.
+- **Stay:** after that, it keeps its position, and keeps its left edge as the count widens, for as long as the spot is clear.
+- **Move:** if a toolbar group would cover it, it moves the shortest distance to a clear spot, not back to a gap centre.
+- **Resize:** resizing the window starts again from the centre.
+
+**Tests.** 67 automated tests pass. New tests cover:
+- the toolbar growing and shrinking under a fixed pill;
+- the left edge holding as the count widens;
+- an off-centre spot staying put;
+- the shortest move when the toolbar grows into the pill.
+
+**Not checked live.** The fix is placement logic, covered by tests built on toolbar positions measured live. A single preview can't show stability over time, so the user should confirm it during real work.
 
 ## Centred, pulsing dot and artboard picker — 0.4.2
 

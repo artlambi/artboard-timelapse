@@ -31,11 +31,26 @@ for(const action of ['Not now','Record','runtime cleanup'])test(`${action} perma
 // Toolbar-row items measured from Sketch 2026.4.1 (1920 pt window, both sidebars).
 const measured=[[189,30],[242,38],[278,38],[330,30],[374,38],[410,38],[446,38],[498,30],[542,30],[586,30],[1477,38],[1513,38],[1565,81],[1669,38],[1705,38],[1833,32],[1879,30]].map(([x,w])=>({x,w}));
 const shift=(items,from,by)=>items.map(i=>i.x>=from?{...i,x:i.x+by}:i);
-test('the pill is centred in the empty middle of Sketch\'s toolbar, clear of every control',()=>{
+test('the pill starts at the window centre when that spot is clear of every control',()=>{
  const {placePill}=fixture().ui;
  const spot=placePill({items:measured,width:1920,full:120});
- assert.equal(spot.mode,'full');assert.ok(spot.x>=616+12&&spot.x+120<=1477-12,JSON.stringify(spot));
- assert.equal(Math.round(spot.x+60),Math.round((616+1477)/2));
+ assert.equal(spot.mode,'full');assert.equal(spot.x,900);assert.ok(spot.x>=616+12&&spot.x+120<=1477-12,JSON.stringify(spot));
+});
+test('the pill stays put when Sketch\'s contextual toolbar grows or shrinks, and as the frame count widens it',()=>{
+ const {placePill}=fixture().ui;
+ // Nothing selected: the left tool groups end at 515. With a layer selected they extend to 616.
+ const idle=measured.filter(i=>i.x<480||i.x>1400),selected=measured;
+ const first=placePill({items:idle,width:1920,full:120});
+ for(const items of [selected,idle,selected])assert.equal(placePill({items,width:1920,full:120,prefer:first}).x,first.x);
+ assert.equal(placePill({items:selected,width:1920,full:128,prefer:first}).x,first.x,'the left edge holds as "Recording · 9" becomes "Recording · 10"');
+ // A spot that was moved off-centre stays there too, instead of drifting back.
+ assert.equal(placePill({items:selected,width:1920,full:120,prefer:{x:700}}).x,700);
+});
+test('when the toolbar grows into the pill, it moves the shortest distance to a clear spot',()=>{
+ const {placePill}=fixture().ui;
+ const blocked=measured.concat([{x:640,w:80}]);
+ const spot=placePill({items:blocked,width:1920,full:120,prefer:{x:650}});
+ assert.equal(spot.mode,'full');assert.equal(spot.x,720+12);
 });
 test('narrower windows keep the pill between the tool groups, then shrink it to a dot, then hide it',()=>{
  const {placePill}=fixture().ui;

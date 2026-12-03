@@ -36,3 +36,6 @@ User asked for the pill to use liquid glass at Sketch's own toolbar size. Inspec
 
 ## 0.4.2 — centred pulsing dot, artboard picker (2026-12-03)
 User reported the red dot sat off-centre, asked for a recording-light animation, and asked that starting with no artboard selected ask which artboard to record. The pill now draws the dot as its own layer, centred on the label's cap height, with a Core Animation pulse (skipped with Reduce Motion, stopped while paused). Start asks via Sketch's selection prompt, using one artboard automatically and staying silent on cancel. 65 tests pass. The pill was previewed live in both states; the picker dialog was not shown live.
+
+## 0.4.3 — steady pill position (2026-12-03)
+User saw the pill jump left or right while recording. Sketch's contextual toolbar changes its left extent with selection (515 to 616 pt), and the pill re-centred in the free gap on each 10 s rescan. Placement now starts at the window centre, stays put while the spot is clear (keeping its left edge as the count grows), and moves the shortest distance only when covered. 67 tests pass; stability during real work still needs the user's confirmation.

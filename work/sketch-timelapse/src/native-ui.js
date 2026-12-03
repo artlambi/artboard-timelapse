@@ -35,16 +35,23 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
 // corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
 const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,trail:14,pulse:0.9,dim:0.3};
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,COMPACT_WIDTH=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
-function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING}){
- if(!items.length)return full+2*pad<=width?{mode:'full',x:Math.round((width-full)/2)}:{mode:'hidden'};
+// Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
+// pill must not follow the free gap around: it starts at the window centre, stays put while its
+// spot is clear (keeping its left edge as the frame count grows), and when it does have to move,
+// it takes the nearest clear spot. Sizes fall back from full to a compact dot, then to hidden.
+function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING,prefer=null}){
  const spans=items.filter(i=>i.w>0&&i.x+i.w>left&&i.x<width-right).map(i=>[i.x,i.x+i.w]).sort((a,b)=>a[0]-b[0]);
  const gaps=[];let cursor=left;
  for(const [from,to] of spans){if(from>cursor)gaps.push([cursor,from]);cursor=Math.max(cursor,to);}
  if(width-right>cursor)gaps.push([cursor,width-right]);
- const middle=width/2,distance=g=>middle<g[0]?g[0]-middle:middle>g[1]?middle-g[1]:0;
+ const clear=(x,size)=>gaps.some(g=>x-pad>=g[0]&&x+size+pad<=g[1]);
  for(const [mode,size] of [['full',full],['compact',compact]]){
-  const fitting=gaps.filter(g=>g[1]-g[0]>=size+2*pad).sort((a,b)=>distance(a)-distance(b)||(b[1]-b[0])-(a[1]-a[0]));
-  if(fitting.length){const g=fitting[0];return {mode,x:Math.round(g[0]+(g[1]-g[0]-size)/2)};}
+  const centred=Math.round((width-size)/2);
+  const x=prefer&&Number.isFinite(prefer.x)?Math.round(prefer.x):centred;
+  if(clear(x,size))return {mode,x};
+  const target=x+size/2,distance=g=>target<g[0]?g[0]-target:target>g[1]?target-g[1]:0;
+  const fitting=gaps.filter(g=>g[1]-g[0]>=size+2*pad).sort((a,b)=>distance(a)-distance(b));
+  if(fitting.length){const g=fitting[0];return {mode,x:Math.min(Math.max(Math.round(target-size/2),g[0]+pad),g[1]-pad-size)};}
  }
  return {mode:'hidden'};
 }
@@ -129,7 +136,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
  for(const view of [glyphs.dot,glyphs.pause,label,button])content.addSubview(view);
- let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null;
+ let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  button.setCOSJSTargetFunction(()=>{
   if(!status||closed)return;
@@ -154,8 +161,11 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  }
  function place(window){
   const bounds=window.contentView().frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
-  const spot=placePill({items,width:w,full:fullWidth});
+  // Keep the current spot unless the window was resized (then start again from the centre).
+  const prefer=placed&&placed.windowWidth===w?{x:placed.x}:null;
+  const spot=placePill({items,width:w,full:fullWidth,prefer});
   if(spot.mode==='hidden'){box.setHidden(true);return;}
+  placed={x:spot.x,windowWidth:w};
   const layout=pillLayout({...metrics,compact:spot.mode==='compact'}),g=PILL.glyph;
   box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
   content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));

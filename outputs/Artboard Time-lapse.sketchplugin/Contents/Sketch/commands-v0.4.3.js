@@ -1788,8 +1788,7 @@ var TimeLapse = (() => {
       var RIGHT_RESERVED = 8;
       var GAP_PADDING = 12;
       var RESCAN_MS = 1e4;
-      function placePill({ items, width, full, compact = COMPACT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING }) {
-        if (!items.length) return full + 2 * pad <= width ? { mode: "full", x: Math.round((width - full) / 2) } : { mode: "hidden" };
+      function placePill({ items, width, full, compact = COMPACT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING, prefer = null }) {
         const spans = items.filter((i) => i.w > 0 && i.x + i.w > left && i.x < width - right).map((i) => [i.x, i.x + i.w]).sort((a, b) => a[0] - b[0]);
         const gaps = [];
         let cursor = left;
@@ -1798,12 +1797,16 @@ var TimeLapse = (() => {
           cursor = Math.max(cursor, to);
         }
         if (width - right > cursor) gaps.push([cursor, width - right]);
-        const middle = width / 2, distance = (g) => middle < g[0] ? g[0] - middle : middle > g[1] ? middle - g[1] : 0;
+        const clear = (x, size) => gaps.some((g) => x - pad >= g[0] && x + size + pad <= g[1]);
         for (const [mode, size] of [["full", full], ["compact", compact]]) {
-          const fitting = gaps.filter((g) => g[1] - g[0] >= size + 2 * pad).sort((a, b) => distance(a) - distance(b) || b[1] - b[0] - (a[1] - a[0]));
+          const centred = Math.round((width - size) / 2);
+          const x = prefer && Number.isFinite(prefer.x) ? Math.round(prefer.x) : centred;
+          if (clear(x, size)) return { mode, x };
+          const target = x + size / 2, distance = (g) => target < g[0] ? g[0] - target : target > g[1] ? target - g[1] : 0;
+          const fitting = gaps.filter((g) => g[1] - g[0] >= size + 2 * pad).sort((a, b) => distance(a) - distance(b));
           if (fitting.length) {
             const g = fitting[0];
-            return { mode, x: Math.round(g[0] + (g[1] - g[0] - size) / 2) };
+            return { mode, x: Math.min(Math.max(Math.round(target - size / 2), g[0] + pad), g[1] - pad - size) };
           }
         }
         return { mode: "hidden" };
@@ -1936,7 +1939,7 @@ var TimeLapse = (() => {
         button2.setTitle("");
         button2.setTransparent(true);
         for (const view of [glyphs.dot, glyphs.pause, label2, button2]) content.addSubview(view);
-        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null;
+        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
@@ -1976,11 +1979,13 @@ var TimeLapse = (() => {
         }
         function place(window) {
           const bounds = window.contentView().frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
-          const spot = placePill({ items, width: w, full: fullWidth });
+          const prefer = placed && placed.windowWidth === w ? { x: placed.x } : null;
+          const spot = placePill({ items, width: w, full: fullWidth, prefer });
           if (spot.mode === "hidden") {
             box.setHidden(true);
             return;
           }
+          placed = { x: spot.x, windowWidth: w };
           const layout = pillLayout({ ...metrics, compact: spot.mode === "compact" }), g = PILL.glyph;
           box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
           content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
