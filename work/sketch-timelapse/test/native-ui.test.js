@@ -87,3 +87,14 @@ test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',(
  const dot=pillLayout({compact:true,labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
  assert.deepEqual(JSON.parse(JSON.stringify(dot)),{width:36,glyph:{x:14,y:14},label:null});
 });
+test('the recording light\'s halo stays inside its box and clear of the label',()=>{
+ const {PILL,LIGHT,pillLayout}=fixture().ui;
+ const haloMax=PILL.glyph*LIGHT.halo.to,coreMax=PILL.glyph*Math.max(...LIGHT.beat.values);
+ assert.ok(haloMax<=LIGHT.box&&coreMax<=LIGHT.box,'nothing is cut off by the light\'s box');
+ const layout=pillLayout({compact:false,labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
+ const centreX=layout.glyph.x+PILL.glyph/2,centreY=layout.glyph.y+PILL.glyph/2;
+ assert.ok(centreX+haloMax/2<layout.label.x,'halo never touches the text');
+ assert.ok(centreX-haloMax/2>0&&centreY-haloMax/2>0&&centreY+haloMax/2<PILL.height,'halo stays inside the pill');
+ for(const track of [LIGHT.beat,LIGHT.halo.fade]){assert.equal(track.values.length,track.keyTimes.length);assert.equal(track.keyTimes.at(-1),1);}
+ assert.equal(LIGHT.halo.fade.values.at(-1),0,'the halo fully fades before the next beat');
+});

@@ -1,4 +1,27 @@
-# Verification — Artboard Time-lapse 0.4.3
+# Verification — Artboard Time-lapse 0.4.4
+
+## Recording-light animation — 0.4.4
+
+The user asked for a light like LottieFiles' "Dot recording light red": a solid dot with a halo that pulses outward. Frames of that animation show:
+- the core swelling slightly at the start of each beat;
+- a soft filled halo growing from the core's edge to almost twice its size, then fading.
+
+**What changed.** The opacity-only pulse from 0.4.2 is replaced by two Core Animation sublayers inside a 20 pt box centred on the dot. Plain sublayers scale about their centre; a view's own layer would scale from its corner.
+- **Halo:** grows from 1× to 1.9× with an ease-out. It holds at 50% → 40% opacity for the first 45% of the period, then fades to 0.
+- **Core:** beats 1 → 1.15 → 1 in the first 40% of each period.
+- **Timing and cost:** the period is 1.6 s. Everything runs in the render server, so it adds no main-thread work.
+- **When it stops:** it is removed while paused and skipped with Reduce Motion.
+
+**Tests.** 68 automated tests pass. A new test checks that:
+- the largest halo (15.2 pt) and core fit the box;
+- the halo never reaches the label and stays inside the pill;
+- both keyframe tracks end at time 1, with the halo fully faded.
+
+**Live checks.** The production pill was previewed in the user's front window, in dark mode, then removed.
+- Sampled presentation values: halo at 1.10× / 0.49 → 1.46× / 0.42, core at 1.09× → 1.15× → 1.01×.
+- A capture shows the halo ring around the dot.
+- An earlier version eased the whole group, which left the halo below 10% opacity once it was large. That is why the fade has its own keyframes.
+- **Side effect:** the previews took the window-centre spot, so the user's real pill moved aside. It stays there until the document is reopened or the window is resized.
 
 ## Steady pill position — 0.4.3
 

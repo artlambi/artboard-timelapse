@@ -33,7 +33,10 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
 // window's accessibility tree. Clicking the capsule opens Pause/Finish/Folder.
 // Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
-const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,trail:14,pulse:0.9,dim:0.3};
+const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,trail:14};
+// Recording light: a solid core that beats slightly while a soft halo grows from its edge and fades,
+// once per period (after LottieFiles' "Dot recording light red").
+const LIGHT={period:1.6,box:20,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,COMPACT_WIDTH=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
 // pill must not follow the free gap around: it starts at the window centre, stays put while its
@@ -108,23 +111,36 @@ function pillContainer(){
  return {view:box,content:box.contentView(),glass:false};
 }
 function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
+function circle(size,offset,color,opacity){
+ const layer=CALayer.layer();layer.setFrame(NSMakeRect(offset,offset,size,size));layer.setCornerRadius(size/2);
+ layer.setBackgroundColor(color.CGColor());layer.setOpacity(opacity);return layer;
+}
 function recordingGlyphs(){
- const g=PILL.glyph,dot=layerView(g,g),pause=layerView(g,g+1);
- dot.layer().setCornerRadius(g/2);dot.layer().setBackgroundColor(NSColor.systemRedColor().CGColor());
+ const g=PILL.glyph,inset=(LIGHT.box-g)/2,red=NSColor.systemRedColor();
+ // Plain sublayers scale about their centre (a view's own layer scales from its corner).
+ const light=layerView(LIGHT.box,LIGHT.box),halo=circle(g,inset,red,0),core=circle(g,inset,red,1);
+ light.layer().setMasksToBounds(false);light.layer().addSublayer(halo);light.layer().addSublayer(core);
+ const pause=layerView(g,g+1);
  for(const x of [0,5]){const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());pause.layer().addSublayer(bar);}
- return {dot,pause};
+ return {light,halo,core,pause};
 }
 function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
-// A slow breathing pulse, like a recording light. Core Animation runs it in the render server,
-// so it costs Sketch's main thread nothing. Skipped when Reduce Motion is on.
-function setPulse(view,on){
- const layer=view.layer();if(!layer)return;
- if(!on||reduceMotion()){layer.removeAnimationForKey('pulse');return;}
- if(layer.animationForKey('pulse'))return;
- const pulse=CABasicAnimation.animationWithKeyPath('opacity');
- pulse.setFromValue(1);pulse.setToValue(PILL.dim);pulse.setDuration(PILL.pulse);pulse.setAutoreverses(true);pulse.setRepeatCount(Number.MAX_VALUE);
- pulse.setTimingFunction(CAMediaTimingFunction.functionWithName('easeInEaseOut'));
- layer.addAnimation_forKey(pulse,'pulse');
+// Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
+// Skipped when Reduce Motion is on, and removed while paused.
+function setPulse(glyphs,on){
+ const {halo,core}=glyphs;
+ if(!on||reduceMotion()){halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');return;}
+ if(halo.animationForKey('ripple')&&core.animationForKey('beat'))return;
+ const forever=Number.MAX_VALUE,ease=name=>CAMediaTimingFunction.functionWithName(name);
+ // The halo grows with an ease-out but stays visible through the first half, then fades away.
+ const grow=CABasicAnimation.animationWithKeyPath('transform.scale');grow.setFromValue(LIGHT.halo.from);grow.setToValue(LIGHT.halo.to);
+ grow.setDuration(LIGHT.period);grow.setTimingFunction(ease('easeOut'));
+ const fade=CAKeyframeAnimation.animationWithKeyPath('opacity');fade.setValues(LIGHT.halo.fade.values);fade.setKeyTimes(LIGHT.halo.fade.keyTimes);fade.setDuration(LIGHT.period);
+ const ripple=CAAnimationGroup.animation();ripple.setAnimations([grow,fade]);ripple.setDuration(LIGHT.period);ripple.setRepeatCount(forever);
+ const beat=CAKeyframeAnimation.animationWithKeyPath('transform.scale');beat.setValues(LIGHT.beat.values);beat.setKeyTimes(LIGHT.beat.keyTimes);
+ beat.setDuration(LIGHT.period);beat.setRepeatCount(forever);beat.setTimingFunctions([ease('easeOut'),ease('easeInEaseOut'),ease('linear')]);
+ halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');
+ halo.addAnimation_forKey(ripple,'ripple');core.addAnimation_forKey(beat,'beat');
 }
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
  const container=pillContainer(),box=container.view,content=container.content;
@@ -135,7 +151,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  // A transparent button on top takes the click for the whole pill.
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
- for(const view of [glyphs.dot,glyphs.pause,label,button])content.addSubview(view);
+ for(const view of [glyphs.light,glyphs.pause,label,button])content.addSubview(view);
  let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  button.setCOSJSTargetFunction(()=>{
@@ -152,7 +168,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  function render(){
   const paused=status.state==='paused';
   label.setStringValue(pillTitle(status));label.sizeToFit();
-  glyphs.dot.setHidden(paused);glyphs.pause.setHidden(!paused);setPulse(glyphs.dot,!paused);
+  glyphs.light.setHidden(paused);glyphs.pause.setHidden(!paused);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
   const size=label.frame().size;
@@ -169,7 +185,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   const layout=pillLayout({...metrics,compact:spot.mode==='compact'}),g=PILL.glyph;
   box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
   content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));
-  glyphs.dot.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y,g,g));
+  const spill=(LIGHT.box-g)/2;glyphs.light.setFrame(NSMakeRect(layout.glyph.x-spill,layout.glyph.y-spill,LIGHT.box,LIGHT.box));
   glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
   label.setHidden(!layout.label);
   if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
@@ -181,7 +197,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
    if(textKey!==key){render();key=textKey;resized=true;}
-   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs.dot,status.state!=='paused');}
+   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs,status.state!=='paused');}
    const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
     const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
@@ -191,4 +207,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL};
+module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};

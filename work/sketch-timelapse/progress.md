@@ -39,3 +39,6 @@ User reported the red dot sat off-centre, asked for a recording-light animation,
 
 ## 0.4.3 — steady pill position (2026-12-03)
 User saw the pill jump left or right while recording. Sketch's contextual toolbar changes its left extent with selection (515 to 616 pt), and the pill re-centred in the free gap on each 10 s rescan. Placement now starts at the window centre, stays put while the spot is clear (keeping its left edge as the count grows), and moves the shortest distance only when covered. 67 tests pass; stability during real work still needs the user's confirmation.
+
+## 0.4.4 — recording-light animation (2026-12-03)
+User asked for a pulsing ring like LottieFiles' "Dot recording light red". The dot is now a core layer that beats (1 to 1.15) plus a halo layer that grows to 1.9x and fades over a 1.6 s period, in Core Animation (off the main thread). It stops while paused and with Reduce Motion. The halo's fade has its own keyframes so it stays visible while large. 68 tests pass; previewed live in dark mode.

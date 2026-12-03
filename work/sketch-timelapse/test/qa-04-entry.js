@@ -100,11 +100,20 @@ exports.preview=guard(context=>{
  const state=String(context.state||'recording'),frames=Number(context.frames||5);
  pill.update({state,count:frames,name:'Preview'});
  const subs=win.contentView().subviews(),found=[];
- for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(2).stringValue()):null,pulse:String(v.className())==='NSGlassEffectView'?!!v.contentView().subviews().objectAtIndex(0).layer().animationForKey('pulse'):null});}}
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(2).stringValue()):null,pulse:String(v.className())==='NSGlassEffectView'?(()=>{const l=v.contentView().subviews().objectAtIndex(0).layer().sublayers();if(!l||l.count()<2)return 'older pill';return {ripple:!!l.objectAtIndex(0).animationForKey('ripple'),beat:!!l.objectAtIndex(1).animationForKey('beat')};})():null});}}
  write({previewed:true,state,frames,found});
 });
 exports.unpreview=guard(()=>{
  const win=sketch.getSelectedDocument().sketchObject.windowForSheet(),subs=win.contentView().subviews(),gone=[];
- for(let i=subs.count()-1;i>=0;i--){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'&&String(v.className())==='NSGlassEffectView'){v.removeFromSuperview();gone.push(i);}}
+ for(let i=subs.count()-1;i>=0;i--){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'&&String(v.className())==='NSGlassEffectView'){const kids=v.contentView().subviews(),tip=String(kids.objectAtIndex(kids.count()-1).toolTip()||'');if(tip.indexOf('“Preview”')<0)continue;v.removeFromSuperview();gone.push(i);}}
  write({removed:gone.length});
+});
+// Read-only: sample the preview pill's animated layers (presentation values).
+exports.probe=guard(()=>{
+ const win=sketch.getSelectedDocument().sketchObject.windowForSheet(),subs=win.contentView().subviews(),out=[];
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.className())!=='NSGlassEffectView')continue;
+  const kids=v.contentView().subviews();if(String(kids.objectAtIndex(kids.count()-1).toolTip()||'').indexOf('“Preview”')<0)continue;
+  const light=kids.objectAtIndex(0),layers=light.layer().sublayers(),sample=l=>{const p=l.presentationLayer()||l;return {opacity:Number(p.opacity()),scale:Number(p.valueForKeyPath('transform.scale')),frame:String(NSStringFromRect(l.frame())),hidden:!!l.isHidden()};};
+  out.push({lightFrame:String(NSStringFromRect(light.frame())),lightHidden:!!light.isHidden(),wantsLayer:!!light.wantsLayer(),count:layers?Number(layers.count()):0,halo:layers&&sample(layers.objectAtIndex(0)),core:layers&&sample(layers.objectAtIndex(1)),anims:layers?String(layers.objectAtIndex(0).animationKeys()):null});}
+ write(out);
 });

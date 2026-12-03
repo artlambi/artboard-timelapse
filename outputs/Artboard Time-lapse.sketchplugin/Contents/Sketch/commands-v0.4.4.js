@@ -1779,7 +1779,8 @@ var TimeLapse = (() => {
         window.makeKeyAndOrderFront(null);
         return { close };
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, trail: 14, pulse: 0.9, dim: 0.3 };
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, trail: 14 };
+      var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var COMPACT_WIDTH = PILL.height;
@@ -1888,10 +1889,21 @@ var TimeLapse = (() => {
         view.setWantsLayer(true);
         return view;
       }
+      function circle(size, offset, color, opacity) {
+        const layer = CALayer.layer();
+        layer.setFrame(NSMakeRect(offset, offset, size, size));
+        layer.setCornerRadius(size / 2);
+        layer.setBackgroundColor(color.CGColor());
+        layer.setOpacity(opacity);
+        return layer;
+      }
       function recordingGlyphs() {
-        const g = PILL.glyph, dot = layerView(g, g), pause = layerView(g, g + 1);
-        dot.layer().setCornerRadius(g / 2);
-        dot.layer().setBackgroundColor(NSColor.systemRedColor().CGColor());
+        const g = PILL.glyph, inset = (LIGHT.box - g) / 2, red = NSColor.systemRedColor();
+        const light = layerView(LIGHT.box, LIGHT.box), halo = circle(g, inset, red, 0), core = circle(g, inset, red, 1);
+        light.layer().setMasksToBounds(false);
+        light.layer().addSublayer(halo);
+        light.layer().addSublayer(core);
+        const pause = layerView(g, g + 1);
         for (const x of [0, 5]) {
           const bar = CALayer.layer();
           bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
@@ -1899,7 +1911,7 @@ var TimeLapse = (() => {
           bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());
           pause.layer().addSublayer(bar);
         }
-        return { dot, pause };
+        return { light, halo, core, pause };
       }
       function reduceMotion() {
         try {
@@ -1908,22 +1920,38 @@ var TimeLapse = (() => {
           return false;
         }
       }
-      function setPulse(view, on) {
-        const layer = view.layer();
-        if (!layer) return;
+      function setPulse(glyphs, on) {
+        const { halo, core } = glyphs;
         if (!on || reduceMotion()) {
-          layer.removeAnimationForKey("pulse");
+          halo.removeAnimationForKey("ripple");
+          core.removeAnimationForKey("beat");
           return;
         }
-        if (layer.animationForKey("pulse")) return;
-        const pulse = CABasicAnimation.animationWithKeyPath("opacity");
-        pulse.setFromValue(1);
-        pulse.setToValue(PILL.dim);
-        pulse.setDuration(PILL.pulse);
-        pulse.setAutoreverses(true);
-        pulse.setRepeatCount(Number.MAX_VALUE);
-        pulse.setTimingFunction(CAMediaTimingFunction.functionWithName("easeInEaseOut"));
-        layer.addAnimation_forKey(pulse, "pulse");
+        if (halo.animationForKey("ripple") && core.animationForKey("beat")) return;
+        const forever = Number.MAX_VALUE, ease = (name) => CAMediaTimingFunction.functionWithName(name);
+        const grow = CABasicAnimation.animationWithKeyPath("transform.scale");
+        grow.setFromValue(LIGHT.halo.from);
+        grow.setToValue(LIGHT.halo.to);
+        grow.setDuration(LIGHT.period);
+        grow.setTimingFunction(ease("easeOut"));
+        const fade = CAKeyframeAnimation.animationWithKeyPath("opacity");
+        fade.setValues(LIGHT.halo.fade.values);
+        fade.setKeyTimes(LIGHT.halo.fade.keyTimes);
+        fade.setDuration(LIGHT.period);
+        const ripple = CAAnimationGroup.animation();
+        ripple.setAnimations([grow, fade]);
+        ripple.setDuration(LIGHT.period);
+        ripple.setRepeatCount(forever);
+        const beat = CAKeyframeAnimation.animationWithKeyPath("transform.scale");
+        beat.setValues(LIGHT.beat.values);
+        beat.setKeyTimes(LIGHT.beat.keyTimes);
+        beat.setDuration(LIGHT.period);
+        beat.setRepeatCount(forever);
+        beat.setTimingFunctions([ease("easeOut"), ease("easeInEaseOut"), ease("linear")]);
+        halo.removeAnimationForKey("ripple");
+        core.removeAnimationForKey("beat");
+        halo.addAnimation_forKey(ripple, "ripple");
+        core.addAnimation_forKey(beat, "beat");
       }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
         const container = pillContainer(), box = container.view, content = container.content;
@@ -1938,7 +1966,7 @@ var TimeLapse = (() => {
         button2.setBordered(false);
         button2.setTitle("");
         button2.setTransparent(true);
-        for (const view of [glyphs.dot, glyphs.pause, label2, button2]) content.addSubview(view);
+        for (const view of [glyphs.light, glyphs.pause, label2, button2]) content.addSubview(view);
         let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
@@ -1968,9 +1996,9 @@ var TimeLapse = (() => {
           const paused = status.state === "paused";
           label2.setStringValue(pillTitle(status));
           label2.sizeToFit();
-          glyphs.dot.setHidden(paused);
+          glyphs.light.setHidden(paused);
           glyphs.pause.setHidden(!paused);
-          setPulse(glyphs.dot, !paused);
+          setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
           const size = label2.frame().size;
@@ -1989,7 +2017,8 @@ var TimeLapse = (() => {
           const layout = pillLayout({ ...metrics, compact: spot.mode === "compact" }), g = PILL.glyph;
           box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
           content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
-          glyphs.dot.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y, g, g));
+          const spill = (LIGHT.box - g) / 2;
+          glyphs.light.setFrame(NSMakeRect(layout.glyph.x - spill, layout.glyph.y - spill, LIGHT.box, LIGHT.box));
           glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
           label2.setHidden(!layout.label);
           if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
@@ -2013,7 +2042,7 @@ var TimeLapse = (() => {
               box.removeFromSuperview();
               window.contentView().addSubview_positioned_relativeTo(box, 1, null);
               scannedAt = -Infinity;
-              setPulse(glyphs.dot, status.state !== "paused");
+              setPulse(glyphs, status.state !== "paused");
             }
             const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
             if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
@@ -2031,7 +2060,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL };
+      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
