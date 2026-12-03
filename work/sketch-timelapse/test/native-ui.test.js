@@ -28,3 +28,33 @@ for(const action of ['Not now','Record','runtime cleanup'])test(`${action} perma
  lateTick();assert.equal(f.visible(),false,'a previously queued tick must also respect closure');
  assert.equal(dismissed,action==='Not now'?1:0);assert.equal(accepted,action==='Record'?1:0);
 });
+// Toolbar-row items measured from Sketch 2026.4.1 (1920 pt window, both sidebars).
+const measured=[[189,30],[242,38],[278,38],[330,30],[374,38],[410,38],[446,38],[498,30],[542,30],[586,30],[1477,38],[1513,38],[1565,81],[1669,38],[1705,38],[1833,32],[1879,30]].map(([x,w])=>({x,w}));
+const shift=(items,from,by)=>items.map(i=>i.x>=from?{...i,x:i.x+by}:i);
+test('the pill is centred in the empty middle of Sketch\'s toolbar, clear of every control',()=>{
+ const {placePill}=fixture().ui;
+ const spot=placePill({items:measured,width:1920,full:120});
+ assert.equal(spot.mode,'full');assert.ok(spot.x>=616+12&&spot.x+120<=1477-12,JSON.stringify(spot));
+ assert.equal(Math.round(spot.x+60),Math.round((616+1477)/2));
+});
+test('narrower windows keep the pill between the tool groups, then shrink it to a dot, then hide it',()=>{
+ const {placePill}=fixture().ui;
+ const at=width=>placePill({items:shift(measured,1400,width-1920),width,full:120});
+ const medium=at(1280);assert.equal(medium.mode,'full');assert.ok(medium.x>=628&&medium.x+120<=1477-640-12);
+ const narrow=at(1150);assert.equal(narrow.mode,'compact');assert.ok(narrow.x>=628&&narrow.x+30<=1477-770-12,JSON.stringify(narrow));
+ const tight=at(1080);assert.equal(tight.mode,'compact');assert.ok(tight.x>=90+12&&tight.x+30<=189-12,'falls back to the free strip beside the window buttons');
+ assert.equal(placePill({items:[{x:90,w:900}],width:1000,full:120}).mode,'hidden');
+});
+test('without accessibility data the pill falls back to the window centre',()=>{
+ const {placePill}=fixture().ui;
+ assert.deepEqual(JSON.parse(JSON.stringify(placePill({items:[],width:1000,full:100}))),{mode:'full',x:450});
+});
+test('the pill menu offers the right controls for recording and paused states',()=>{
+ const {menuModel,pillTitle}=fixture().ui;
+ const recording=menuModel({state:'recording',name:'signal visual',count:12});
+ assert.equal(recording[0].title,'signal visual · 12 frames');assert.equal(recording[0].enabled,false);
+ assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder']]);
+ const paused=menuModel({state:'paused',name:'A',count:1});
+ assert.equal(paused[0].title,'A · 1 frame · paused');assert.equal(paused[2].title,'Resume Recording');
+ assert.equal(pillTitle({state:'recording',count:3}),'Recording · 3');assert.equal(pillTitle({state:'paused',count:3}),'Paused · 3');
+});

@@ -1,6 +1,38 @@
-# Verification — Artboard Time-lapse 0.3.1
+# Verification — Artboard Time-lapse 0.4.0
 
-Built and tested on 21 October 2026 using Sketch 2026.3.1. The final plugin is installed, and the installed JavaScript and manifest match the delivered bundle byte for byte.
+## Toolbar indicator and faster capture — 0.4.0
+
+Built and tested on 3 December 2026 with Sketch 2026.4.1. The installed plugin matches the delivered bundle byte for byte. 61 automated tests pass.
+
+**Cause of the slowdown.** A live A/B test used the same disposable 1600×2400 artboard (500 gradient ovals with shadows), with a 16 ms timer measuring main-thread stalls over 20 idle seconds of recording.
+
+- **0.3.1:** Sketch stalled for 2.1–2.8 seconds every 6–7 seconds while idle. Each export took only 0.2 seconds; the rest was decoding PNGs in JavaScript for duplicate detection.
+- **0.4.0:** no exports and no stalls of 150 ms or longer over the same 20 seconds. The worst timer gap was 97 ms.
+
+Exports of the user's own artboards measured 0.36 s (1920×1440) and 0.69 s (1600×5600). Decoding those PNGs took a further 0.08–0.17 s in JIT JavaScript and 0.8–2.9 s without JIT.
+
+**What changed.**
+
+- **Duplicate detection:** compares the PNG's image-defining chunks (IHDR, PLTE, tRNS, IDAT) instead of decoding pixels. Repeated exports of unchanged artwork were byte-identical in Sketch 2026.4.1. Metadata-only differences are ignored, and real pixel changes are kept (tests cover both).
+- **Capture timing:** captures follow artwork edits reported by Sketch. Selection, naming, locking, layer-list, ruler and root-position changes don't count. A capture runs once the canvas has been quiet for 2 seconds, or after 20 seconds of continuous editing, and never more than once every 5 seconds. Start, Resume, retargeting and Finish still capture immediately.
+- **Polling:** the 250 ms poll writes shared state only when it changes.
+- **Bundle size:** the shipped bundle no longer includes the PNG decoder, which takes it from 272 KB to 101 KB.
+
+**Indicator.** The floating panel is replaced by a capsule inside the recorded document's window, aligned with Sketch's toolbar buttons. Sketch 2026.4 draws its toolbar in SwiftUI without an NSToolbar, and a standard right-side title-bar accessory landed underneath Sketch's own avatar and share buttons. The capsule therefore reads the toolbar row's free space through the window's accessibility tree (about 40 ms, at most every 10 seconds or on a width change). It is placed in the fitting gap nearest the window centre, shrinks to a dot when space is tight, and hides when there is none. Placement tests use toolbar positions measured live.
+
+**Live checks.**
+
+- **Done in Sketch 2026.4.1:** on the disposable document, the capsule rendered between the tool groups ("Recording · 1"). Pause changed it to "Paused · 1" with a grey pause icon. Resume captured edits made while paused. Finish stopped the recording, removed the capsule and wrote a valid H.264/yuv420p 1600×2400 MP4. A probe confirmed that menu items built this way fire their actions.
+- **Not done live:**
+  - Clicking the capsule to open its menu.
+  - Edit-triggered capture during real canvas work. The user was editing another document at the time, and Sketch attributes edits to the front document, so scripted edits in the background QA window were correctly ignored. Command-level tests cover this path, including idle ticks with no exports and selection-only changes leaving no edit marker.
+  - Narrow-window placement on a real window. This is covered by placement tests only.
+
+The QA harness (`build-qa.mjs`, `test/qa-04-entry.js`) is not shipped. Both QA plugins and the disposable document were removed or closed after testing.
+
+## Earlier versions
+
+0.3.1 was built and tested on 21 October 2026 using Sketch 2026.3.1. The final plugin is installed, and the installed JavaScript and manifest match the delivered bundle byte for byte.
 
 ## Automated verification
 

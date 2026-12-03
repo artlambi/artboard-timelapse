@@ -15,7 +15,9 @@ function enqueue(settings,action,target) {
 function drain(settings,token) {
  const active=settings.sessionVariable(KEY);
  if(!active||active.token!==token)return [];
- const requests=settings.sessionVariable(QUEUE)||[];settings.setSessionVariable(QUEUE,[]);
+ const requests=settings.sessionVariable(QUEUE)||[];
+ if(!requests.length)return [];
+ settings.setSessionVariable(QUEUE,[]);
  return requests.filter(r=>r.token===token);
 }
 module.exports={claim,enqueue,drain,KEY};

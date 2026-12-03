@@ -1,0 +1,2387 @@
+var Buffer = require('buffer').Buffer;
+var TimeLapse = (() => {
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined") return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
+  var __commonJS = (cb, mod) => function __require2() {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  };
+
+  // node_modules/@skpm/fs/utils.js
+  var require_utils = __commonJS({
+    "node_modules/@skpm/fs/utils.js"(exports, module) {
+      module.exports.parseStat = function parseStat(result) {
+        return {
+          dev: String(result.NSFileDeviceIdentifier),
+          // ino: 48064969, The file system specific "Inode" number for the file.
+          mode: result.NSFileType | result.NSFilePosixPermissions,
+          nlink: Number(result.NSFileReferenceCount),
+          uid: String(result.NSFileOwnerAccountID),
+          gid: String(result.NSFileGroupOwnerAccountID),
+          // rdev: 0, A numeric device identifier if the file is considered "special".
+          size: Number(result.NSFileSize),
+          // blksize: 4096, The file system block size for i/o operations.
+          // blocks: 8, The number of blocks allocated for this file.
+          atimeMs: Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3,
+          mtimeMs: Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3,
+          ctimeMs: Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3,
+          birthtimeMs: Number(result.NSFileCreationDate.timeIntervalSince1970()) * 1e3,
+          atime: new Date(
+            Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3 + 0.5
+          ),
+          // the 0.5 comes from the node source. Not sure why it's added but in doubt...
+          mtime: new Date(
+            Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3 + 0.5
+          ),
+          ctime: new Date(
+            Number(result.NSFileModificationDate.timeIntervalSince1970()) * 1e3 + 0.5
+          ),
+          birthtime: new Date(
+            Number(result.NSFileCreationDate.timeIntervalSince1970()) * 1e3 + 0.5
+          ),
+          isBlockDevice: function() {
+            return result.NSFileType === NSFileTypeBlockSpecial;
+          },
+          isCharacterDevice: function() {
+            return result.NSFileType === NSFileTypeCharacterSpecial;
+          },
+          isDirectory: function() {
+            return result.NSFileType === NSFileTypeDirectory;
+          },
+          isFIFO: function() {
+            return false;
+          },
+          isFile: function() {
+            return result.NSFileType === NSFileTypeRegular;
+          },
+          isSocket: function() {
+            return result.NSFileType === NSFileTypeSocket;
+          },
+          isSymbolicLink: function() {
+            return result.NSFileType === NSFileTypeSymbolicLink;
+          }
+        };
+      };
+      var ERRORS = {
+        EPERM: {
+          message: "operation not permitted",
+          errno: -1
+        },
+        ENOENT: {
+          message: "no such file or directory",
+          errno: -2
+        },
+        EACCES: {
+          message: "permission denied",
+          errno: -13
+        },
+        ENOTDIR: {
+          message: "not a directory",
+          errno: -20
+        },
+        EISDIR: {
+          message: "illegal operation on a directory",
+          errno: -21
+        }
+      };
+      function fsError(code, options) {
+        var error = new Error(
+          code + ": " + ERRORS[code].message + ", " + (options.syscall || "") + (options.path ? " '" + options.path + "'" : "")
+        );
+        Object.keys(options).forEach(function(k) {
+          error[k] = options[k];
+        });
+        error.code = code;
+        error.errno = ERRORS[code].errno;
+        return error;
+      }
+      module.exports.fsError = fsError;
+      module.exports.fsErrorForPath = function fsErrorForPath(path, shouldBeDir, err, syscall) {
+        var fileManager = NSFileManager.defaultManager();
+        var doesExist = fileManager.fileExistsAtPath(path);
+        if (!doesExist) {
+          return fsError("ENOENT", {
+            path,
+            syscall: syscall || "open"
+          });
+        }
+        var isReadable = fileManager.isReadableFileAtPath(path);
+        if (!isReadable) {
+          return fsError("EACCES", {
+            path,
+            syscall: syscall || "open"
+          });
+        }
+        if (typeof shouldBeDir !== "undefined") {
+          var isDirectory = require_fs().lstatSync(path).isDirectory();
+          if (isDirectory && !shouldBeDir) {
+            return fsError("EISDIR", {
+              path,
+              syscall: syscall || "read"
+            });
+          } else if (!isDirectory && shouldBeDir) {
+            return fsError("ENOTDIR", {
+              path,
+              syscall: syscall || "read"
+            });
+          }
+        }
+        return new Error(err || "Unknown error while manipulating " + path);
+      };
+      module.exports.encodingFromOptions = function encodingFromOptions(options, defaultValue) {
+        return options && options.encoding ? String(options.encoding) : options ? String(options) : defaultValue;
+      };
+      module.exports.NOT_IMPLEMENTED = function NOT_IMPLEMENTED(name) {
+        return function() {
+          throw new Error(
+            "fs." + name + " is not implemented yet. If you feel like implementing it, any contribution will be gladly accepted on https://github.com/skpm/fs"
+          );
+        };
+      };
+    }
+  });
+
+  // node_modules/@skpm/fs/index.js
+  var require_fs = __commonJS({
+    "node_modules/@skpm/fs/index.js"(exports, module) {
+      var Buffer2 = __require("buffer").Buffer;
+      var utils = require_utils();
+      var parseStat = utils.parseStat;
+      var fsError = utils.fsError;
+      var fsErrorForPath = utils.fsErrorForPath;
+      var encodingFromOptions = utils.encodingFromOptions;
+      var NOT_IMPLEMENTED = utils.NOT_IMPLEMENTED;
+      module.exports.constants = {
+        F_OK: 0,
+        R_OK: 4,
+        W_OK: 2,
+        X_OK: 1
+      };
+      module.exports.access = NOT_IMPLEMENTED("access");
+      module.exports.accessSync = function(path, mode) {
+        mode = mode | 0;
+        var fileManager = NSFileManager.defaultManager();
+        switch (mode) {
+          case 0:
+            canAccess = module.exports.existsSync(path);
+            break;
+          case 1:
+            canAccess = Boolean(Number(fileManager.isExecutableFileAtPath(path)));
+            break;
+          case 2:
+            canAccess = Boolean(Number(fileManager.isWritableFileAtPath(path)));
+            break;
+          case 3:
+            canAccess = Boolean(Number(fileManager.isExecutableFileAtPath(path))) && Boolean(Number(fileManager.isWritableFileAtPath(path)));
+            break;
+          case 4:
+            canAccess = Boolean(Number(fileManager.isReadableFileAtPath(path)));
+            break;
+          case 5:
+            canAccess = Boolean(Number(fileManager.isReadableFileAtPath(path))) && Boolean(Number(fileManager.isExecutableFileAtPath(path)));
+            break;
+          case 6:
+            canAccess = Boolean(Number(fileManager.isReadableFileAtPath(path))) && Boolean(Number(fileManager.isWritableFileAtPath(path)));
+            break;
+          case 7:
+            canAccess = Boolean(Number(fileManager.isReadableFileAtPath(path))) && Boolean(Number(fileManager.isWritableFileAtPath(path))) && Boolean(Number(fileManager.isExecutableFileAtPath(path)));
+            break;
+        }
+        if (!canAccess) {
+          throw new Error("Can't access " + String(path));
+        }
+      };
+      module.exports.appendFile = NOT_IMPLEMENTED("appendFile");
+      module.exports.appendFileSync = function(file, data, options) {
+        if (!module.exports.existsSync(file)) {
+          return module.exports.writeFileSync(file, data, options);
+        }
+        var handle = NSFileHandle.fileHandleForWritingAtPath(file);
+        handle.seekToEndOfFile();
+        var encoding = encodingFromOptions(options, "utf8");
+        var nsdata = Buffer2.from(
+          data,
+          encoding === "NSData" || encoding === "buffer" ? void 0 : encoding
+        ).toNSData();
+        handle.writeData(nsdata);
+      };
+      module.exports.chmod = NOT_IMPLEMENTED("chmod");
+      module.exports.chmodSync = function(path, mode) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        fileManager.setAttributes_ofItemAtPath_error(
+          {
+            NSFilePosixPermissions: mode
+          },
+          path,
+          err
+        );
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, void 0, err.value());
+        }
+      };
+      module.exports.chown = NOT_IMPLEMENTED("chown");
+      module.exports.chownSync = NOT_IMPLEMENTED("chownSync");
+      module.exports.close = NOT_IMPLEMENTED("close");
+      module.exports.closeSync = NOT_IMPLEMENTED("closeSync");
+      module.exports.copyFile = NOT_IMPLEMENTED("copyFile");
+      module.exports.copyFileSync = function(path, dest, flags) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        fileManager.copyItemAtPath_toPath_error(path, dest, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, false, err.value());
+        }
+      };
+      module.exports.createReadStream = NOT_IMPLEMENTED("createReadStream");
+      module.exports.createWriteStream = NOT_IMPLEMENTED("createWriteStream");
+      module.exports.exists = NOT_IMPLEMENTED("exists");
+      module.exports.existsSync = function(path) {
+        var fileManager = NSFileManager.defaultManager();
+        return Boolean(Number(fileManager.fileExistsAtPath(path)));
+      };
+      module.exports.fchmod = NOT_IMPLEMENTED("fchmod");
+      module.exports.fchmodSync = NOT_IMPLEMENTED("fchmodSync");
+      module.exports.fchown = NOT_IMPLEMENTED("fchown");
+      module.exports.fchownSync = NOT_IMPLEMENTED("fchownSync");
+      module.exports.fdatasync = NOT_IMPLEMENTED("fdatasync");
+      module.exports.fdatasyncSync = NOT_IMPLEMENTED("fdatasyncSync");
+      module.exports.fstat = NOT_IMPLEMENTED("fstat");
+      module.exports.fstatSync = NOT_IMPLEMENTED("fstatSync");
+      module.exports.fsync = NOT_IMPLEMENTED("fsync");
+      module.exports.fsyncSync = NOT_IMPLEMENTED("fsyncSync");
+      module.exports.ftruncate = NOT_IMPLEMENTED("ftruncate");
+      module.exports.ftruncateSync = NOT_IMPLEMENTED("ftruncateSync");
+      module.exports.futimes = NOT_IMPLEMENTED("futimes");
+      module.exports.futimesSync = NOT_IMPLEMENTED("futimesSync");
+      module.exports.lchmod = NOT_IMPLEMENTED("lchmod");
+      module.exports.lchmodSync = NOT_IMPLEMENTED("lchmodSync");
+      module.exports.lchown = NOT_IMPLEMENTED("lchown");
+      module.exports.lchownSync = NOT_IMPLEMENTED("lchownSync");
+      module.exports.link = NOT_IMPLEMENTED("link");
+      module.exports.linkSync = function(existingPath, newPath) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        fileManager.linkItemAtPath_toPath_error(existingPath, newPath, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(existingPath, void 0, err.value());
+        }
+      };
+      module.exports.lstat = NOT_IMPLEMENTED("lstat");
+      module.exports.lstatSync = function(path) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var result = fileManager.attributesOfItemAtPath_error(path, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, void 0, err.value());
+        }
+        return parseStat(result);
+      };
+      module.exports.mkdir = NOT_IMPLEMENTED("mkdir");
+      module.exports.mkdirSync = function(path, options) {
+        var mode = 511;
+        var recursive = false;
+        if (options && options.mode) {
+          mode = options.mode;
+        }
+        if (options && options.recursive) {
+          recursive = options.recursive;
+        }
+        if (typeof options === "number") {
+          mode = options;
+        }
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        fileManager.createDirectoryAtPath_withIntermediateDirectories_attributes_error(
+          path,
+          recursive,
+          {
+            NSFilePosixPermissions: mode
+          },
+          err
+        );
+        if (err.value() !== null) {
+          throw new Error(err.value());
+        }
+      };
+      module.exports.mkdtemp = NOT_IMPLEMENTED("mkdtemp");
+      module.exports.mkdtempSync = function(path) {
+        function makeid() {
+          var text = "";
+          var possible = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+          for (var i = 0; i < 6; i++)
+            text += possible.charAt(Math.floor(Math.random() * possible.length));
+          return text;
+        }
+        var tempPath = path + makeid();
+        module.exports.mkdirSync(tempPath);
+        return tempPath;
+      };
+      module.exports.open = NOT_IMPLEMENTED("open");
+      module.exports.openSync = NOT_IMPLEMENTED("openSync");
+      module.exports.read = NOT_IMPLEMENTED("read");
+      module.exports.readdir = NOT_IMPLEMENTED("readdir");
+      module.exports.readdirSync = function(path, options) {
+        var encoding = encodingFromOptions(options, "utf8");
+        var fileManager = NSFileManager.defaultManager();
+        var paths = fileManager.subpathsAtPath(path);
+        var arr = [];
+        for (var i = 0; i < paths.length; i++) {
+          var pathName = paths[i];
+          arr.push(encoding === "buffer" ? Buffer2.from(pathName) : String(pathName));
+        }
+        return arr;
+      };
+      module.exports.readFile = NOT_IMPLEMENTED("readFile");
+      module.exports.readFileSync = function(path, options) {
+        var encoding = encodingFromOptions(options, "buffer");
+        var fileManager = NSFileManager.defaultManager();
+        var data = fileManager.contentsAtPath(path);
+        if (!data) {
+          throw fsErrorForPath(path, false);
+        }
+        var buffer = Buffer2.from(data);
+        if (encoding === "buffer") {
+          return buffer;
+        } else if (encoding === "NSData") {
+          return buffer.toNSData();
+        } else {
+          return buffer.toString(encoding);
+        }
+      };
+      module.exports.readlink = NOT_IMPLEMENTED("readlink");
+      module.exports.readlinkSync = function(path) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var result = fileManager.destinationOfSymbolicLinkAtPath_error(path, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, void 0, err.value());
+        }
+        return String(result);
+      };
+      module.exports.readSync = NOT_IMPLEMENTED("readSync");
+      module.exports.realpath = NOT_IMPLEMENTED("realpath");
+      module.exports.realpath.native = NOT_IMPLEMENTED("realpath.native");
+      module.exports.realpathSync = function(path) {
+        return String(
+          NSString.stringWithString(path).stringByResolvingSymlinksInPath()
+        );
+      };
+      module.exports.realpathSync.native = NOT_IMPLEMENTED("realpathSync.native");
+      module.exports.rename = NOT_IMPLEMENTED("rename");
+      module.exports.renameSync = function(oldPath, newPath) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        fileManager.moveItemAtPath_toPath_error(oldPath, newPath, err);
+        var error = err.value();
+        if (error !== null) {
+          if (String(error.domain()) === "NSCocoaErrorDomain" && Number(error.code()) === 516) {
+            var err2 = MOPointer.alloc().init();
+            fileManager.replaceItemAtURL_withItemAtURL_backupItemName_options_resultingItemURL_error(
+              NSURL.fileURLWithPath(newPath),
+              NSURL.fileURLWithPath(oldPath),
+              null,
+              NSFileManagerItemReplacementUsingNewMetadataOnly,
+              null,
+              err2
+            );
+            if (err2.value() !== null) {
+              throw fsErrorForPath(oldPath, void 0, err2.value());
+            }
+          } else {
+            throw fsErrorForPath(oldPath, void 0, error);
+          }
+        }
+      };
+      module.exports.rmdir = NOT_IMPLEMENTED("rmdir");
+      module.exports.rmdirSync = function(path) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var isDirectory = module.exports.lstatSync(path).isDirectory();
+        if (!isDirectory) {
+          throw fsError("ENOTDIR", {
+            path,
+            syscall: "rmdir"
+          });
+        }
+        fileManager.removeItemAtPath_error(path, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, true, err.value(), "rmdir");
+        }
+      };
+      module.exports.stat = NOT_IMPLEMENTED("stat");
+      module.exports.statSync = function(path) {
+        return module.exports.lstatSync(module.exports.realpathSync(path));
+      };
+      module.exports.symlink = NOT_IMPLEMENTED("symlink");
+      module.exports.symlinkSync = function(target, path) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var result = fileManager.createSymbolicLinkAtPath_withDestinationPath_error(
+          path,
+          target,
+          err
+        );
+        if (err.value() !== null) {
+          throw new Error(err.value());
+        }
+      };
+      module.exports.truncate = NOT_IMPLEMENTED("truncate");
+      module.exports.truncateSync = function(path, len) {
+        var hFile = NSFileHandle.fileHandleForUpdatingAtPath(sFilePath);
+        hFile.truncateFileAtOffset(len || 0);
+        hFile.closeFile();
+      };
+      module.exports.unlink = NOT_IMPLEMENTED("unlink");
+      module.exports.unlinkSync = function(path) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var isDirectory = module.exports.lstatSync(path).isDirectory();
+        if (isDirectory) {
+          throw fsError("EPERM", {
+            path,
+            syscall: "unlink"
+          });
+        }
+        var result = fileManager.removeItemAtPath_error(path, err);
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, false, err.value());
+        }
+      };
+      module.exports.unwatchFile = NOT_IMPLEMENTED("unwatchFile");
+      module.exports.utimes = NOT_IMPLEMENTED("utimes");
+      module.exports.utimesSync = function(path, aTime, mTime) {
+        var err = MOPointer.alloc().init();
+        var fileManager = NSFileManager.defaultManager();
+        var result = fileManager.setAttributes_ofItemAtPath_error(
+          {
+            NSFileModificationDate: aTime
+          },
+          path,
+          err
+        );
+        if (err.value() !== null) {
+          throw fsErrorForPath(path, void 0, err.value());
+        }
+      };
+      module.exports.watch = NOT_IMPLEMENTED("watch");
+      module.exports.watchFile = NOT_IMPLEMENTED("watchFile");
+      module.exports.write = NOT_IMPLEMENTED("write");
+      module.exports.writeFile = NOT_IMPLEMENTED("writeFile");
+      module.exports.writeFileSync = function(path, data, options) {
+        var encoding = encodingFromOptions(options, "utf8");
+        var nsdata = Buffer2.from(
+          data,
+          encoding === "NSData" || encoding === "buffer" ? void 0 : encoding
+        ).toNSData();
+        nsdata.writeToFile_atomically(path, true);
+      };
+      module.exports.writeSync = NOT_IMPLEMENTED("writeSync");
+    }
+  });
+
+  // src/checked-io.js
+  var require_checked_io = __commonJS({
+    "src/checked-io.js"(exports, module) {
+      function createCheckedIO(base, write, errorMessage) {
+        return { ...base, writeFileSync(file, data, options) {
+          const exclusive = options && options.flag === "wx";
+          if (exclusive && base.existsSync(file)) throw Error("File already exists: " + file);
+          const encoding = typeof options === "string" ? options : options && options.encoding;
+          if (!write(file, data, encoding, exclusive)) throw Error("Unable to save " + file + ": " + (errorMessage() || "filesystem write failed"));
+        } };
+      }
+      module.exports = { createCheckedIO };
+    }
+  });
+
+  // src/sketch-io.js
+  var require_sketch_io = __commonJS({
+    "src/sketch-io.js"(exports, module) {
+      var fs = require_fs();
+      var { Buffer: Buffer2 } = __require("buffer");
+      var { createCheckedIO } = require_checked_io();
+      var lastError;
+      module.exports = createCheckedIO(fs, (file, data, encoding, exclusive) => {
+        const error = MOPointer.alloc().init();
+        const bytes = Buffer2.from(data, encoding).toNSData();
+        const written = bytes.writeToFile_options_error(file, exclusive ? 2 : 1, error);
+        lastError = error.value() ? String(error.value().localizedDescription()) : null;
+        return Boolean(written);
+      }, () => lastError);
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/handleData.js
+  var require_handleData = __commonJS({
+    "node_modules/@skpm/child_process/lib/handleData.js"(exports, module) {
+      var Buffer2 = __require("buffer").Buffer;
+      function handleBuffer(buffer, encoding) {
+        if (encoding === "buffer") {
+          return buffer;
+        }
+        if (encoding === "NSData") {
+          return buffer.toNSData();
+        }
+        return buffer.toString(encoding);
+      }
+      module.exports = function handleData(data, encoding) {
+        var buffer = Buffer2.from(data);
+        return handleBuffer(buffer, encoding);
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/normalizeSpawnArguments.js
+  var require_normalizeSpawnArguments = __commonJS({
+    "node_modules/@skpm/child_process/lib/normalizeSpawnArguments.js"(exports, module) {
+      module.exports = function normalizeSpawnArguments(file, args, options) {
+        if (typeof file !== "string" || file.length === 0) {
+          throw new Error("ERR_INVALID_ARG_TYPE");
+        }
+        if (Array.isArray(args)) {
+          args = args.slice(0);
+        } else if (args !== void 0 && (args === null || typeof args !== "object")) {
+          throw new Error("ERR_INVALID_ARG_TYPE args");
+        } else {
+          options = args;
+          args = [];
+        }
+        if (options === void 0) {
+          options = {};
+        } else if (options === null || typeof options !== "object") {
+          throw new Error("ERR_INVALID_ARG_TYPE options");
+        }
+        if (options.cwd != null && typeof options.cwd !== "string") {
+          throw new Error("ERR_INVALID_ARG_TYPE options.cwd");
+        }
+        if (options.detached != null && typeof options.detached !== "boolean") {
+          throw new Error("ERR_INVALID_ARG_TYPE options.detached");
+        }
+        if (options.uid != null && !Number.isInteger(options.uid)) {
+          throw new Error("ERR_INVALID_ARG_TYPE options.uid");
+        }
+        if (options.gid != null && !Number.isInteger(options.gid)) {
+          throw new Error("ERR_INVALID_ARG_TYPE options.gid");
+        }
+        if (options.shell != null && typeof options.shell !== "boolean" && typeof options.shell !== "string") {
+          throw new Error("ERR_INVALID_ARG_TYPE options.shell");
+        }
+        if (options.argv0 != null && typeof options.argv0 !== "string") {
+          throw new Error("ERR_INVALID_ARG_TYPE options.argv0");
+        }
+        options = Object.assign({}, options);
+        if (options.shell) {
+          var command = [file].concat(args).join(" ");
+          if (typeof options.shell === "string") {
+            file = options.shell;
+          } else {
+            file = "/bin/bash";
+          }
+          args = ["-l", "-c", command];
+        }
+        if (typeof options.argv0 === "string") {
+          args.unshift(options.argv0);
+        }
+        var stdio = ["pipe", "pipe", "pipe"];
+        if (typeof options.stdio === "string") {
+          if (options.stdio === "inherit") {
+            stdio = [0, 1, 2];
+          } else {
+            stdio = [options.stdio, options.stdio, options.stdio];
+          }
+        } else if (Array.isArray(options.stdio)) {
+          if (options.stdio[0] || options.stdio[0] === 0) {
+            if (options.stdio[0] === "inherit") {
+              stdio[0] = 0;
+            } else {
+              stdio[0] = options.stdio[0];
+            }
+          }
+          if (options.stdio[1] || options.stdio[1] === 0) {
+            if (options.stdio[1] === "inherit") {
+              stdio[1] = 1;
+            } else {
+              stdio[1] = options.stdio[1];
+            }
+          }
+          if (options.stdio[2] || options.stdio[2] === 0) {
+            if (options.stdio[2] === "inherit") {
+              stdio[2] = 2;
+            } else {
+              stdio[2] = options.stdio[2];
+            }
+          }
+        }
+        var env = options.env;
+        return {
+          file,
+          args,
+          options,
+          envPairs: env,
+          stdio
+        };
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/spawnSync.js
+  var require_spawnSync = __commonJS({
+    "node_modules/@skpm/child_process/lib/spawnSync.js"(exports, module) {
+      var handleData = require_handleData();
+      var normalizeSpawnArguments = require_normalizeSpawnArguments();
+      function spawnSync(_command, _args, _options) {
+        var opts = normalizeSpawnArguments(_command, _args, _options);
+        if (opts.file[0] !== "." && opts.file[0] !== "/" && opts.file[0] !== "~") {
+          var whichChild = spawnSync(
+            "/bin/bash",
+            ["-l", "-c", "which " + opts.file],
+            { encoding: "utf8" }
+          );
+          if (whichChild.err) {
+            return whichChild;
+          }
+          var resolvedCommand = String(whichChild.stdout).trim();
+          if (!resolvedCommand.length) {
+            return {
+              err: new Error(String(opts.file) + " ENOENT")
+            };
+          }
+          return spawnSync(resolvedCommand, _args, _options);
+        }
+        var options = opts.options;
+        var pipe = NSPipe.pipe();
+        var errPipe = NSPipe.pipe();
+        try {
+          var task = NSTask.alloc().init();
+          task.setLaunchPath(
+            NSString.stringWithString(opts.file).stringByExpandingTildeInPath()
+          );
+          task.arguments = NSArray.arrayWithArray(opts.args || []);
+          if (opts.envPairs) {
+            task.environment = opts.envPairs;
+          }
+          if (options.cwd) {
+            task.setCurrentDirectoryPath(
+              NSString.stringWithString(options.cwd).stringByExpandingTildeInPath()
+            );
+          }
+          task.setStandardOutput(pipe);
+          task.setStandardError(errPipe);
+          task.launch();
+          task.waitUntilExit();
+          var stdoutIgnored = false;
+          var stderrIgnored = false;
+          var data;
+          var stdoutValue;
+          var stderrValue;
+          if (opts.stdio[1] === "ignored") {
+            stdoutIgnored = true;
+          } else if (opts.stdio[1] === 1) {
+            data = pipe.fileHandleForReading().readDataToEndOfFile();
+            stdoutValue = handleData(data, options.encoding || "buffer");
+            console.log(stdoutValue);
+          } else if (opts.stdio[1] === 2) {
+            data = pipe.fileHandleForReading().readDataToEndOfFile();
+            stdoutValue = handleData(data, options.encoding || "buffer");
+            console.error(stdoutValue);
+          }
+          if (opts.stdio[2] === "ignored") {
+            stderrIgnored = true;
+          } else if (opts.stdio[2] === 1) {
+            data = errPipe.fileHandleForReading().readDataToEndOfFile();
+            stderrValue = handleData(data, options.encoding || "buffer");
+            console.log(stderrValue);
+          } else if (opts.stdio[2] === 2) {
+            data = errPipe.fileHandleForReading().readDataToEndOfFile();
+            stderrValue = handleData(data, options.encoding || "buffer");
+            console.error(stderrValue);
+          }
+          return {
+            pid: String(task.processIdentifier()),
+            status: Number(task.terminationStatus()),
+            get stdout() {
+              if (stdoutIgnored) {
+                return null;
+              }
+              if (stdoutValue) {
+                return stdoutValue;
+              }
+              data = pipe.fileHandleForReading().readDataToEndOfFile();
+              return handleData(data, options.encoding || "buffer");
+            },
+            get stderr() {
+              if (stderrIgnored) {
+                return null;
+              }
+              if (stderrValue) {
+                return stderrValue;
+              }
+              data = errPipe.fileHandleForReading().readDataToEndOfFile();
+              return handleData(data, options.encoding || "buffer");
+            }
+          };
+        } catch (err) {
+          return {
+            err
+          };
+        }
+      }
+      module.exports = spawnSync;
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/spawn.js
+  var require_spawn = __commonJS({
+    "node_modules/@skpm/child_process/lib/spawn.js"(exports, module) {
+      var Buffer2 = __require("buffer").Buffer;
+      var EventEmitter = __require("events");
+      var Readable = __require("stream").Readable;
+      var Writable = __require("stream").Writable;
+      var spawnSync = require_spawnSync();
+      var normalizeSpawnArguments = require_normalizeSpawnArguments();
+      module.exports = function spawn(_command, _args, _options) {
+        var opts = normalizeSpawnArguments(_command, _args, _options);
+        var result = new EventEmitter();
+        if (opts.file[0] !== "." && opts.file[0] !== "/" && opts.file[0] !== "~") {
+          var whichChild = spawnSync(
+            "/bin/bash",
+            ["-l", "-c", "which " + opts.file],
+            { encoding: "utf8" }
+          );
+          var resolvedCommand = String(whichChild.stdout || "").trim();
+          if (whichChild.err || !resolvedCommand.length) {
+            result.stderr = new EventEmitter();
+            result.stdout = new EventEmitter();
+            result.pid = "-1";
+            result.stderr.setEncoding = function setEncoding(encoding) {
+              result.stderr.encoding = encoding;
+            };
+            result.stdout.setEncoding = function setEncoding(encoding) {
+              result.stdout.encoding = encoding;
+            };
+            if (!resolvedCommand.length) {
+              result.emit("error", new Error(String(opts.file) + " ENOENT"));
+            } else {
+              result.emit("error", whichChild.err);
+            }
+            return result;
+          }
+          return spawn(resolvedCommand, _args, _options);
+        }
+        var options = opts.options;
+        result.killed = false;
+        var fiber = coscript.createFiber();
+        var task;
+        var signal = null;
+        var readingStderr = false;
+        var readingStdout = false;
+        result.stderr = new Readable({
+          read: function read() {
+            readingStderr = true;
+          }
+        });
+        result.stdout = new Readable({
+          read: function read() {
+            readingStdout = true;
+          }
+        });
+        function onStdout(data) {
+          if (data && data.length() && readingStdout) {
+            if (!result.stdout.push(Buffer2.from(data))) {
+              readingStdout = false;
+              task.standardOutput().fileHandleForReading().setReadabilityHandler(null);
+            }
+          }
+        }
+        function onStderr(data) {
+          if (data && data.length() && readingStderr) {
+            if (!result.stderr.push(Buffer2.from(data))) {
+              readingStderr = false;
+              task.standardError().fileHandleForReading().setReadabilityHandler(null);
+            }
+          }
+        }
+        result.stdin = new Writable({
+          write: function write(chunk, encoding, callback) {
+            task.standardInput().fileHandleForWriting().writeData(chunk.toNSData());
+            callback();
+          },
+          final: function finish(callback) {
+            task.standardInput().fileHandleForWriting().closeFile();
+            callback();
+          }
+        });
+        result.stdio = [result.stdin, result.stdout, result.stderr];
+        try {
+          task = NSTask.alloc().init();
+          var inPipe = NSPipe.pipe();
+          var pipe = NSPipe.pipe();
+          var errPipe = NSPipe.pipe();
+          task.setStandardInput(inPipe);
+          task.setStandardOutput(pipe);
+          task.setStandardError(errPipe);
+          task.standardOutput().fileHandleForReading().setReadabilityHandler(
+            __mocha__.createBlock_function(
+              'v16@?0@"NSFileHandle"8',
+              function readStdOut(fileHandle) {
+                try {
+                  onStdout(fileHandle.availableData());
+                } catch (err) {
+                  if (typeof process !== "undefined" && process.listenerCount && process.listenerCount("uncaughtException")) {
+                    process.emit("uncaughtException", err, "uncaughtException");
+                  } else {
+                    console.error(err);
+                  }
+                }
+              }
+            )
+          );
+          task.standardError().fileHandleForReading().setReadabilityHandler(
+            __mocha__.createBlock_function(
+              'v16@?0@"NSFileHandle"8',
+              function readStdOut(fileHandle) {
+                try {
+                  onStderr(fileHandle.availableData());
+                } catch (err) {
+                  if (typeof process !== "undefined" && process.listenerCount && process.listenerCount("uncaughtException")) {
+                    process.emit("uncaughtException", err, "uncaughtException");
+                  } else {
+                    console.error(err);
+                  }
+                }
+              }
+            )
+          );
+          task.setLaunchPath(
+            NSString.stringWithString(opts.file).stringByExpandingTildeInPath()
+          );
+          task.arguments = NSArray.arrayWithArray(opts.args || []);
+          if (opts.envPairs) {
+            task.environment = opts.envPairs;
+          }
+          if (options.cwd) {
+            task.setCurrentDirectoryPath(
+              NSString.stringWithString(options.cwd).stringByExpandingTildeInPath()
+            );
+          }
+          task.setTerminationHandler(
+            __mocha__.createBlock_function(
+              'v16@?0@"NSTask"8',
+              function handleTermination(_task) {
+                try {
+                  _task.standardError().fileHandleForReading().setReadabilityHandler(null);
+                  _task.standardOutput().fileHandleForReading().setReadabilityHandler(null);
+                  result.stderr.emit("close");
+                  result.stdout.emit("close");
+                  result.killed = true;
+                  result.emit("close", Number(_task.terminationStatus()), signal);
+                } catch (err) {
+                  if (typeof process !== "undefined" && process.listenerCount && process.listenerCount("uncaughtException")) {
+                    process.emit("uncaughtException", err, "uncaughtException");
+                  } else {
+                    console.error(err);
+                  }
+                }
+                fiber.cleanup();
+              }
+            )
+          );
+          task.launch();
+        } catch (err) {
+          fiber.cleanup();
+          setImmediate(function() {
+            result.emit("error", err);
+          });
+          return result;
+        }
+        result.kill = function kill(_signal) {
+          if (!result.killed) {
+            signal = _signal;
+            task.terminate();
+          }
+        };
+        result.pid = String(task.processIdentifier());
+        return result;
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/execFile.js
+  var require_execFile = __commonJS({
+    "node_modules/@skpm/child_process/lib/execFile.js"(exports, module) {
+      var spawn = require_spawn();
+      var handleData = require_handleData();
+      function validateTimeout(timeout) {
+        if (timeout != null && !(Number.isInteger(timeout) && timeout >= 0)) {
+          throw new Error("ERR_OUT_OF_RANGE options.timeout");
+        }
+      }
+      function validateMaxBuffer(maxBuffer) {
+        if (maxBuffer != null && !(typeof maxBuffer === "number" && maxBuffer >= 0)) {
+          throw new Error("ERR_OUT_OF_RANGE options.maxBuffer");
+        }
+      }
+      function concatData(prev, data) {
+        prev.appendData(data);
+        return prev;
+      }
+      module.exports = function execFile(file, args, options, callback) {
+        var defaultOptions = {
+          encoding: "utf8",
+          timeout: 0,
+          maxBuffer: 200 * 1024,
+          killSignal: "SIGTERM",
+          cwd: void 0,
+          env: void 0,
+          shell: false
+        };
+        if (typeof args === "function") {
+          callback = args;
+          args = [];
+          options = defaultOptions;
+        } else if (typeof args === "object" && !Array.isArray(args)) {
+          callback = options;
+          options = Object.assign(defaultOptions, args);
+          args = [];
+        } else {
+          options = Object.assign(defaultOptions, options);
+        }
+        validateTimeout(options.timeout);
+        validateMaxBuffer(options.maxBuffer);
+        var child = spawn(file, args, {
+          cwd: options.cwd,
+          env: options.env,
+          gid: options.gid,
+          uid: options.uid,
+          shell: options.shell
+        });
+        var encoding = options.encoding;
+        var _stdout = [];
+        var _stderr = [];
+        var stdoutLen = 0;
+        var stderrLen = 0;
+        var killed = false;
+        var exited = false;
+        var timeoutId;
+        var ex = null;
+        var cmd = file;
+        function exithandler(code, signal) {
+          if (exited) return;
+          exited = true;
+          if (timeoutId) {
+            clearTimeout(timeoutId);
+            timeoutId = null;
+          }
+          if (!callback) return;
+          var stdout = handleData(
+            NSData.dataWithData(_stdout.reduce(concatData, NSMutableData.data())),
+            encoding
+          );
+          var stderr = handleData(
+            NSData.dataWithData(_stderr.reduce(concatData, NSMutableData.data())),
+            encoding
+          );
+          if (!ex && code === 0 && signal === null) {
+            callback(null, stdout, stderr);
+            return;
+          }
+          if (args.length !== 0) {
+            cmd += " " + args.join(" ");
+          }
+          if (!ex) {
+            ex = new Error("Command failed: " + cmd + "\n" + stderr);
+            ex.killed = child.killed || killed;
+            ex.code = code;
+            ex.signal = signal;
+          }
+          ex.cmd = cmd;
+          callback(ex, stdout, stderr);
+        }
+        function errorhandler(e) {
+          ex = e;
+          exithandler();
+        }
+        function kill() {
+          killed = true;
+          try {
+            child.kill(options.killSignal);
+          } catch (e) {
+            ex = e;
+            exithandler();
+          }
+        }
+        if (options.timeout > 0) {
+          timeoutId = setTimeout(function delayedKill() {
+            kill();
+            timeoutId = null;
+          }, options.timeout);
+        }
+        if (child.stdout) {
+          child.stdout.setEncoding("NSData");
+          child.stdout.on("data", function onChildStdout(chunk) {
+            stdoutLen += chunk.length();
+            if (stdoutLen > options.maxBuffer) {
+              ex = new Error("ERR_CHILD_PROCESS_STDIO_MAXBUFFER stdout");
+              kill();
+            } else {
+              _stdout.push(chunk);
+            }
+          });
+        }
+        if (child.stderr) {
+          child.stderr.setEncoding("NSData");
+          child.stderr.on("data", function onChildStderr(chunk) {
+            stderrLen += chunk.length();
+            if (stderrLen > options.maxBuffer) {
+              ex = new Error("ERR_CHILD_PROCESS_STDIO_MAXBUFFER stderr");
+              kill();
+            } else {
+              _stderr.push(chunk);
+            }
+          });
+        }
+        child.addListener("close", exithandler);
+        child.addListener("error", errorhandler);
+        return child;
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/exec.js
+  var require_exec = __commonJS({
+    "node_modules/@skpm/child_process/lib/exec.js"(exports, module) {
+      var execFile = require_execFile();
+      function normalizeExecArgs(command, options, callback) {
+        if (typeof options === "function") {
+          callback = options;
+          options = void 0;
+        }
+        options = Object.assign({}, options);
+        options.shell = typeof options.shell === "string" ? options.shell : true;
+        return {
+          file: command,
+          options,
+          callback
+        };
+      }
+      module.exports = function exec(command, options, callback) {
+        var opts = normalizeExecArgs(command, options, callback);
+        return execFile(opts.file, opts.options, opts.callback);
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/execFileSync.js
+  var require_execFileSync = __commonJS({
+    "node_modules/@skpm/child_process/lib/execFileSync.js"(exports, module) {
+      var spawnSync = require_spawnSync();
+      function validateTimeout(timeout) {
+        if (timeout != null && !(Number.isInteger(timeout) && timeout >= 0)) {
+          throw new Error("ERR_OUT_OF_RANGE options.timeout");
+        }
+      }
+      function validateMaxBuffer(maxBuffer) {
+        if (maxBuffer != null && !(typeof maxBuffer === "number" && maxBuffer >= 0)) {
+          throw new Error("ERR_OUT_OF_RANGE options.maxBuffer");
+        }
+      }
+      module.exports = function execFileSync(file, args, options) {
+        var defaultOptions = {
+          encoding: "buffer",
+          timeout: 0,
+          maxBuffer: 200 * 1024,
+          killSignal: "SIGTERM",
+          cwd: null,
+          env: null,
+          shell: false
+        };
+        if (typeof args === "object" && !Array.isArray(args)) {
+          options = Object.assign(defaultOptions, args);
+          args = [];
+        } else {
+          options = Object.assign(defaultOptions, options || {});
+        }
+        validateTimeout(options.timeout);
+        validateMaxBuffer(options.maxBuffer);
+        var child = spawnSync(file, args, {
+          cwd: options.cwd,
+          env: options.env,
+          gid: options.gid,
+          uid: options.uid,
+          shell: options.shell,
+          encoding: options.encoding,
+          stdio: ["pipe", "pipe", "inherit"]
+        });
+        if (child.status !== 0) {
+          var error = new Error("Failed to run: " + String(child.stderr));
+          error.pid = child.pid;
+          error.status = child.status;
+          error.stdout = child.stdout;
+          error.stderr = child.stderr;
+          throw error;
+        }
+        return child.stdout;
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/lib/execSync.js
+  var require_execSync = __commonJS({
+    "node_modules/@skpm/child_process/lib/execSync.js"(exports, module) {
+      var execFileSync = require_execFileSync();
+      function normalizeExecArgs(command, options) {
+        options = Object.assign({}, options);
+        options.shell = typeof options.shell === "string" ? options.shell : true;
+        return {
+          file: command,
+          options
+        };
+      }
+      module.exports = function execSync(command, options) {
+        var opts = normalizeExecArgs(command, options);
+        return execFileSync(opts.file, opts.options);
+      };
+    }
+  });
+
+  // node_modules/@skpm/child_process/index.js
+  var require_child_process = __commonJS({
+    "node_modules/@skpm/child_process/index.js"(exports, module) {
+      module.exports.exec = require_exec();
+      module.exports.execFile = require_execFile();
+      module.exports.spawn = require_spawn();
+      module.exports.spawnSync = require_spawnSync();
+      module.exports.execFileSync = require_execFileSync();
+      module.exports.execSync = require_execSync();
+    }
+  });
+
+  // src/target.js
+  var require_target = __commonJS({
+    "src/target.js"(exports, module) {
+      function selectedTarget(doc) {
+        if (!doc) throw Error("Open a Sketch document and select one artboard.");
+        const targets = {};
+        for (const selected of doc.selectedLayers.layers) {
+          let layer2 = selected;
+          while (layer2 && layer2.parent && layer2.parent.type !== "Page") layer2 = layer2.parent;
+          if (!layer2 || !layer2.parent || !layer2.isFrame) throw Error("Select one artboard or layers inside that artboard.");
+          targets[layer2.id] = layer2;
+        }
+        const ids = Object.keys(targets);
+        if (ids.length !== 1) throw Error("Select one artboard or layers inside that artboard.");
+        const layer = targets[ids[0]];
+        return { documentId: doc.id, layerId: layer.id, name: layer.name, width: layer.frame.width, height: layer.frame.height };
+      }
+      module.exports = { selectedTarget };
+    }
+  });
+
+  // src/follow.js
+  var require_follow = __commonJS({
+    "src/follow.js"(exports, module) {
+      var { selectedTarget } = require_target();
+      var ROOT_METADATA = /^\.(frame|name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/;
+      var NESTED_METADATA = /\.(name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/;
+      function artworkChange(path) {
+        const match = /^pages\[(\d+)\]\.layers\[(\d+)\](.+)$/.exec(String(path));
+        if (!match) return null;
+        const suffix = match[3];
+        if (ROOT_METADATA.test(suffix) || NESTED_METADATA.test(suffix)) return null;
+        return { page: Number(match[1]), index: Number(match[2]) };
+      }
+      function hasArtworkChange(changes) {
+        return changes.some((change) => !!artworkChange(change.path));
+      }
+      function findEditedTarget(doc, changes) {
+        if (!doc) return null;
+        const affected = {};
+        for (const change of changes) {
+          const hit = artworkChange(change.path);
+          if (!hit) continue;
+          const page = doc.pages[hit.page], layer2 = page && page.layers[hit.index];
+          if (layer2 && layer2.isFrame) affected[layer2.id] = layer2;
+        }
+        const ids = Object.keys(affected);
+        let layer;
+        if (ids.length === 1) layer = affected[ids[0]];
+        else if (ids.length > 1) {
+          try {
+            layer = affected[selectedTarget(doc).layerId];
+          } catch (_) {
+          }
+        }
+        return layer ? { documentId: doc.id, layerId: layer.id, name: layer.name, width: layer.frame.width, height: layer.frame.height } : null;
+      }
+      module.exports = { findEditedTarget, hasArtworkChange, artworkChange };
+    }
+  });
+
+  // src/session.js
+  var require_session = __commonJS({
+    "src/session.js"(exports, module) {
+      var fs = require_sketch_io();
+      var path = __require("path");
+      function id() {
+        return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      }
+      function persist(session, manifest) {
+        const temporary = path.join(session.folder, "session-" + id() + ".tmp");
+        session.io.writeFileSync(temporary, JSON.stringify(manifest, null, 2), "utf8");
+        try {
+          session.io.renameSync(temporary, path.join(session.folder, "session.json"));
+        } catch (error) {
+          try {
+            session.io.unlinkSync(temporary);
+          } catch (_) {
+          }
+          throw error;
+        }
+        session.manifest = manifest;
+      }
+      function createSession(root, target, settings = {}) {
+        if (!Number.isFinite(target.width) || !Number.isFinite(target.height) || target.width <= 0 || target.height <= 0) throw Error("Invalid artboard dimensions.");
+        const name = String(target.name || "Artboard").replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 60);
+        const folder = path.join(root, name + "-" + id());
+        fs.mkdirSync(folder);
+        const session = { folder, io: fs, manifest: { version: 1, documentId: target.documentId, layerId: target.layerId, name: target.name, width: target.width, height: target.height, intervalMs: 5e3, fps: 10, holdSeconds: 2, state: "paused", frames: [], createdAt: Date.now() } };
+        persist(session, session.manifest);
+        return session;
+      }
+      var SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+      var PIXEL_CHUNKS = ["IHDR", "PLTE", "tRNS", "IDAT"];
+      function invalid() {
+        return Error("Captured image is not a valid PNG.");
+      }
+      function pngInfo(bytes) {
+        if (!bytes || bytes.length < 33) throw invalid();
+        for (let i = 0; i < SIGNATURE.length; i++) if (bytes[i] !== SIGNATURE[i]) throw invalid();
+        const u32 = (at) => bytes[at] * 16777216 + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+        const chunks = [];
+        let offset = 8, width = 0, height = 0, ended = false;
+        while (offset + 12 <= bytes.length) {
+          const length = u32(offset), start = offset + 8, end = start + length;
+          if (end + 4 > bytes.length) throw invalid();
+          const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+          if (type === "IHDR") {
+            width = u32(start);
+            height = u32(start + 4);
+          }
+          if (PIXEL_CHUNKS.includes(type)) chunks.push({ start: offset + 4, end });
+          offset = end + 4;
+          if (type === "IEND") {
+            ended = true;
+            break;
+          }
+        }
+        if (!ended || !width || !height) throw invalid();
+        return { width, height, bytes, chunks };
+      }
+      function samePixels(a, b) {
+        if (!a || a.width !== b.width || a.height !== b.height || a.chunks.length !== b.chunks.length) return false;
+        for (let c = 0; c < a.chunks.length; c++) {
+          const x = a.chunks[c], y = b.chunks[c], length = x.end - x.start;
+          if (length !== y.end - y.start) return false;
+          for (let i = 0; i < length; i++) if (a.bytes[x.start + i] !== b.bytes[y.start + i]) return false;
+        }
+        return true;
+      }
+      function appendFrame(session, bytes, timestamp) {
+        const picture = pngInfo(bytes), m = session.manifest;
+        if (m.pixelWidth && (picture.width !== m.pixelWidth || picture.height !== m.pixelHeight)) throw Error("Image dimensions changed. Restore the original artboard size.");
+        if (!session.previous && m.frames.length) {
+          try {
+            session.previous = pngInfo(session.io.readFileSync(path.join(session.folder, m.frames[m.frames.length - 1].file)));
+          } catch (_) {
+            session.previous = null;
+          }
+        }
+        if (samePixels(session.previous, picture)) return { retained: false, count: m.frames.length };
+        let n = m.frames.length + 1, file;
+        do {
+          file = "frame-" + String(n++).padStart(6, "0") + ".png";
+        } while (session.io.existsSync(path.join(session.folder, file)));
+        session.io.writeFileSync(path.join(session.folder, file), bytes, { flag: "wx" });
+        const next = { ...m, pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+        persist(session, next);
+        session.previous = picture;
+        return { retained: true, count: next.frames.length };
+      }
+      function setSessionState(session, state, error, extra = {}) {
+        persist(session, { ...session.manifest, state, error: error || null, updatedAt: Date.now(), ...extra });
+      }
+      function retargetSession(session, target, timestamp) {
+        const m = session.manifest;
+        if (target.documentId !== m.documentId || target.width !== m.width || target.height !== m.height) throw Error("Incompatible artboard.");
+        const history = m.targetHistory || [{ layerId: m.layerId, name: m.name, startedAt: m.createdAt }];
+        persist(session, { ...m, layerId: target.layerId, name: target.name, targetHistory: history.concat({ layerId: target.layerId, name: target.name, startedAt: timestamp }) });
+      }
+      function bindDocument(session, documentId, documentKey) {
+        persist(session, { ...session.manifest, documentId, documentKey });
+      }
+      function loadSession(folder) {
+        const m = JSON.parse(fs.readFileSync(path.join(folder, "session.json"), "utf8"));
+        if (m.version !== 1 || !Number.isFinite(m.width) || m.width <= 0 || !Number.isFinite(m.height) || m.height <= 0 || !Array.isArray(m.frames) || m.fps !== 10 || m.holdSeconds !== 2) throw Error("Unsupported or invalid session manifest.");
+        const seen = {};
+        for (const frame of m.frames) {
+          if (!/^frame-\d{6,}\.png$/.test(frame.file) || seen[frame.file]) throw Error("Invalid frame path in session.");
+          seen[frame.file] = true;
+          const file = path.join(folder, frame.file);
+          if (!fs.existsSync(file)) throw Error("Missing frame: " + frame.file);
+          if (fs.lstatSync(file).isSymbolicLink()) throw Error("Invalid frame path: symbolic link.");
+        }
+        return { folder, manifest: m, io: fs };
+      }
+      module.exports = { createSession, appendFrame, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, id };
+    }
+  });
+
+  // src/recorder.js
+  var require_recorder = __commonJS({
+    "src/recorder.js"(exports, module) {
+      var { appendFrame, setSessionState, retargetSession } = require_session();
+      var INTERVAL_MS = 5e3;
+      var SETTLE_MS = 2e3;
+      var MAX_WAIT_MS = 2e4;
+      function createRecorder({ session, capture, resolveTarget, clock = Date.now, notify = () => {
+      }, documentIsOpen = () => true, lastChangeAt = null }) {
+        let state = session.manifest.finishedAt || session.manifest.state === "stopped" ? "stopped" : "paused", error = null, pending = null, finishing = false, nextAt = 0, disposed = false;
+        let sampledAt = -Infinity, waitingSince = null;
+        function due(now) {
+          if (!lastChangeAt) return now >= nextAt;
+          const changed = Number(lastChangeAt()) || 0;
+          if (!(changed >= sampledAt)) {
+            waitingSince = null;
+            return false;
+          }
+          if (waitingSince === null) waitingSince = now;
+          return now >= nextAt && (now - changed >= SETTLE_MS || now - waitingSince >= MAX_WAIT_MS);
+        }
+        function transition(next, message, extra = {}) {
+          state = next;
+          error = message || null;
+          try {
+            setSessionState(session, state, error, extra);
+          } catch (e) {
+            state = "error";
+            error = String(e.message || e);
+          }
+          if (error) notify(error);
+        }
+        function sample() {
+          if (pending) return pending;
+          const run = async () => {
+            try {
+              const target = resolveTarget(session.manifest.documentId, session.manifest.layerId);
+              if (!target) {
+                transition("error", "The recorded artboard or document is no longer open. Saved frames are safe.");
+                return;
+              }
+              if (target.width !== session.manifest.width || target.height !== session.manifest.height) {
+                transition("paused", "Artboard dimensions changed. Restore the original size to resume, or Finish the saved frames.");
+                return;
+              }
+              const started = clock();
+              sampledAt = started + 1;
+              waitingSince = null;
+              const bytes = await capture(target);
+              appendFrame(session, bytes, clock());
+              session.lastCaptureMs = clock() - started;
+            } catch (e) {
+              transition("error", String(e.message || e));
+            }
+          };
+          pending = run().finally(() => {
+            pending = null;
+          });
+          return pending;
+        }
+        async function suspend() {
+          if (disposed || finishing) return;
+          const resumeState = state === "paused" ? "paused" : "recording";
+          disposed = true;
+          if (pending) await pending;
+          if (state !== "error") transition("suspended", null, { resumeState });
+        }
+        return {
+          suspend,
+          async restore() {
+            if (session.manifest.finishedAt || session.manifest.state === "stopped") throw Error("This recording is finished. Start a new recording.");
+            const paused = session.manifest.state === "paused" || session.manifest.state === "suspended" && session.manifest.resumeState === "paused";
+            transition(paused ? "paused" : "recording");
+            if (state === "recording") await sample();
+            nextAt = clock() + INTERVAL_MS;
+          },
+          async start() {
+            if (disposed || finishing || state === "stopped") return;
+            transition("recording");
+            if (state === "recording") await sample();
+            nextAt = clock() + INTERVAL_MS;
+          },
+          async tick() {
+            if (!disposed && !finishing && !documentIsOpen(session.manifest.documentId)) {
+              await suspend();
+              return;
+            }
+            if (disposed || finishing || state !== "recording" || pending || !due(clock())) return;
+            await sample();
+            nextAt = clock() + INTERVAL_MS;
+          },
+          pause() {
+            if (state === "recording") transition("paused");
+          },
+          async resume() {
+            if (disposed || finishing || state !== "paused") return;
+            transition("recording");
+            if (state === "recording") await sample();
+            nextAt = clock() + INTERVAL_MS;
+          },
+          async follow(target) {
+            if (disposed || finishing || !["recording", "paused"].includes(state) || target.documentId !== session.manifest.documentId || target.layerId === session.manifest.layerId) return;
+            if (pending) await pending;
+            if (disposed || finishing || state === "error") return;
+            try {
+              const next = resolveTarget(target.documentId, target.layerId), m = session.manifest;
+              if (!next || next.width !== m.width || next.height !== m.height) return;
+              const old = resolveTarget(m.documentId, m.layerId);
+              if (state === "recording" && old && old.width === m.width && old.height === m.height) await sample();
+              if (disposed || finishing || state === "error") return;
+              retargetSession(session, { ...target, width: next.width, height: next.height }, clock());
+              if (state === "recording") await sample();
+              nextAt = clock() + INTERVAL_MS;
+              if (state !== "error") notify("Recording now follows " + target.name + ".");
+            } catch (e) {
+              transition("error", String(e.message || e));
+            }
+          },
+          async finish() {
+            if (disposed) return session;
+            finishing = true;
+            if (pending) await pending;
+            if (state === "recording" && documentIsOpen(session.manifest.documentId)) await sample();
+            transition("stopped", null, { finishedAt: clock(), resumeState: null });
+            if (state === "error") {
+              finishing = false;
+              throw Error(error);
+            }
+            disposed = true;
+            return session;
+          },
+          dispose() {
+            if (!disposed && (state === "recording" || state === "paused")) transition("suspended", null, { resumeState: state });
+            disposed = true;
+          },
+          status() {
+            return { documentId: session.manifest.documentId, layerId: session.manifest.layerId, width: session.manifest.width, height: session.manifest.height, state, error, count: session.manifest.frames.length, folder: session.folder, name: session.manifest.name, lastCaptureMs: session.lastCaptureMs || 0 };
+          }
+        };
+      }
+      module.exports = { createRecorder };
+    }
+  });
+
+  // src/sketch-adapter.js
+  var require_sketch_adapter = __commonJS({
+    "src/sketch-adapter.js"(exports, module) {
+      var sketch = __require("sketch");
+      function resolveTarget(documentId, layerId) {
+        const doc = sketch.getDocuments().find((d) => d.id === documentId);
+        const layer = doc && doc.getLayerWithID(layerId);
+        if (!layer) return null;
+        return { layer, width: layer.frame.width, height: layer.frame.height };
+      }
+      function capture(target) {
+        return sketch.export(target.layer, { formats: "png", scales: "1", output: false, trimmed: false, saveForWeb: true });
+      }
+      function documentIsOpen(documentId) {
+        return sketch.getDocuments().some((d) => d.id === documentId);
+      }
+      module.exports = { resolveTarget, capture, documentIsOpen };
+    }
+  });
+
+  // src/control.js
+  var require_control = __commonJS({
+    "src/control.js"(exports, module) {
+      var KEY = "recorder";
+      var QUEUE = "requests";
+      function claim(settings, token) {
+        const active = settings.sessionVariable(KEY);
+        if (active && !["stopped", "error", "suspended"].includes(active.state)) throw Error("A time-lapse is already running. Finish it before starting another.");
+        settings.setSessionVariable(KEY, { token, state: "starting", count: 0 });
+        settings.setSessionVariable(QUEUE, []);
+      }
+      function enqueue(settings, action, target) {
+        const active = settings.sessionVariable(KEY);
+        if (!active || ["stopped", "error", "suspended"].includes(active.state)) throw Error("No active recording. Use Export Saved Session for previous frames.");
+        const requests = settings.sessionVariable(QUEUE) || [];
+        const previous = requests[requests.length - 1];
+        if (action === "follow" && previous && previous.action === "follow" && previous.target.layerId === target.layerId) return;
+        requests.push({ token: active.token, action, ...target ? { target } : {} });
+        settings.setSessionVariable(QUEUE, requests);
+      }
+      function drain(settings, token) {
+        const active = settings.sessionVariable(KEY);
+        if (!active || active.token !== token) return [];
+        const requests = settings.sessionVariable(QUEUE) || [];
+        if (!requests.length) return [];
+        settings.setSessionVariable(QUEUE, []);
+        return requests.filter((r) => r.token === token);
+      }
+      module.exports = { claim, enqueue, drain, KEY };
+    }
+  });
+
+  // src/entry-policy.js
+  var require_entry_policy = __commonJS({
+    "src/entry-policy.js"(exports, module) {
+      var INDEX = "documentRecordingsV1";
+      function lookup(settings, documentId) {
+        return (settings.settingForKey(INDEX) || {})[documentId] || null;
+      }
+      function write(settings, documentId, record) {
+        settings.setSettingForKey(INDEX, { ...settings.settingForKey(INDEX) || {}, [documentId]: record });
+      }
+      function rememberSession(settings, session, documentPath) {
+        const record = { folder: session.folder, path: documentPath || null };
+        write(settings, session.manifest.documentKey || session.manifest.documentId, record);
+        if (documentPath) write(settings, "path:" + documentPath, record);
+      }
+      function rememberDismissal(settings, documentId, documentPath) {
+        const record = { dismissed: true, path: documentPath || null };
+        write(settings, documentId, record);
+        if (documentPath) write(settings, "path:" + documentPath, record);
+      }
+      function entryAction({ event, hasTarget, mode = "ask", record, manifest, seen = false, busy = false }) {
+        if (busy || seen || mode === "manual") return "none";
+        if (record && record.folder) {
+          if (!manifest) return "recover";
+          if (!manifest.finishedAt && manifest.state !== "stopped") {
+            if (manifest.state === "error") return "recover";
+            if (manifest.state === "paused" || manifest.resumeState === "paused" && manifest.state === "suspended") return "restore-paused";
+            return mode === "auto" ? "resume" : "prompt-resume";
+          }
+        }
+        if (record && record.dismissed || event !== "edit" || !hasTarget) return "none";
+        return mode === "auto" ? "start-new" : "prompt-new";
+      }
+      module.exports = { entryAction, lookup, rememberSession, rememberDismissal };
+    }
+  });
+
+  // src/video.js
+  var require_video = __commonJS({
+    "src/video.js"(exports, module) {
+      var fs = require_sketch_io();
+      var path = __require("path");
+      var { id, loadSession } = require_session();
+      function buildVideoArgs(session, outputPath) {
+        const m = session.manifest, w = Math.ceil(m.pixelWidth / 2) * 2, h = Math.ceil(m.pixelHeight / 2) * 2;
+        if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) throw Error("Invalid video dimensions.");
+        return [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          "-n",
+          "-framerate",
+          "10",
+          "-start_number",
+          "1",
+          "-i",
+          "frame-%06d.png",
+          "-filter_complex",
+          `color=c=white:s=${w}x${h}:r=10,format=rgba[bg];[bg][0:v]overlay=shortest=1:format=auto,format=yuv420p,tpad=stop_mode=clone:stop_duration=2[v]`,
+          "-map",
+          "[v]",
+          "-an",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "medium",
+          "-crf",
+          "18",
+          "-pix_fmt",
+          "yuv420p",
+          "-r",
+          "10",
+          "-movflags",
+          "+faststart",
+          outputPath
+        ];
+      }
+      async function exportVideo(session, { ffmpegPath, spawn }) {
+        session = loadSession(session.folder);
+        if (!session.manifest.frames.length) throw Error("No frames have been saved in this session.");
+        if (!ffmpegPath || ffmpegPath[0] !== "/" || !fs.existsSync(ffmpegPath)) throw Error("FFmpeg encoder not found. Install FFmpeg, then use Export Saved Session.");
+        const token = id(), staging = path.join(session.folder, ".encoding-" + token);
+        fs.mkdirSync(staging);
+        const output = path.join(session.folder, "timelapse-" + token + ".mp4"), temporary = path.join(staging, "result.mp4");
+        try {
+          session.manifest.frames.forEach((f, i) => fs.copyFileSync(path.join(session.folder, f.file), path.join(staging, "frame-" + String(i + 1).padStart(6, "0") + ".png")));
+          const args = buildVideoArgs(session, temporary);
+          await new Promise((resolve, reject) => {
+            let stderr = "", settled = false;
+            const failed = (e) => {
+              if (!settled) {
+                settled = true;
+                reject(e);
+              }
+            };
+            let process2;
+            try {
+              process2 = spawn(ffmpegPath, args, { cwd: staging });
+            } catch (e) {
+              failed(e);
+              return;
+            }
+            process2.on("error", failed);
+            process2.stderr.on("data", (chunk) => {
+              stderr = (stderr + String(chunk)).slice(-32e3);
+            });
+            process2.stdout.on("data", () => {
+            });
+            process2.on("close", (code) => {
+              if (settled) return;
+              settled = true;
+              if (code !== 0) reject(Error("FFmpeg encoding failed (" + code + "). " + stderr));
+              else resolve();
+            });
+            if (process2.stdin) process2.stdin.end();
+          });
+          if (!fs.existsSync(temporary) || fs.statSync(temporary).size === 0) throw Error("FFmpeg produced no video.");
+          fs.renameSync(temporary, output);
+          return { path: output };
+        } catch (e) {
+          try {
+            fs.writeFileSync(path.join(session.folder, "encoding-error.log"), String(e.stack || e), "utf8");
+          } catch (_) {
+          }
+          throw e;
+        } finally {
+          try {
+            for (const file of fs.readdirSync(staging)) fs.unlinkSync(path.join(staging, file));
+            fs.rmdirSync(staging);
+          } catch (_) {
+          }
+        }
+      }
+      module.exports = { buildVideoArgs, exportVideo };
+    }
+  });
+
+  // src/native-ui.js
+  var require_native_ui = __commonJS({
+    "src/native-ui.js"(exports, module) {
+      var asyncAPI = __require("sketch/async");
+      var timers = __require("timers");
+      function panel(height) {
+        const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 360, height), 1 | 128, 2, false);
+        window.setTitle("Artboard Time-lapse");
+        window.setFloatingPanel(true);
+        window.setHidesOnDeactivate(true);
+        window.setReleasedWhenClosed(false);
+        const screen = NSScreen.mainScreen().visibleFrame();
+        window.setFrameTopLeftPoint(NSMakePoint(screen.origin.x + screen.size.width - 380, screen.origin.y + screen.size.height - 70));
+        return window;
+      }
+      function label(window, text, x, y, w, h, size = 13) {
+        const view = NSTextField.labelWithString(String(text));
+        view.setFrame(NSMakeRect(x, y, w, h));
+        view.setFont(NSFont.systemFontOfSize(size));
+        view.setLineBreakMode(0);
+        window.contentView().addSubview(view);
+        return view;
+      }
+      function button(window, title, x, y, w, callback) {
+        const view = NSButton.alloc().initWithFrame(NSMakeRect(x, y, w, 28));
+        view.setTitle(title);
+        view.setBezelStyle(1);
+        view.setCOSJSTargetFunction(callback);
+        window.contentView().addSubview(view);
+        return view;
+      }
+      function offer({ resume = false, name, isAvailable, isVisible, onAccept, onDismiss }) {
+        const fiber = asyncAPI.createFiber(), window = panel(176);
+        let closed = false, timer;
+        function close() {
+          if (closed) return;
+          closed = true;
+          if (timer !== void 0) timers.clearInterval(timer);
+          window.orderOut(null);
+          window.close();
+          fiber.cleanup();
+        }
+        fiber.onCleanup(() => {
+          if (timer !== void 0) timers.clearInterval(timer);
+          if (!closed) {
+            closed = true;
+            window.orderOut(null);
+            window.close();
+          }
+        });
+        label(window, resume ? "Continue this recording?" : "Record this exploration?", 18, 134, 324, 25, 16);
+        label(window, resume ? "Add today\u2019s work to the same time-lapse." : "Save your progress as a time-lapse.", 18, 105, 324, 22);
+        label(window, name, 18, 82, 324, 20, 11);
+        const always = NSButton.alloc().initWithFrame(NSMakeRect(18, 49, 324, 24));
+        always.setButtonType(3);
+        always.setTitle("Always start and continue automatically");
+        window.contentView().addSubview(always);
+        button(window, "Not now", 136, 12, 94, () => {
+          close();
+          onDismiss();
+        });
+        button(window, resume ? "Continue" : "Record", 238, 12, 104, () => {
+          const automatic = Number(always.state()) === 1;
+          close();
+          if (isAvailable()) onAccept(automatic);
+        });
+        timer = timers.setInterval(() => {
+          if (closed) return;
+          if (!isAvailable()) {
+            close();
+            return;
+          }
+          if (isVisible()) window.orderFrontRegardless();
+          else window.orderOut(null);
+        }, 500);
+        window.makeKeyAndOrderFront(null);
+        return { close };
+      }
+      var PILL_TOP = 11;
+      var PILL_HEIGHT = 30;
+      var COMPACT_WIDTH = 30;
+      var ROW_BOTTOM = 52;
+      var LEFT_RESERVED = 90;
+      var RIGHT_RESERVED = 8;
+      var GAP_PADDING = 12;
+      var RESCAN_MS = 1e4;
+      function placePill({ items, width, full, compact = COMPACT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING }) {
+        if (!items.length) return full + 2 * pad <= width ? { mode: "full", x: Math.round((width - full) / 2) } : { mode: "hidden" };
+        const spans = items.filter((i) => i.w > 0 && i.x + i.w > left && i.x < width - right).map((i) => [i.x, i.x + i.w]).sort((a, b) => a[0] - b[0]);
+        const gaps = [];
+        let cursor = left;
+        for (const [from, to] of spans) {
+          if (from > cursor) gaps.push([cursor, from]);
+          cursor = Math.max(cursor, to);
+        }
+        if (width - right > cursor) gaps.push([cursor, width - right]);
+        const middle = width / 2, distance = (g) => middle < g[0] ? g[0] - middle : middle > g[1] ? middle - g[1] : 0;
+        for (const [mode, size] of [["full", full], ["compact", compact]]) {
+          const fitting = gaps.filter((g) => g[1] - g[0] >= size + 2 * pad).sort((a, b) => distance(a) - distance(b) || b[1] - b[0] - (a[1] - a[0]));
+          if (fitting.length) {
+            const g = fitting[0];
+            return { mode, x: Math.round(g[0] + (g[1] - g[0] - size) / 2) };
+          }
+        }
+        return { mode: "hidden" };
+      }
+      function frameLabel(count) {
+        return count === 1 ? "1 frame" : count + " frames";
+      }
+      function pillTitle(status) {
+        return (status.state === "paused" ? "Paused" : "Recording") + " \xB7 " + status.count;
+      }
+      function menuModel(status) {
+        const paused = status.state === "paused";
+        return [
+          { title: (status.name || "Artboard") + " \xB7 " + frameLabel(status.count || 0) + (paused ? " \xB7 paused" : ""), enabled: false },
+          { separator: true },
+          { title: paused ? "Resume Recording" : "Pause Recording", action: "toggle" },
+          { title: "Finish & Create Video", action: "finish" },
+          { separator: true },
+          { title: "Show Recording Folder", action: "folder" }
+        ];
+      }
+      function toolbarItems(window, ignore) {
+        const items = [], frame = window.frame(), originX = Number(frame.origin.x), top = Number(frame.origin.y) + Number(frame.size.height);
+        let visited = 0;
+        function walk(element, depth) {
+          if (++visited > 800) return;
+          let rect;
+          try {
+            rect = element.accessibilityFrame();
+          } catch (_) {
+            return;
+          }
+          const x = Number(rect.origin.x) - originX, y = top - (Number(rect.origin.y) + Number(rect.size.height)), w = Number(rect.size.width), h = Number(rect.size.height);
+          if (depth > 0 && (y >= ROW_BOTTOM || y + h <= 0)) return;
+          if (depth > 0 && w > 0 && w < 700 && h >= 12 && y + h <= ROW_BOTTOM + 4 && !(ignore && Math.abs(x - ignore.x) < 2 && Math.abs(w - ignore.w) < 2)) items.push({ x, w });
+          if (depth > 10) return;
+          let children;
+          try {
+            children = element.accessibilityChildren();
+          } catch (_) {
+            return;
+          }
+          if (!children) return;
+          for (let i = 0; i < children.count(); i++) walk(children.objectAtIndex(i), depth + 1);
+        }
+        walk(window.contentView(), 0);
+        return items;
+      }
+      function symbol(name, color, size) {
+        const image = NSImage.imageWithSystemSymbolName_accessibilityDescription(name, null);
+        const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(size, 0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
+        return image.imageWithSymbolConfiguration(config);
+      }
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
+        const box = NSBox.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
+        box.setBoxType(4);
+        box.setTitlePosition(0);
+        box.setBorderWidth(1);
+        box.setCornerRadius(PILL_HEIGHT / 2);
+        box.setBorderColor(NSColor.separatorColor());
+        box.setFillColor(NSColor.controlBackgroundColor());
+        box.setContentViewMargins(NSMakeSize(0, 0));
+        box.setIdentifier("timelapse-indicator");
+        box.setAutoresizingMask(1 | 4 | 8);
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
+        button2.setBordered(false);
+        button2.setImagePosition(2);
+        button2.setImageHugsTitle(true);
+        button2.setFont(NSFont.systemFontOfSize_weight(12, 0.23));
+        button2.setAutoresizingMask(2 | 16);
+        box.contentView().addSubview(button2);
+        const dots = { recording: symbol("circle.fill", NSColor.systemRedColor(), 8), paused: symbol("pause.fill", NSColor.secondaryLabelColor(), 9) };
+        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false;
+        function run(action) {
+          if (action === "toggle") onToggle();
+          if (action === "finish") onFinish();
+          if (action === "folder") onShowFolder();
+        }
+        button2.setCOSJSTargetFunction(() => {
+          if (!status || closed) return;
+          const menu = NSMenu.alloc().initWithTitle("Artboard Time-lapse");
+          menu.setAutoenablesItems(false);
+          for (const entry of menuModel(status)) {
+            if (entry.separator) {
+              menu.addItem(NSMenuItem.separatorItem());
+              continue;
+            }
+            const item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent(entry.title, null, "");
+            item.setEnabled(!!entry.action);
+            if (entry.action) {
+              const action = entry.action;
+              item.setCOSJSTargetFunction(() => run(action));
+            }
+            menu.addItem(item);
+          }
+          menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -6), box);
+        });
+        function render() {
+          const paused = status.state === "paused", title = pillTitle(status);
+          button2.setImage(paused ? dots.paused : dots.recording);
+          button2.setTitle(" " + title);
+          button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
+          button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
+          button2.sizeToFit();
+          fullWidth = Math.ceil(Number(button2.frame().size.width)) + 22;
+        }
+        function place(window) {
+          const content = window.contentView(), bounds = content.frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
+          const spot = placePill({ items, width: w, full: fullWidth });
+          if (spot.mode === "hidden") {
+            box.setHidden(true);
+            return;
+          }
+          const compact = spot.mode === "compact", pillWidth = compact ? COMPACT_WIDTH : fullWidth;
+          button2.setImagePosition(compact ? 1 : 2);
+          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, pillWidth, PILL_HEIGHT));
+          button2.setFrame(NSMakeRect(0, 0, pillWidth, PILL_HEIGHT));
+          box.setHidden(false);
+        }
+        return {
+          update(next) {
+            if (closed) return;
+            const window = getWindow();
+            if (!window) return;
+            const textKey = [next.state, next.count].join("|");
+            status = next;
+            let resized = false;
+            if (textKey !== key) {
+              render();
+              key = textKey;
+              resized = true;
+            }
+            if (!box.superview() || !box.window() || !window.isEqual(box.window())) {
+              box.removeFromSuperview();
+              window.contentView().addSubview_positioned_relativeTo(box, 1, null);
+              scannedAt = -Infinity;
+            }
+            const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
+            if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
+              const current = box.isHidden() ? null : { x: Number(box.frame().origin.x), w: Number(box.frame().size.width) };
+              items = toolbarItems(window, current);
+              scannedAt = now;
+              width = contentWidth;
+              place(window);
+            } else if (resized) place(window);
+          },
+          close() {
+            if (closed) return;
+            closed = true;
+            box.removeFromSuperview();
+          }
+        };
+      }
+      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle };
+    }
+  });
+
+  // src/commands.js
+  var require_commands = __commonJS({
+    "src/commands.js"(exports, module) {
+      var sketch = __require("sketch");
+      var settings = __require("sketch/settings");
+      var asyncAPI = __require("sketch/async");
+      var timers = __require("timers");
+      var fs = require_sketch_io();
+      var { spawn } = require_child_process();
+      var { selectedTarget } = require_target();
+      var { findEditedTarget, hasArtworkChange } = require_follow();
+      var { createSession, loadSession, setSessionState, bindDocument, id } = require_session();
+      var { createRecorder } = require_recorder();
+      var adapter = require_sketch_adapter();
+      var { claim, enqueue, drain, KEY } = require_control();
+      var { entryAction, lookup, rememberSession, rememberDismissal } = require_entry_policy();
+      var { exportVideo } = require_video();
+      var ui = require_native_ui();
+      var terminal = ["stopped", "error", "suspended"];
+      var CHANGED = "lastArtworkChange";
+      function report(error) {
+        sketch.UI.alert("Artboard Time-lapse", String(error.message || error));
+      }
+      function getDocument(documentId) {
+        return sketch.getDocuments().find((doc) => doc.id === documentId);
+      }
+      function busy() {
+        const active = settings.sessionVariable(KEY);
+        return !!active && !terminal.includes(active.state);
+      }
+      function documentKey(doc) {
+        return settings.documentSettingForKey(doc, "recordingIdentity") || doc.id;
+      }
+      function ensureDocumentKey(doc, preferred) {
+        let key = settings.documentSettingForKey(doc, "recordingIdentity");
+        const linked = key && lookup(settings, key);
+        if (!key || linked && linked.path && doc.path && linked.path !== doc.path) {
+          key = preferred || id();
+          settings.setDocumentSettingForKey(doc, "recordingIdentity", key);
+        }
+        return key;
+      }
+      function seenKey(doc) {
+        return "entrySeen:" + documentKey(doc);
+      }
+      function mode() {
+        return settings.settingForKey("recordingMode") || "ask";
+      }
+      function documentWindow(documentId) {
+        const doc = getDocument(documentId);
+        try {
+          return doc && doc.sketchObject && doc.sketchObject.windowForSheet() || null;
+        } catch (_) {
+          return null;
+        }
+      }
+      function reveal(folder) {
+        NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(folder)]);
+      }
+      function visible(doc) {
+        const current = sketch.getSelectedDocument();
+        return !current || current.id === doc.id;
+      }
+      function pickFolder(message) {
+        const panel = NSOpenPanel.openPanel();
+        panel.setMessage(message);
+        panel.setCanChooseDirectories(true);
+        panel.setCanChooseFiles(false);
+        panel.setAllowsMultipleSelection(false);
+        panel.setCanCreateDirectories(true);
+        return Number(panel.runModal()) === 1 ? String(panel.URL().path()) : null;
+      }
+      function ffmpeg() {
+        return ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].find((p) => fs.existsSync(p));
+      }
+      async function encode(session) {
+        sketch.UI.message("Creating your time-lapse\u2026");
+        const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
+        NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(result.path)]);
+        sketch.UI.message("Time-lapse saved. Your original frames are kept too.");
+        return result;
+      }
+      function recordFor(doc) {
+        const pathRecord = doc.path && lookup(settings, "path:" + doc.path);
+        if (pathRecord) return pathRecord;
+        const record = lookup(settings, documentKey(doc));
+        return record && record.path && doc.path && record.path !== doc.path ? null : record;
+      }
+      function savedFor(doc) {
+        const record = recordFor(doc);
+        if (!record || !record.folder) return null;
+        const session = loadSession(record.folder);
+        if (session.manifest.documentId !== doc.id) {
+          if (session.manifest.documentKey !== documentKey(doc) && !(doc.path && record.path === doc.path)) throw Error("This recording belongs to another document.");
+          bindDocument(session, doc.id, session.manifest.documentKey || documentKey(doc));
+        }
+        return session;
+      }
+      function validateSavedTarget(doc, session) {
+        const layer = doc.getLayerWithID(session.manifest.layerId);
+        if (!layer || !layer.isFrame) throw Error("The recorded artboard is missing. Your frames are safe. Use Start New Recording to begin a separate session.");
+      }
+      function launch(session, restore = false) {
+        let fiber, recorder, token;
+        try {
+          let publish2 = function(extra = {}) {
+            const status2 = recorder.status(), value = { token, ...status2, ...extra }, serial = JSON.stringify(value);
+            if (serial !== published) {
+              settings.setSessionVariable(KEY, value);
+              published = serial;
+            }
+            if (controls && !terminal.includes(status2.state)) controls.update(status2);
+          }, cleanup2 = function() {
+            if (cleaned) return;
+            cleaned = true;
+            if (timer !== void 0) timers.clearInterval(timer);
+            if (controls) controls.close();
+            recorder.dispose();
+            publish2();
+            if (!getDocument(doc.id)) settings.setSessionVariable(seenKey(doc), null);
+          };
+          var publish = publish2, cleanup = cleanup2;
+          if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
+          const doc = getDocument(session.manifest.documentId);
+          if (!doc) throw Error("Open the recorded document first.");
+          validateSavedTarget(doc, session);
+          token = id();
+          claim(settings, token);
+          bindDocument(session, doc.id, ensureDocumentKey(doc, session.manifest.documentKey));
+          rememberSession(settings, session, doc.path);
+          settings.setSettingForKey("lastSession", session.folder);
+          settings.setSessionVariable(seenKey(doc), true);
+          const lastChangeAt = () => {
+            const change = settings.sessionVariable(CHANGED);
+            return change && change.documentId === session.manifest.documentId ? change.at : 0;
+          };
+          fiber = asyncAPI.createFiber();
+          recorder = createRecorder({ session, ...adapter, lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
+          let timer, busyTick = false, cleaned = false, controls, published = "";
+          fiber.onCleanup(cleanup2);
+          async function run() {
+            if (busyTick || cleaned) return;
+            busyTick = true;
+            try {
+              if (session.manifest.documentId !== doc.id) {
+                bindDocument(session, doc.id, documentKey(doc));
+                rememberSession(settings, session, doc.path);
+              }
+              for (const request of drain(settings, token)) {
+                if (request.action === "suspend") continue;
+                if (request.action === "follow" && adapter.documentIsOpen(doc.id)) await recorder.follow(request.target);
+                if (request.action === "toggle") {
+                  if (recorder.status().state === "recording") recorder.pause();
+                  else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
+                }
+                if (request.action === "finish") {
+                  const saved = await recorder.finish();
+                  timers.clearInterval(timer);
+                  if (controls) {
+                    controls.close();
+                    controls = null;
+                  }
+                  publish2({ state: "encoding" });
+                  try {
+                    await encode(saved);
+                  } finally {
+                    cleanup2();
+                    fiber.cleanup();
+                  }
+                  return;
+                }
+              }
+              if (!adapter.documentIsOpen(doc.id)) {
+                await recorder.suspend();
+                cleanup2();
+                fiber.cleanup();
+                return;
+              }
+              await recorder.tick();
+              publish2();
+              if (terminal.includes(recorder.status().state)) {
+                cleanup2();
+                fiber.cleanup();
+              }
+            } catch (e) {
+              report(e);
+              cleanup2();
+              fiber.cleanup();
+            } finally {
+              busyTick = false;
+            }
+          }
+          (restore ? recorder.restore() : recorder.start()).then(() => {
+            publish2();
+            if (terminal.includes(recorder.status().state)) {
+              cleanup2();
+              fiber.cleanup();
+              return;
+            }
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: toggle, onFinish: finish, onShowFolder: () => reveal(session.folder) });
+            publish2();
+            sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
+            timer = timers.setInterval(run, 250);
+          }).catch((e) => {
+            report(e);
+            cleanup2();
+            fiber.cleanup();
+          });
+          return true;
+        } catch (e) {
+          if (token) settings.setSessionVariable(KEY, { token, state: "error", error: String(e.message || e) });
+          if (fiber) fiber.cleanup();
+          report(e);
+          return false;
+        }
+      }
+      function startRecording(target, folder) {
+        if (busy()) {
+          report(Error("A time-lapse is already running. Close that document or Finish it first."));
+          return false;
+        }
+        try {
+          const result = launch(createSession(folder, target));
+          if (result) settings.setSettingForKey("captureRoot", folder);
+          return result;
+        } catch (e) {
+          report(e);
+          return false;
+        }
+      }
+      function beginNew(doc, target, automatic = false) {
+        if (busy() || !getDocument(doc.id)) return false;
+        try {
+          target = selectedTarget(doc);
+        } catch (_) {
+          target = target || null;
+        }
+        if (!target) {
+          report(Error("Select one artboard or a layer inside it."));
+          return false;
+        }
+        let folder = automatic && settings.settingForKey("captureRoot");
+        if (!folder || !fs.existsSync(folder)) folder = pickFolder("Choose where to save your time-lapses and frames.");
+        if (!folder) return false;
+        return startRecording(target, folder);
+      }
+      function start() {
+        try {
+          if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
+          const doc = sketch.getSelectedDocument();
+          if (!doc) throw Error("Open a document first.");
+          const session = savedFor(doc);
+          if (session && !session.manifest.finishedAt && session.manifest.state !== "stopped") {
+            launch(session, true);
+            return;
+          }
+          beginNew(doc, selectedTarget(doc));
+        } catch (e) {
+          report(e);
+        }
+      }
+      function startNew() {
+        try {
+          const doc = sketch.getSelectedDocument();
+          beginNew(doc, selectedTarget(doc));
+        } catch (e) {
+          report(e);
+        }
+      }
+      function considerDocument(doc, event, target) {
+        if (!doc || busy() || settings.sessionVariable(seenKey(doc))) return;
+        const record = recordFor(doc);
+        let session = null;
+        try {
+          session = savedFor(doc);
+        } catch (_) {
+        }
+        const action = entryAction({ event, hasTarget: !!target, mode: mode(), record, manifest: session && session.manifest });
+        if (action === "none") return;
+        settings.setSessionVariable(seenKey(doc), true);
+        if (action === "recover") {
+          report(Error("This document\u2019s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording."));
+          return;
+        }
+        if (action === "resume" || action === "restore-paused") {
+          launch(session, true);
+          return;
+        }
+        if (action === "start-new") {
+          beginNew(doc, target, true);
+          return;
+        }
+        const resume = action === "prompt-resume";
+        ui.offer({
+          resume,
+          name: session ? session.manifest.name : target && target.name || "This document",
+          isAvailable: () => !!getDocument(doc.id) && !busy(),
+          isVisible: () => visible(doc),
+          onDismiss: () => {
+            if (!resume) {
+              const key = ensureDocumentKey(doc);
+              rememberDismissal(settings, key, doc.path);
+              settings.setSessionVariable(seenKey(doc), true);
+            }
+          },
+          onAccept: (automatic) => {
+            if (busy() || !getDocument(doc.id)) return;
+            const success = resume ? launch(session, true) : beginNew(doc, target, automatic);
+            if (success && automatic) settings.setSettingForKey("recordingMode", "auto");
+          }
+        });
+      }
+      function onDocumentChanged(context) {
+        try {
+          const doc = sketch.getSelectedDocument();
+          if (!doc) return;
+          const changes = Array.from(context.actionContext || []).map((change) => ({ path: String(change.fullPath()), type: Number(change.type()) }));
+          const target = findEditedTarget(doc, changes), active = settings.sessionVariable(KEY);
+          if (active && ["recording", "paused"].includes(active.state)) {
+            if (doc.id !== active.documentId) return;
+            if (hasArtworkChange(changes)) settings.setSessionVariable(CHANGED, { documentId: doc.id, at: Date.now() });
+            if (target && target.width === active.width && target.height === active.height) enqueue(settings, "follow", target);
+            return;
+          }
+          if (target) considerDocument(doc, "edit", target);
+        } catch (e) {
+          console.error("Time-lapse edit handler: " + String(e.message || e));
+        }
+      }
+      function actionDocument(context) {
+        const native = context && context.actionContext && context.actionContext.document || context && context.document;
+        if (!native) return null;
+        try {
+          return sketch.fromNative(native);
+        } catch (_) {
+          return null;
+        }
+      }
+      function onOpenDocument(context) {
+        const doc = actionDocument(context);
+        if (!doc) return;
+        settings.setSessionVariable(seenKey(doc), null);
+        const fiber = asyncAPI.createFiber();
+        timers.setTimeout(() => {
+          try {
+            considerDocument(getDocument(doc.id), "open");
+          } finally {
+            fiber.cleanup();
+          }
+        }, 600);
+      }
+      function onCloseDocument(context) {
+        const doc = actionDocument(context);
+        if (!doc) return;
+        settings.setSessionVariable(seenKey(doc), null);
+        const active = settings.sessionVariable(KEY);
+        if (active && active.documentId === doc.id && ["recording", "paused"].includes(active.state)) enqueue(settings, "suspend");
+      }
+      function toggle() {
+        try {
+          enqueue(settings, "toggle");
+        } catch (e) {
+          report(e);
+        }
+      }
+      function finish() {
+        const active = settings.sessionVariable(KEY);
+        if (active && !terminal.includes(active.state)) {
+          try {
+            enqueue(settings, "finish");
+          } catch (e) {
+            report(e);
+          }
+          return;
+        }
+        try {
+          const doc = sketch.getSelectedDocument(), session = doc && savedFor(doc);
+          if (session) {
+            setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
+            settings.setSessionVariable(seenKey(doc), true);
+            exportFolder(session.folder);
+            return;
+          }
+          if (active && active.folder) {
+            exportFolder(active.folder);
+            return;
+          }
+          throw Error("No recording for this document. Use Export Saved Session to choose one.");
+        } catch (e) {
+          report(e);
+        }
+      }
+      function status() {
+        const active = settings.sessionVariable(KEY);
+        if (!active) {
+          sketch.UI.alert("Artboard Time-lapse", "No active recording. Select an artboard and choose Start / Continue.");
+          return;
+        }
+        sketch.UI.alert("Artboard Time-lapse", `${active.name || "Artboard"}
+${active.state} \xB7 ${active.count || 0} saved frames
+${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
+      }
+      function preferences() {
+        const choices = ["Ask before recording", "Automatically start and continue", "Only start manually"];
+        sketch.UI.getInputFromUser("Recording preference", { type: sketch.UI.INPUT_TYPE.selection, possibleValues: choices, initialValue: choices[["ask", "auto", "manual"].indexOf(mode())] || choices[0] }, (error, value) => {
+          if (error) return;
+          let next = ["ask", "auto", "manual"][choices.indexOf(value)];
+          if (!next) return;
+          if (next === "auto" && !settings.settingForKey("captureRoot")) {
+            const root = pickFolder("Choose where automatic recordings should be saved.");
+            if (!root) return;
+            settings.setSettingForKey("captureRoot", root);
+          }
+          settings.setSettingForKey("recordingMode", next);
+          sketch.UI.message("Recording preference saved.");
+        });
+      }
+      function exportFolder(folder) {
+        let fiber;
+        try {
+          const session = loadSession(folder);
+          fiber = asyncAPI.createFiber();
+          encode(session).catch(report).finally(() => fiber.cleanup());
+        } catch (e) {
+          if (fiber) fiber.cleanup();
+          report(e);
+        }
+      }
+      function exportSaved() {
+        try {
+          const folder = pickFolder("Choose a time-lapse session folder containing session.json.");
+          if (folder) exportFolder(folder);
+        } catch (e) {
+          report(e);
+        }
+      }
+      module.exports = { onDocumentChanged, onOpenDocument, onCloseDocument, start, startNew, startRecording, launch, considerDocument, toggle, finish, status, preferences, exportSaved, exportFolder };
+    }
+  });
+  return require_commands();
+})();
+var start = function(context) { return TimeLapse.start(context); };
+var startNew = function(context) { return TimeLapse.startNew(context); };
+var toggle = function(context) { return TimeLapse.toggle(context); };
+var finish = function(context) { return TimeLapse.finish(context); };
+var status = function(context) { return TimeLapse.status(context); };
+var preferences = function(context) { return TimeLapse.preferences(context); };
+var exportSaved = function(context) { return TimeLapse.exportSaved(context); };
+var onDocumentChanged = function(context) { return TimeLapse.onDocumentChanged(context); };
+var onOpenDocument = function(context) { return TimeLapse.onOpenDocument(context); };
+var onCloseDocument = function(context) { return TimeLapse.onCloseDocument(context); };

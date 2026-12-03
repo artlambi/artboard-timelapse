@@ -27,13 +27,110 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
  timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible())window.orderFrontRegardless();else window.orderOut(null);},500);
  window.makeKeyAndOrderFront(null);return {close};
 }
-function recordingControls({onToggle,onFinish,isVisible}){
- const window=panel(104),title=label(window,'',18,68,324,22,13),detail=label(window,'',18,47,324,20,11);
- const toggle=button(window,'Pause',132,10,94,onToggle);button(window,'Finish',238,10,104,onFinish);let last='';
- return {update(status){
-  const key=[status.state,status.name,status.count].join('|');
-  if(key!==last){title.setStringValue((status.state==='paused'?'Paused · ':'Recording · ')+status.name);detail.setStringValue(status.count+' saved frames');toggle.setTitle(status.state==='paused'?'Resume':'Pause');last=key;}
-  if(isVisible())window.orderFrontRegardless();else window.orderOut(null);
- },close(){window.orderOut(null);window.close();}};
+// Recording indicator: a small capsule inside the recorded document's own window,
+// placed in the widest empty stretch of Sketch's toolbar row. Sketch draws its
+// toolbar in SwiftUI without an NSToolbar, so free space is found through the
+// window's accessibility tree. Clicking the capsule opens Pause/Finish/Folder.
+const PILL_TOP=11,PILL_HEIGHT=30,COMPACT_WIDTH=30,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
+function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING}){
+ if(!items.length)return full+2*pad<=width?{mode:'full',x:Math.round((width-full)/2)}:{mode:'hidden'};
+ const spans=items.filter(i=>i.w>0&&i.x+i.w>left&&i.x<width-right).map(i=>[i.x,i.x+i.w]).sort((a,b)=>a[0]-b[0]);
+ const gaps=[];let cursor=left;
+ for(const [from,to] of spans){if(from>cursor)gaps.push([cursor,from]);cursor=Math.max(cursor,to);}
+ if(width-right>cursor)gaps.push([cursor,width-right]);
+ const middle=width/2,distance=g=>middle<g[0]?g[0]-middle:middle>g[1]?middle-g[1]:0;
+ for(const [mode,size] of [['full',full],['compact',compact]]){
+  const fitting=gaps.filter(g=>g[1]-g[0]>=size+2*pad).sort((a,b)=>distance(a)-distance(b)||(b[1]-b[0])-(a[1]-a[0]));
+  if(fitting.length){const g=fitting[0];return {mode,x:Math.round(g[0]+(g[1]-g[0]-size)/2)};}
+ }
+ return {mode:'hidden'};
 }
-module.exports={offer,recordingControls};
+function frameLabel(count){return count===1?'1 frame':count+' frames';}
+function pillTitle(status){return (status.state==='paused'?'Paused':'Recording')+' · '+status.count;}
+function menuModel(status){
+ const paused=status.state==='paused';
+ return [
+  {title:(status.name||'Artboard')+' · '+frameLabel(status.count||0)+(paused?' · paused':''),enabled:false},
+  {separator:true},
+  {title:paused?'Resume Recording':'Pause Recording',action:'toggle'},
+  {title:'Finish & Create Video',action:'finish'},
+  {separator:true},
+  {title:'Show Recording Folder',action:'folder'}
+ ];
+}
+function toolbarItems(window,ignore){
+ const items=[],frame=window.frame(),originX=Number(frame.origin.x),top=Number(frame.origin.y)+Number(frame.size.height);let visited=0;
+ function walk(element,depth){
+  if(++visited>800)return;
+  let rect;try{rect=element.accessibilityFrame();}catch(_){return;}
+  const x=Number(rect.origin.x)-originX,y=top-(Number(rect.origin.y)+Number(rect.size.height)),w=Number(rect.size.width),h=Number(rect.size.height);
+  if(depth>0&&(y>=ROW_BOTTOM||y+h<=0))return;
+  if(depth>0&&w>0&&w<700&&h>=12&&y+h<=ROW_BOTTOM+4&&!(ignore&&Math.abs(x-ignore.x)<2&&Math.abs(w-ignore.w)<2))items.push({x,w});
+  if(depth>10)return;
+  let children;try{children=element.accessibilityChildren();}catch(_){return;}
+  if(!children)return;
+  for(let i=0;i<children.count();i++)walk(children.objectAtIndex(i),depth+1);
+ }
+ walk(window.contentView(),0);
+ return items;
+}
+function symbol(name,color,size){
+ const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,null);
+ const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(size,0).configurationByApplyingConfiguration(NSImageSymbolConfiguration.configurationWithPaletteColors(NSArray.arrayWithObject(color)));
+ return image.imageWithSymbolConfiguration(config);
+}
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
+ const box=NSBox.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
+ box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(1);box.setCornerRadius(PILL_HEIGHT/2);
+ box.setBorderColor(NSColor.separatorColor());box.setFillColor(NSColor.controlBackgroundColor());box.setContentViewMargins(NSMakeSize(0,0));
+ box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
+ button.setBordered(false);button.setImagePosition(2);button.setImageHugsTitle(true);button.setFont(NSFont.systemFontOfSize_weight(12,0.23));
+ button.setAutoresizingMask(2|16);box.contentView().addSubview(button);
+ const dots={recording:symbol('circle.fill',NSColor.systemRedColor(),8),paused:symbol('pause.fill',NSColor.secondaryLabelColor(),9)};
+ let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false;
+ function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
+ button.setCOSJSTargetFunction(()=>{
+  if(!status||closed)return;
+  const menu=NSMenu.alloc().initWithTitle('Artboard Time-lapse');menu.setAutoenablesItems(false);
+  for(const entry of menuModel(status)){
+   if(entry.separator){menu.addItem(NSMenuItem.separatorItem());continue;}
+   const item=NSMenuItem.alloc().initWithTitle_action_keyEquivalent(entry.title,null,'');item.setEnabled(!!entry.action);
+   if(entry.action){const action=entry.action;item.setCOSJSTargetFunction(()=>run(action));}
+   menu.addItem(item);
+  }
+  menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-6),box);
+ });
+ function render(){
+  const paused=status.state==='paused',title=pillTitle(status);
+  button.setImage(paused?dots.paused:dots.recording);button.setTitle(' '+title);
+  button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
+  button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
+  button.sizeToFit();fullWidth=Math.ceil(Number(button.frame().size.width))+22;
+ }
+ function place(window){
+  const content=window.contentView(),bounds=content.frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
+  const spot=placePill({items,width:w,full:fullWidth});
+  if(spot.mode==='hidden'){box.setHidden(true);return;}
+  const compact=spot.mode==='compact',pillWidth=compact?COMPACT_WIDTH:fullWidth;
+  button.setImagePosition(compact?1:2);
+  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,pillWidth,PILL_HEIGHT));
+  button.setFrame(NSMakeRect(0,0,pillWidth,PILL_HEIGHT));box.setHidden(false);
+ }
+ return {
+  update(next){
+   if(closed)return;
+   const window=getWindow();if(!window)return;
+   const textKey=[next.state,next.count].join('|');status=next;let resized=false;
+   if(textKey!==key){render();key=textKey;resized=true;}
+   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;}
+   const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
+   if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
+    const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
+    items=toolbarItems(window,current);scannedAt=now;width=contentWidth;place(window);
+   }else if(resized)place(window);
+  },
+  close(){if(closed)return;closed=true;box.removeFromSuperview();}
+ };
+}
+module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle};

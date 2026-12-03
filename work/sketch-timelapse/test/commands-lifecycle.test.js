@@ -19,7 +19,7 @@ function fixture(t){
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
    capture(){assert.ok(open,'must not capture after document closure');captures++;return png();},
    documentIsOpen:documentId=>open&&documentId===doc.id},
-  './native-ui':{recordingControls:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}})},
+  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
@@ -92,4 +92,21 @@ test('Not now remains dismissed at the same saved path when identity metadata wa
  f.close();delete f.metadata.recordingIdentity;f.doc.id='reopened-document';f.reopen();
  f.commands.considerDocument(f.doc,'edit',{...target,documentId:f.doc.id});
  assert.equal(f.offers.length,1);assert.deepEqual(f.alerts,[]);
+});
+
+test('an idle recording keeps ticking without exporting the artboard again',async t=>{
+ const f=fixture(t);await f.start();
+ for(let i=0;i<40;i++)await f.tick();
+ assert.equal(f.captures(),1);assert.equal(f.values.recorder.state,'recording');assert.deepEqual(f.alerts,[]);
+ f.close();await f.tick();
+});
+
+test('only artwork edits in the recorded document mark it as changed',async t=>{
+ const f=fixture(t);await f.start();f.doc.pages=[{layers:[]}];
+ const edit=(...paths)=>f.commands.onDocumentChanged({actionContext:paths.map(p=>({fullPath:()=>p,type:()=>1}))});
+ edit('pages[0].layers[0].isSelected','pages[0].layers[0].name');
+ assert.equal(f.values.lastArtworkChange,undefined);
+ const before=Date.now();edit('pages[0].layers[0].layers[3].style.fills[0].color');
+ assert.equal(f.values.lastArtworkChange.documentId,f.doc.id);assert.ok(f.values.lastArtworkChange.at>=before);
+ f.close();await f.tick();
 });

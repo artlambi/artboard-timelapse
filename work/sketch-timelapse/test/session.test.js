@@ -13,6 +13,30 @@ test('retains visual changes and suppresses duplicate PNG encodings', t => {
  assert.equal(appendFrame(s,png([0,255,0,255]),3).count,2);
  assert.deepEqual(loadSession(s.folder).manifest.frames.map(f=>f.capturedAt),[1,3]);
 });
+function withTextChunk(image){
+ const data=Buffer.from('Comment\0exported again'),chunk=Buffer.alloc(12+data.length);
+ chunk.writeUInt32BE(data.length,0);chunk.write('tEXt',4,'latin1');data.copy(chunk,8);
+ return Buffer.concat([image.subarray(0,33),chunk,image.subarray(33)]);
+}
+test('ignores ancillary PNG metadata but keeps every pixel change', t => {
+ const s=createSession(root(t),target);
+ appendFrame(s,png(),1);
+ assert.equal(appendFrame(s,withTextChunk(png()),2).retained,false);
+ assert.equal(appendFrame(s,png([255,0,0,254]),3).retained,true);
+ assert.equal(appendFrame(s,png(),4).retained,true);
+});
+test('deduplicates against the last saved frame after reopening', t => {
+ const s=createSession(root(t),target);appendFrame(s,png(),1);
+ const reopened=loadSession(s.folder);
+ assert.equal(appendFrame(reopened,png(),2).retained,false);
+ assert.equal(appendFrame(reopened,png([0,0,0,255]),3).count,2);
+});
+test('rejects truncated or non-PNG captures without saving them', t => {
+ const s=createSession(root(t),target);
+ assert.throws(()=>appendFrame(s,png().subarray(0,40),1),/valid PNG/);
+ assert.throws(()=>appendFrame(s,Buffer.from('not an image at all, definitely not one'),1),/valid PNG/);
+ assert.equal(loadSession(s.folder).manifest.frames.length,0);
+});
 test('same target creates separate sessions and roundtrips paused state', t=>{
  const dir=root(t), a=createSession(dir,target), b=createSession(dir,target);
  assert.notEqual(a.folder,b.folder);

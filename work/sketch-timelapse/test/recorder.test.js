@@ -16,6 +16,42 @@ test('samples immediately and at five seconds, with pause/resume/final capture',
  f.color([255,255,0,255]);await f.recorder.finish();assert.equal(f.session.manifest.frames.length,4);
  assert.equal(f.recorder.status().state,'stopped');f.time(20000);await f.recorder.tick();assert.equal(f.session.manifest.frames.length,4);
 });
+function editFixture(t){
+ let now=0,changedAt=0,calls=0,color=[255,0,0,255];const session=createSession(root(t),target);
+ const recorder=createRecorder({session,capture:()=>{calls++;return png(color);},resolveTarget:()=>target,clock:()=>now,lastChangeAt:()=>changedAt});
+ return {session,recorder,calls:()=>calls,at:n=>now=n,edit:(n,c)=>{now=n;changedAt=n;if(c)color=c;}};
+}
+test('an idle recording never exports the artboard again',async t=>{
+ const f=editFixture(t);await f.recorder.start();assert.equal(f.calls(),1);
+ for(let n=5000;n<=120000;n+=250){f.at(n);await f.recorder.tick();}
+ assert.equal(f.calls(),1);assert.equal(f.session.manifest.frames.length,1);
+});
+test('edits are captured once the canvas has been quiet for two seconds',async t=>{
+ const f=editFixture(t);await f.recorder.start();
+ f.edit(6000,[0,255,0,255]);await f.recorder.tick();assert.equal(f.calls(),1,'no export mid-edit');
+ f.at(7999);await f.recorder.tick();assert.equal(f.calls(),1);
+ f.at(8000);await f.recorder.tick();assert.equal(f.calls(),2);assert.equal(f.session.manifest.frames.length,2);
+ f.at(30000);await f.recorder.tick();assert.equal(f.calls(),2,'nothing new since the last capture');
+});
+test('continuous editing is still captured every twenty seconds',async t=>{
+ const f=editFixture(t);await f.recorder.start();
+ for(let n=6000;n<26000;n+=250){f.edit(n,[n%256,0,0,255]);await f.recorder.tick();}
+ assert.equal(f.calls(),1);
+ f.edit(26000,[1,2,3,255]);await f.recorder.tick();assert.equal(f.calls(),2);
+});
+test('quiet captures keep the five-second minimum spacing',async t=>{
+ const f=editFixture(t);await f.recorder.start();
+ f.edit(100,[0,255,0,255]);f.at(2500);await f.recorder.tick();assert.equal(f.calls(),1);
+ f.at(5000);await f.recorder.tick();assert.equal(f.calls(),2);
+});
+test('an edit during an export is captured afterwards, not lost',async t=>{
+ let now=0,changedAt=0,calls=0,release;const session=createSession(root(t),target);
+ const recorder=createRecorder({session,resolveTarget:()=>target,clock:()=>now,lastChangeAt:()=>changedAt,
+  capture:()=>{calls++;if(calls===2)return new Promise(r=>release=r);return png([calls,0,0,255]);}});
+ await recorder.start();changedAt=now=6000;now=9000;const slow=recorder.tick();
+ changedAt=9100;release(png([9,9,9,255]));await slow;
+ now=14200;await recorder.tick();assert.equal(calls,3);
+});
 test('resize pauses; finish preserves the last valid frames',async t=>{
  const f=fixture(t);await f.recorder.start();f.target({...target,width:5});f.time(5000);await f.recorder.tick();
  assert.equal(f.recorder.status().state,'paused');assert.match(f.recorder.status().error,/size|dimension/i);

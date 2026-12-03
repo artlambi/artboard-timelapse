@@ -1,12 +1,12 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
-const {selectedTarget}=require('./target'),{findEditedTarget}=require('./follow');
+const {selectedTarget}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
 const {createSession,loadSession,setSessionState,bindDocument,id}=require('./session');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,KEY}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
-const terminal=['stopped','error','suspended'];
+const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChange';
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
 function busy(){const active=settings.sessionVariable(KEY);return !!active&&!terminal.includes(active.state);}
@@ -14,6 +14,8 @@ function documentKey(doc){return settings.documentSettingForKey(doc,'recordingId
 function ensureDocumentKey(doc,preferred){let key=settings.documentSettingForKey(doc,'recordingIdentity');const linked=key&&lookup(settings,key);if(!key||linked&&linked.path&&doc.path&&linked.path!==doc.path){key=preferred||id();settings.setDocumentSettingForKey(doc,'recordingIdentity',key);}return key;}
 function seenKey(doc){return 'entrySeen:'+documentKey(doc);}
 function mode(){return settings.settingForKey('recordingMode')||'ask';}
+function documentWindow(documentId){const doc=getDocument(documentId);try{return doc&&doc.sketchObject&&doc.sketchObject.windowForSheet()||null;}catch(_){return null;}}
+function reveal(folder){NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(folder)]);}
 function visible(doc){const current=sketch.getSelectedDocument();return !current||current.id===doc.id;}
 function pickFolder(message){
  const panel=NSOpenPanel.openPanel();panel.setMessage(message);panel.setCanChooseDirectories(true);panel.setCanChooseFiles(false);panel.setAllowsMultipleSelection(false);panel.setCanCreateDirectories(true);
@@ -44,9 +46,14 @@ function launch(session,restore=false){
   const doc=getDocument(session.manifest.documentId);if(!doc)throw Error('Open the recorded document first.');
   validateSavedTarget(doc,session);token=id();claim(settings,token);bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
   rememberSession(settings,session,doc.path);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
-  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,notify:message=>sketch.UI.message(message,doc)});
-  let timer,busyTick=false,cleaned=false,controls;
-  function publish(extra={}){const status=recorder.status();settings.setSessionVariable(KEY,{token,...status,...extra});if(controls&&!terminal.includes(status.state))controls.update(status);}
+  const lastChangeAt=()=>{const change=settings.sessionVariable(CHANGED);return change&&change.documentId===session.manifest.documentId?change.at:0;};
+  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
+  let timer,busyTick=false,cleaned=false,controls,published='';
+  function publish(extra={}){
+   const status=recorder.status(),value={token,...status,...extra},serial=JSON.stringify(value);
+   if(serial!==published){settings.setSessionVariable(KEY,value);published=serial;}
+   if(controls&&!terminal.includes(status.state))controls.update(status);
+  }
   function cleanup(){if(cleaned)return;cleaned=true;if(timer!==undefined)timers.clearInterval(timer);if(controls)controls.close();recorder.dispose();publish();if(!getDocument(doc.id))settings.setSessionVariable(seenKey(doc),null);}
   fiber.onCleanup(cleanup);
   async function run(){
@@ -69,7 +76,7 @@ function launch(session,restore=false){
   }
   (restore?recorder.restore():recorder.start()).then(()=>{
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
-   controls=ui.recordingControls({onToggle:toggle,onFinish:finish,isVisible:()=>visible(doc)});publish();
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:toggle,onFinish:finish,onShowFolder:()=>reveal(session.folder)});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});
@@ -126,7 +133,9 @@ function onDocumentChanged(context){
   const changes=Array.from(context.actionContext||[]).map(change=>({path:String(change.fullPath()),type:Number(change.type())}));
   const target=findEditedTarget(doc,changes),active=settings.sessionVariable(KEY);
   if(active&&['recording','paused'].includes(active.state)){
-   if(doc.id===active.documentId&&target&&target.width===active.width&&target.height===active.height)enqueue(settings,'follow',target);
+   if(doc.id!==active.documentId)return;
+   if(hasArtworkChange(changes))settings.setSessionVariable(CHANGED,{documentId:doc.id,at:Date.now()});
+   if(target&&target.width===active.width&&target.height===active.height)enqueue(settings,'follow',target);
    return;
   }
   if(target)considerDocument(doc,'edit',target);

@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const UPNG = require('upng-js');
 
 function id() { return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10); }
 function persist(session, manifest) {
@@ -18,21 +17,48 @@ function createSession(root, target, settings={}) {
  const session={folder,io:fs,manifest:{version:1,documentId:target.documentId,layerId:target.layerId,name:target.name,width:target.width,height:target.height,intervalMs:5000,fps:10,holdSeconds:2,state:'paused',frames:[],createdAt:Date.now()}};
  persist(session,session.manifest); return session;
 }
-function decoded(bytes) {
- const array=new Uint8Array(bytes.length); for(let i=0;i<bytes.length;i++) array[i]=bytes[i];
- const decoded=UPNG.decode(array.buffer);
- return {width:decoded.width,height:decoded.height,pixels:new Uint8Array(UPNG.toRGBA8(decoded)[0])};
+
+// Decoding a large PNG in JavaScript took hundreds of milliseconds on Sketch's
+// main thread. Sketch's exporter is deterministic, so two captures show the same
+// pixels exactly when their image-defining chunks match. Ancillary metadata and
+// trailing bytes are ignored.
+const SIGNATURE=[137,80,78,71,13,10,26,10];
+const PIXEL_CHUNKS=['IHDR','PLTE','tRNS','IDAT'];
+function invalid(){return Error('Captured image is not a valid PNG.');}
+function pngInfo(bytes) {
+ if(!bytes||bytes.length<33) throw invalid();
+ for(let i=0;i<SIGNATURE.length;i++) if(bytes[i]!==SIGNATURE[i]) throw invalid();
+ const u32=at=>bytes[at]*16777216+(bytes[at+1]<<16)+(bytes[at+2]<<8)+bytes[at+3];
+ const chunks=[];let offset=8,width=0,height=0,ended=false;
+ while(offset+12<=bytes.length) {
+  const length=u32(offset),start=offset+8,end=start+length;
+  if(end+4>bytes.length) throw invalid();
+  const type=String.fromCharCode(bytes[offset+4],bytes[offset+5],bytes[offset+6],bytes[offset+7]);
+  if(type==='IHDR'){width=u32(start);height=u32(start+4);}
+  if(PIXEL_CHUNKS.includes(type)) chunks.push({start:offset+4,end});
+  offset=end+4;
+  if(type==='IEND'){ended=true;break;}
+ }
+ if(!ended||!width||!height) throw invalid();
+ return {width,height,bytes,chunks};
 }
-function equalPixels(a,b) {
- if(!a||a.width!==b.width||a.height!==b.height||a.pixels.length!==b.pixels.length) return false;
- for(let i=0;i<a.pixels.length;i++) if(a.pixels[i]!==b.pixels[i]) return false;
+function samePixels(a,b) {
+ if(!a||a.width!==b.width||a.height!==b.height||a.chunks.length!==b.chunks.length) return false;
+ for(let c=0;c<a.chunks.length;c++) {
+  const x=a.chunks[c],y=b.chunks[c],length=x.end-x.start;
+  if(length!==y.end-y.start) return false;
+  for(let i=0;i<length;i++) if(a.bytes[x.start+i]!==b.bytes[y.start+i]) return false;
+ }
  return true;
 }
 function appendFrame(session,bytes,timestamp) {
- const picture=decoded(bytes), m=session.manifest;
+ const picture=pngInfo(bytes), m=session.manifest;
  if(m.pixelWidth && (picture.width!==m.pixelWidth||picture.height!==m.pixelHeight)) throw Error('Image dimensions changed. Restore the original artboard size.');
- if(!session.previous && m.frames.length) session.previous=decoded(session.io.readFileSync(path.join(session.folder,m.frames[m.frames.length-1].file)));
- if(equalPixels(session.previous,picture)) return {retained:false,count:m.frames.length};
+ if(!session.previous && m.frames.length) {
+  try { session.previous=pngInfo(session.io.readFileSync(path.join(session.folder,m.frames[m.frames.length-1].file))); }
+  catch(_) { session.previous=null; }
+ }
+ if(samePixels(session.previous,picture)) return {retained:false,count:m.frames.length};
  let n=m.frames.length+1, file;
  do { file='frame-'+String(n++).padStart(6,'0')+'.png'; } while(session.io.existsSync(path.join(session.folder,file)));
  session.io.writeFileSync(path.join(session.folder,file),bytes,{flag:'wx'});
@@ -64,4 +90,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={createSession,appendFrame,loadSession,setSessionState,retargetSession,bindDocument,decoded,id};
+module.exports={createSession,appendFrame,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,id};

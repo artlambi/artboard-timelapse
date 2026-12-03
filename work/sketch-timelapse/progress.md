@@ -27,3 +27,6 @@ Implemented first-edit Ask/Automatic/Only manual flow, native controls, durable 
 
 ## 0.3.1 — prompt dismissal repair
 Fixed zero-valued interval cleanup in prompts and recorder; closed prompts ignore queued ticks. Three failing regressions now pass; full suite 46/46. Live installed-plugin check confirms Not now remains dismissed after further edits. Retired pre-fix QA contexts to clear their surviving timers.
+
+## 0.4.0 — toolbar indicator and faster capture (2026-12-03)
+User reports: floating panel in the way; Sketch felt slower while recording. Live A/B on a 1600×2400 artboard: 0.3.1 stalled Sketch 2.1–2.8 s every ~6 s while idle (JS PNG decoding, not export). 0.4.0: no idle exports or stalls. Chunk-level PNG comparison replaces decoding; captures follow artwork edits, after 2 s quiet / 20 s max / 5 s min; upng-js is test-only. Floating controls replaced by a toolbar capsule placed via accessibility-measured free space, with a Pause/Finish/Folder menu. 61 tests pass. Git repo created (private GitHub: artlambi/artboard-timelapse); work on branch toolbar-indicator-and-faster-capture. Not verified live: clicking the capsule menu, edit-triggered capture during real work. Details in outputs/sketch-timelapse-verification.md.
