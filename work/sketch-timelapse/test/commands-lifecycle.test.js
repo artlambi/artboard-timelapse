@@ -1,0 +1,95 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {createRequire}=require('node:module');
+const {root,png,target}=require('./helpers');
+const {createSession,loadSession}=require('../src/session');
+
+function fixture(t){
+ const values={},metadata={},alerts=[],exports=[],offers=[];
+ let open=true,interval,captures=0;
+ const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
+ const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v,
+  settingForKey:k=>values[k],setSettingForKey:(k,v)=>values[k]=v,
+  documentSettingForKey:(_doc,k)=>metadata[k],setDocumentSettingForKey:(_doc,k,v)=>metadata[k]=v};
+ const sketch={getDocuments:()=>open?[doc]:[],getSelectedDocument:()=>open?doc:null,fromNative:x=>x,
+  UI:{message(){},alert:(_title,message)=>alerts.push(message)}};
+ const mocks={'sketch':sketch,'sketch/settings':settings,
+  'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
+  'timers':{setInterval:fn=>(interval=fn,1),clearInterval(){}},
+  './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
+   capture(){assert.ok(open,'must not capture after document closure');captures++;return png();},
+   documentIsOpen:documentId=>open&&documentId===doc.id},
+  './native-ui':{recordingControls:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}})},
+  './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
+ const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
+ const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
+  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x}};
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
+ const commands=module.exports,session=createSession(root(t),target);
+ return {commands,session,doc,values,metadata,alerts,exports,offers,
+  async start(){assert.equal(commands.launch(session),true);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof interval,'function');},
+  close(){open=false;commands.onCloseDocument({actionContext:{document:doc}});},
+  reopen(){open=true;},
+  tick:()=>interval(),captures:()=>captures};
+}
+
+test('Finish queued immediately before closing is committed and exported without a closed-document capture',async t=>{
+ const f=fixture(t);await f.start();f.commands.finish();f.close();await f.tick();
+ const saved=loadSession(f.session.folder).manifest;
+ assert.equal(saved.state,'stopped');assert.ok(saved.finishedAt);assert.equal(saved.resumeState,null);
+ assert.equal(f.exports.length,1);assert.equal(f.exports[0].state,'stopped');assert.equal(f.captures(),1);
+ assert.deepEqual(f.alerts,[]);assert.equal(f.values.requests.length,0);
+});
+
+test('Pause queued immediately before closing preserves paused intent',async t=>{
+ const f=fixture(t);await f.start();f.commands.toggle();f.close();await f.tick();
+ const saved=loadSession(f.session.folder).manifest;
+ assert.equal(saved.state,'suspended');assert.equal(saved.resumeState,'paused');assert.equal(f.captures(),1);
+ assert.equal(f.exports.length,0);assert.deepEqual(f.alerts,[]);
+});
+
+test('the running command follows a native document ID change on first save',async t=>{
+ const f=fixture(t);await f.start();const identity=f.metadata.recordingIdentity;
+ f.doc.id='saved-document';await f.tick();
+ const saved=loadSession(f.session.folder).manifest;
+ assert.equal(saved.documentId,'saved-document');assert.equal(saved.documentKey,identity);assert.equal(saved.state,'recording');
+ assert.equal(f.values.documentRecordingsV1[identity].folder,f.session.folder);assert.deepEqual(f.alerts,[]);
+ f.close();await f.tick();
+});
+
+test('a copied document cannot resume the original session and gets a separate recording identity',async t=>{
+ const f=fixture(t);await f.start();const originalIdentity=f.metadata.recordingIdentity;
+ f.close();await f.tick();
+ f.doc.id='copied-document';f.doc.path='/copied-design.sketch';f.reopen();
+ f.values.recordingMode='auto';f.values.captureRoot=path.dirname(f.session.folder);
+ f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.values.recorder.state,'suspended');assert.equal(f.captures(),1);
+ assert.equal(loadSession(f.session.folder).manifest.documentId,target.documentId);
+ f.commands.considerDocument(f.doc,'edit',{...target,documentId:f.doc.id});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.values.recorder.state,'recording');assert.notEqual(f.values.recorder.folder,f.session.folder);
+ assert.notEqual(f.metadata.recordingIdentity,originalIdentity);
+ assert.equal(f.values.documentRecordingsV1[originalIdentity].folder,f.session.folder);
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].folder,f.session.folder);
+ assert.equal(loadSession(f.session.folder).manifest.documentId,target.documentId);assert.deepEqual(f.alerts,[]);
+ f.close();await f.tick();
+});
+
+test('reopening the same saved path restores its session after unsaved identity metadata is discarded',async t=>{
+ const f=fixture(t);await f.start();const identity=f.metadata.recordingIdentity;
+ f.close();await f.tick();delete f.metadata.recordingIdentity;f.doc.id='reopened-document';f.reopen();
+ f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,f.session.folder);
+ assert.equal(f.metadata.recordingIdentity,identity);
+ const saved=loadSession(f.session.folder).manifest;
+ assert.equal(saved.documentId,f.doc.id);assert.equal(saved.documentKey,identity);assert.equal(saved.frames.length,1);
+ assert.deepEqual(f.alerts,[]);f.close();await f.tick();
+});
+
+test('Not now remains dismissed at the same saved path when identity metadata was not saved',async t=>{
+ const f=fixture(t);f.commands.considerDocument(f.doc,'edit',target);
+ assert.equal(f.offers.length,1);f.offers[0].onDismiss();
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].dismissed,true);
+ f.close();delete f.metadata.recordingIdentity;f.doc.id='reopened-document';f.reopen();
+ f.commands.considerDocument(f.doc,'edit',{...target,documentId:f.doc.id});
+ assert.equal(f.offers.length,1);assert.deepEqual(f.alerts,[]);
+});

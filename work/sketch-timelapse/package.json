@@ -1,0 +1,17 @@
+{
+  "name": "artboard-timelapse",
+  "version": "0.3.1",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@skpm/child_process": "0.4.4",
+    "@skpm/fs": "0.2.6",
+    "upng-js": "2.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.11"
+  }
+}

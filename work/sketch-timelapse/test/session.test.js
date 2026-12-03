@@ -1,0 +1,52 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {png, root, target} = require('./helpers');
+const {createSession, appendFrame, loadSession, setSessionState} = require('../src/session');
+
+test('retains visual changes and suppresses duplicate PNG encodings', t => {
+ const s=createSession(root(t),target);
+ const image=png();
+ assert.equal(appendFrame(s,image,1).count,1);
+ assert.equal(appendFrame(s,Buffer.concat([image,Buffer.from('metadata')]),2).retained,false);
+ assert.equal(appendFrame(s,png([0,255,0,255]),3).count,2);
+ assert.deepEqual(loadSession(s.folder).manifest.frames.map(f=>f.capturedAt),[1,3]);
+});
+test('same target creates separate sessions and roundtrips paused state', t=>{
+ const dir=root(t), a=createSession(dir,target), b=createSession(dir,target);
+ assert.notEqual(a.folder,b.folder);
+ setSessionState(a,'paused'); assert.equal(loadSession(a.folder).manifest.state,'paused');
+});
+test('failed frame write does not advance history', t=>{
+ const s=createSession(root(t),target);
+ s.io={...fs,writeFileSync(p,...args){if(p.endsWith('.png')) throw Error('disk full');return fs.writeFileSync(p,...args);}};
+ assert.throws(()=>appendFrame(s,png(),1),/disk full/);
+ assert.equal(s.manifest.frames.length,0); assert.equal(loadSession(s.folder).manifest.frames.length,0);
+});
+test('failed manifest commit preserves orphan and cannot overwrite it', t=>{
+ const s=createSession(root(t),target);
+ s.io={...fs,renameSync(){throw Error('commit failed');}};
+ assert.throws(()=>appendFrame(s,png(),1),/commit failed/);
+ assert.equal(loadSession(s.folder).manifest.frames.length,0);
+ const orphan=fs.readdirSync(s.folder).find(f=>f.endsWith('.png'));
+ const original=fs.readFileSync(path.join(s.folder,orphan));
+ s.io=fs;
+ assert.equal(appendFrame(s,png([0,0,255,255]),2).count,1);
+ assert.deepEqual(fs.readFileSync(path.join(s.folder,orphan)),original);
+ assert.notEqual(s.manifest.frames[0].file,orphan);
+});
+test('rejects missing frames and traversal in imported manifests',t=>{
+ const s=createSession(root(t),target); appendFrame(s,png(),1);
+ const file=path.join(s.folder,'session.json');
+ const manifest=JSON.parse(fs.readFileSync(file));
+ manifest.frames[0].file='../outside.png'; fs.writeFileSync(file,JSON.stringify(manifest));
+ assert.throws(()=>loadSession(s.folder),/frame|path/i);
+ manifest.frames[0].file='frame-999999.png'; fs.writeFileSync(file,JSON.stringify(manifest));
+ assert.throws(()=>loadSession(s.folder),/missing/i);
+});
+test('rejects changed image dimensions without corrupting history',t=>{
+ const s=createSession(root(t),target); appendFrame(s,png(),1);
+ assert.throws(()=>appendFrame(s,png([1,2,3,255],4,3),2),/dimensions/i);
+ assert.equal(loadSession(s.folder).manifest.frames.length,1);
+});

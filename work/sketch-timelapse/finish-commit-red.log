@@ -1,0 +1,57 @@
+TAP version 13
+# Subtest: closing and reopening appends to the same recording without idle frames
+ok 1 - closing and reopening appends to the same recording without idle frames
+  ---
+  duration_ms: 6.937625
+  type: 'test'
+  ...
+# Subtest: paused recordings reopen paused and Finish does not capture paused work
+ok 2 - paused recordings reopen paused and Finish does not capture paused work
+  ---
+  duration_ms: 2.225792
+  type: 'test'
+  ...
+# Subtest: disposal and closed-document detection preserve unfinished intent
+ok 3 - disposal and closed-document detection preserve unfinished intent
+  ---
+  duration_ms: 2.989334
+  type: 'test'
+  ...
+# Subtest: a finished recording cannot be restored or appended by Start
+ok 4 - a finished recording cannot be restored or appended by Start
+  ---
+  duration_ms: 2.169084
+  type: 'test'
+  ...
+# Subtest: a persisted recording from abrupt runtime loss restores without overwriting history
+ok 5 - a persisted recording from abrupt runtime loss restores without overwriting history
+  ---
+  duration_ms: 2.02775
+  type: 'test'
+  ...
+# Subtest: Finish rejects a failed state commit so export cannot report a finished session
+not ok 6 - Finish rejects a failed state commit so export cannot report a finished session
+  ---
+  duration_ms: 1.397125
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/persistence.test.js:35:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/persistence.test.js:37:2)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 5
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 53.288333

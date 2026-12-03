@@ -1,0 +1,67 @@
+# Artboard Time-lapse
+
+A local Sketch plugin that follows your artwork across artboards and records its progress as PNG snapshots and turns them into an MP4.
+
+## Use it — version 0.3.1
+
+1. Start drawing inside an artboard. On the first artwork edit, the plugin asks **Record this exploration?** Opening a blank document alone does not trigger it.
+2. Choose **Record**, then pick a destination folder. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
+3. Work normally. Every five seconds, the plugin exports the current artboard at 1× and keeps the image if its pixels changed. Artwork edits in another same-sized artboard in the active recorded document move recording there automatically.
+4. The floating controls show the artwork name, saved frame count, and **Pause / Resume** and **Finish** controls. The same commands are under **Plugins → Artboard Time-lapse**.
+5. **Finish & Create Video** ends that recording permanently and creates an MP4. PNG frames remain in its folder. **Start New Recording…** creates a separate session.
+
+**Recording Preferences…** offers Ask, Automatic, and Only manual. The installed default is Ask. **Start / Continue…** manually starts or restores a recording at any time when another recording is not active.
+
+## Coming back tomorrow
+
+Close your saved Sketch document and reopen it later on this Mac. An unfinished recording keeps the same folder and frame history. In Ask mode, choose **Continue** when prompted. In Automatic mode, it resumes by itself. Closed or idle time adds no duplicate frames.
+
+A paused recording reopens paused. A finished recording stays finished; further artwork edits can begin a new recording according to your preference. Only manual mode leaves starting and continuing to the menu.
+
+Save the Sketch document so you can reopen it. The plugin stores a small recording identifier in document metadata and keeps a local folder/path index. Artwork and export presets are unchanged. A separate copied document is treated as a separate project. Moving or renaming files between sessions may require starting a new recording; the previous session remains exportable. Keep recording folders in their chosen location. Continuation is local to this Mac, not synced between computers.
+
+Only one recording can run at a time. Close its document or Finish before recording another document. Sessions already stopped by version 0.2 remain finished; they are still exportable.
+
+The video plays ten captured snapshots per second, then holds the last image for two seconds. A session with 300 distinct snapshots produces about 32 seconds of video. Idle periods disappear. Changes made and undone between samples may be missed.
+
+## Working with copies
+
+Duplicate your artboard, then keep drawing on the copy. The first artwork edit moves recording to that copy, with a short message. The previous artboard’s final state and the copy’s changes stay in the same session and video. You can repeat this, or return to an earlier version and edit it again.
+
+While paused, artwork edits can change the target but add no frames. Resume captures the latest target. Status shows which artboard is being recorded. Copies must keep the original dimensions.
+
+Automatic following applies to any same-sized artboard you edit in the original active document; it does not identify a copy’s ancestry. If you work on an unrelated artboard of that size, it will follow that too. Editing background documents through scripts is outside this workflow.
+
+## Installation
+
+The plugin is supplied as `Artboard Time-lapse.zip`. Unzip it and double-click `Artboard Time-lapse.sketchplugin`. Sketch copies it into its Plugins folder. To update an installed version, open the new bundle and replace the previous copy when prompted.
+
+Tested with Sketch **2026.3.1** on this Mac. FFmpeg is required for MP4 export and is already installed here. The plugin checks `/opt/homebrew/bin/ffmpeg` and `/usr/local/bin/ffmpeg`. It does not download anything or upload artwork.
+
+## Interrupted recording
+
+- Keep the recorded artboard at its original size. Resizing pauses capture; restore the dimensions and Resume, or Finish to export the existing frames.
+- Closing the document suspends an unfinished recording. Deleting its target interrupts capture; saved frames remain available.
+- After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the folder containing `session.json`. It creates a new video without overwriting a prior one.
+- A failure after video preparation begins leaves the PNG files intact and writes `encoding-error.log` in the session folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
+- Reopening an unfinished recording uses your Ask / Automatic / Only manual preference. Missing files or an interrupted error state show a recovery message instead of silently losing history.
+
+Keep the PNG files and `session.json` together. An incomplete image left by an interrupted write may remain in the folder but is not included in the video unless it was committed in the manifest.
+
+## Output and limits
+
+Transparent areas stay transparent in the source PNGs and become white in the MP4. The video uses H.264 and adds at most one white pixel along the right or bottom edge when necessary for even video dimensions. Only one artboard is captured at a time, with switches stored in the session history.
+
+Live checks covered captured edits, unchanged-frame suppression, pause/resume, selection changes, automatic pause on resize, Finish, and exporting a saved session after the recorder stopped. A 641×361 test artboard took roughly 14–34 ms per capture in observed samples. Complex artwork can take longer; no multi-hour stress test or forced Sketch crash was performed.
+
+## Remove it
+
+Choose **Plugins → Manage Plugins…**, select **Artboard Time-lapse**, then uninstall it. Saved recording folders remain yours to keep or remove.
+
+## Source
+
+`Artboard Time-lapse Source.zip` contains the source, tests, dependency lockfile, and build script. Unzip in its own folder, run `npm ci`, then `npm test` and `npm run build`. The build script writes the plugin into the `outputs` directory two levels above the source folder, matching the supplied workspace layout; adjust its output path if building elsewhere.
+
+## Preview
+
+`Garden preview.sketch` contains editable exploration stages. `Garden preview.png` shows the finished artwork. `Garden progress preview.mp4` uses six actual captured frames, slowed to one snapshot per second with a final two-second hold so the short example is easy to inspect. Normal plugin export remains ten snapshots per second.

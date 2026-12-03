@@ -1,0 +1,164 @@
+
+> artboard-timelapse@0.2.0 test
+> node --test test/*.test.js
+
+TAP version 13
+# Subtest: edit routing follows artwork changes, not selection, duplication, naming or canvas position
+ok 1 - edit routing follows artwork changes, not selection, duplication, naming or canvas position
+  ---
+  duration_ms: 0.637084
+  type: 'test'
+  ...
+# Subtest: ambiguous multi-artboard changes follow only a single selected affected artboard
+ok 2 - ambiguous multi-artboard changes follow only a single selected affected artboard
+  ---
+  duration_ms: 0.15325
+  type: 'test'
+  ...
+# Subtest: A to B to A remains one session with old final state and frame provenance
+ok 3 - A to B to A remains one session with old final state and frame provenance
+  ---
+  duration_ms: 10.964125
+  type: 'test'
+  ...
+# Subtest: paused edits retarget without capturing; Resume starts on copy
+ok 4 - paused edits retarget without capturing; Resume starts on copy
+  ---
+  duration_ms: 3.96
+  type: 'test'
+  ...
+# Subtest: rejects different documents or dimensions without replacing original target
+ok 5 - rejects different documents or dimensions without replacing original target
+  ---
+  duration_ms: 1.993958
+  type: 'test'
+  ...
+# Subtest: follow failure preserves target and frames; finalized recordings cannot retarget
+ok 6 - follow failure preserves target and frames; finalized recordings cannot retarget
+  ---
+  duration_ms: 6.680542
+  type: 'test'
+  ...
+# Subtest: layer-list disclosure and ruler guides are not artwork edits
+ok 7 - layer-list disclosure and ruler guides are not artwork edits
+  ---
+  duration_ms: 0.0945
+  type: 'test'
+  ...
+# Subtest: native write failures throw rather than pretending a frame was saved
+ok 8 - native write failures throw rather than pretending a frame was saved
+  ---
+  duration_ms: 0.772541
+  type: 'test'
+  ...
+# Subtest: exclusive frame writes are rejected if a frame already exists
+ok 9 - exclusive frame writes are rejected if a frame already exists
+  ---
+  duration_ms: 0.0825
+  type: 'test'
+  ...
+# Subtest: selection resolves one top-level frame and rejects ambiguity
+ok 10 - selection resolves one top-level frame and rejects ambiguity
+  ---
+  duration_ms: 0.172917
+  type: 'test'
+  ...
+# Subtest: samples immediately and at five seconds, with pause/resume/final capture
+ok 11 - samples immediately and at five seconds, with pause/resume/final capture
+  ---
+  duration_ms: 10.512916
+  type: 'test'
+  ...
+# Subtest: resize pauses; finish preserves the last valid frames
+ok 12 - resize pauses; finish preserves the last valid frames
+  ---
+  duration_ms: 3.373542
+  type: 'test'
+  ...
+# Subtest: deleted target interrupts without losing frames
+ok 13 - deleted target interrupts without losing frames
+  ---
+  duration_ms: 2.982959
+  type: 'test'
+  ...
+# Subtest: failed write stops recording and reports actual retained count
+ok 14 - failed write stops recording and reports actual retained count
+  ---
+  duration_ms: 2.811208
+  type: 'test'
+  ...
+# Subtest: finish waits for pending capture and never overlaps exports
+ok 15 - finish waits for pending capture and never overlaps exports
+  ---
+  duration_ms: 4.430084
+  type: 'test'
+  ...
+# Subtest: runtime ownership prevents duplicate Start and ignores stale controls
+ok 16 - runtime ownership prevents duplicate Start and ignores stale controls
+  ---
+  duration_ms: 0.531
+  type: 'test'
+  ...
+# Subtest: retains visual changes and suppresses duplicate PNG encodings
+ok 17 - retains visual changes and suppresses duplicate PNG encodings
+  ---
+  duration_ms: 7.153667
+  type: 'test'
+  ...
+# Subtest: same target creates separate sessions and roundtrips paused state
+ok 18 - same target creates separate sessions and roundtrips paused state
+  ---
+  duration_ms: 2.591333
+  type: 'test'
+  ...
+# Subtest: failed frame write does not advance history
+ok 19 - failed frame write does not advance history
+  ---
+  duration_ms: 2.02
+  type: 'test'
+  ...
+# Subtest: failed manifest commit preserves orphan and cannot overwrite it
+ok 20 - failed manifest commit preserves orphan and cannot overwrite it
+  ---
+  duration_ms: 3.150541
+  type: 'test'
+  ...
+# Subtest: rejects missing frames and traversal in imported manifests
+ok 21 - rejects missing frames and traversal in imported manifests
+  ---
+  duration_ms: 2.978209
+  type: 'test'
+  ...
+# Subtest: rejects changed image dimensions without corrupting history
+ok 22 - rejects changed image dimensions without corrupting history
+  ---
+  duration_ms: 1.929791
+  type: 'test'
+  ...
+# Subtest: encodes ordered odd-sized transparent PNGs in a literal unusual path
+ok 23 - encodes ordered odd-sized transparent PNGs in a literal unusual path
+  ---
+  duration_ms: 193.179458
+  type: 'test'
+  ...
+# Subtest: single-frame session exports with hold and retry preserves existing video
+ok 24 - single-frame session exports with hold and retry preserves existing video
+  ---
+  duration_ms: 72.232708
+  type: 'test'
+  ...
+# Subtest: missing encoder and failed process keep source frames retryable
+ok 25 - missing encoder and failed process keep source frames retryable
+  ---
+  duration_ms: 29.112958
+  type: 'test'
+  ...
+1..25
+# tests 25
+# suites 0
+# pass 25
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 341.70225

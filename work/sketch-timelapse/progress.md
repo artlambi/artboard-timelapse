@@ -1,0 +1,29 @@
+# SDD ledger — plan: outputs/sketch-timelapse-plan.md
+Ruling: Projectless directory is not a Git repository; use the dedicated work/sketch-timelapse directory and preserve the source and ledger rather than introducing worktree/commit machinery. Cost: no Git history, mitigated by shipping sources.
+Pre-flight: Task 1 Session feeds Tasks 2/3 unchanged; Task 2 finish returns the Session for Task 3; Task 4 validates the same built bundle. No interface conflicts.
+Task 1: in progress.
+Task 1: complete — six storage tests RED→GREEN, real filesystem persistence and PNG decoding checked.
+Task 2: recorder/control logic implemented; six behavior tests RED→GREEN, full suite 12/12.
+Ruling: Sketch 2026.3.1 rejects require('fs') as not a core package. Bundle official @skpm/fs and @skpm/child_process compatibility packages instead of externalizing them. Cost: slightly larger plugin, live verification required.
+Task 3: complete — 3 encoder tests RED→GREEN; real FFmpeg and FFprobe verify H.264/yuv420p, 4×4 padding, 2.3s sequence duration, white transparency and frame order, single-frame export, errors and retry. Suite 18/18.
+Task 2: bundle built, menu/native wiring awaiting live verification.
+Ruling: @skpm/fs writeFileSync ignores native write failures and exclusive flags. Added a checked Foundation NSData adapter to surface failures and prevent overwrite; tests RED→GREEN. Cost: a small native filesystem adapter, no private Sketch APIs.
+Live verification: production Start command displayed the folder picker and started a session selected through Sketch. Original recorder saved 3 distinct PNGs, paused at 2, resumed, and finished. Video verified visually as initial text → purple circle → orange circle/final text. FFprobe: H.264/yuv420p, 642×362 from 641×361 artboard, 2.300s. Separate saved-session export created another MP4 without overwriting the first.
+Live resize verification: second recording paused with explicit error on width 641→650; original frame preserved. Restored width before continuing.
+Ruling: native UI focus changed during testing. A separate unshipped CLI harness supplies only the destination folder and logs status, calling the exact product recording/control/export functions. Original folder picker and Start were also exercised. Cost: automated menu-navigation coverage is narrower than core live-function coverage.
+Final independent review: no Critical or Important findings; fresh suite 18/18.
+Final: minor (deferred): errors before FFmpeg launch (missing executable or staging-folder creation) appear as alerts but do not generate encoding-error.log. Captured frames remain safe. Usage documentation distinguishes this case.
+Final: Ruling: review set aside live menu/runtime behavior, forced termination, native disk-full, complex artwork fidelity, and large-document latency as requiring live evidence. Normal live capture/control/encoding tested; forced crash, native disk exhaustion, multi-hour/large-document stress remain explicitly untested. Cost: heavy real projects may expose performance or platform-specific failures not covered by the small sample.
+Task 2: complete — live production and harness commands confirmed retained runtime and cross-command communication.
+Task 4: complete — live resize pause/resume, closed-document interruption, interrupted-session export, saved-session retry, original installed final command, visual MP4 inspection verified. Final bundle installed byte-identically. Source/usage/verification and ZIP deliverables generated, ZIP integrity checked.
+Final verification: suite 18/18; independent review no blocking findings. No running recorder left. Preserving projectless source rather than deleting it; no Git history exists.
+Update 0.2.0: User approved automatic following across copies. Bounded change to current recorder. Follow actual artwork-edit events within original document, same dimensions; ignore selection/rename/root positioning/creation alone; paused edits retarget without adding frames until Resume. Keep one session with target history and frame provenance. Tests first. Replace crude sample with staged illustration.
+
+0.2.0 completed: 25 automated tests pass. Live native edit events followed A→B after artwork edit while duplication/selection alone stayed on A. Paused B→C retarget tested through the unshipped queue harness while another document was foreground; background scripted edits intentionally ignored. Six real frames exported and visually checked. Reviewer metadata-routing finding fixed via RED/GREEN regression. Installed through Sketch Replace workflow, confirmed successful, and installed JS/manifest byte-match outputs. Temporary probes removed and original script reload preference restored. Garden SVG stages, editable Sketch file, final PNG, and slowed 8-second preview delivered. Detailed limits in outputs/sketch-timelapse-verification.md.
+
+
+## 0.3.0
+Implemented first-edit Ask/Automatic/Only manual flow, native controls, durable continuation and explicit Finish. 43 tests pass and build succeeds. Live QA verified new prompt, auto start, same-session reopen, paused reopen, prompted continuation, and finished-session protection. See outputs/sketch-timelapse-verification.md for limits and review details.
+
+## 0.3.1 — prompt dismissal repair
+Fixed zero-valued interval cleanup in prompts and recorder; closed prompts ignore queued ticks. Three failing regressions now pass; full suite 46/46. Live installed-plugin check confirms Not now remains dismissed after further edits. Retired pre-fix QA contexts to clear their surviving timers.

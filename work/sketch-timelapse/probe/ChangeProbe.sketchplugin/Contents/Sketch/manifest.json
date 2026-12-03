@@ -1,0 +1,1 @@
+{"name":"Time-lapse QA Probe","identifier":"com.artlambi.timelapse-qa-probe","version":"0.0.1","disableCocoaScriptPreprocessor":true,"commands":[{"identifier":"changes","script":"probe.js","handlers":{"onDocumentChanged":"onDocumentChanged"}}]}

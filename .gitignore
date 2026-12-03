@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+work/npm-cache/
+
+# Release archives are rebuilt from source
+outputs/*.zip
+
+# Local QA plugin bundles, test recordings and scratch folders
+work/sketch-timelapse/*.sketchplugin/
+work/sketch-timelapse/live-captures/
+work/sketch-timelapse/work/

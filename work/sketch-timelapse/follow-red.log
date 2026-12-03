@@ -1,0 +1,106 @@
+TAP version 13
+# Subtest: edit routing follows artwork changes, not selection, duplication, naming or canvas position
+not ok 1 - edit routing follows artwork changes, not selection, duplication, naming or canvas position
+  ---
+  duration_ms: 0.490417
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:9:1'
+  failureType: 'testCodeFailure'
+  error: 'findEditedTarget is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:10:205)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.start (node:internal/test_runner/test:944:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+  ...
+# Subtest: ambiguous multi-artboard changes follow only a single selected affected artboard
+not ok 2 - ambiguous multi-artboard changes follow only a single selected affected artboard
+  ---
+  duration_ms: 0.074417
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:16:1'
+  failureType: 'testCodeFailure'
+  error: 'findEditedTarget is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:18:15)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: A to B to A remains one session with old final state and frame provenance
+not ok 3 - A to B to A remains one session with old final state and frame provenance
+  ---
+  duration_ms: 5.413
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:28:1'
+  failureType: 'testCodeFailure'
+  error: 'f.recorder.follow is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:30:19)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: paused edits retarget without capturing; Resume starts on copy
+not ok 4 - paused edits retarget without capturing; Resume starts on copy
+  ---
+  duration_ms: 2.316834
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:37:1'
+  failureType: 'testCodeFailure'
+  error: 'f.recorder.follow is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:39:19)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: rejects different documents or dimensions without replacing original target
+not ok 5 - rejects different documents or dimensions without replacing original target
+  ---
+  duration_ms: 1.701834
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:43:1'
+  failureType: 'testCodeFailure'
+  error: 'f.recorder.follow is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:45:19)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: follow failure preserves target and frames; finalized recordings cannot retarget
+not ok 6 - follow failure preserves target and frames; finalized recordings cannot retarget
+  ---
+  duration_ms: 2.147333
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:48:1'
+  failureType: 'testCodeFailure'
+  error: 'f.recorder.follow is not a function'
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/follow.test.js:50:19)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 0
+# fail 6
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 59.551209

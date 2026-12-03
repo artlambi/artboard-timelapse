@@ -1,0 +1,12 @@
+import {build} from 'esbuild';
+import fs from 'node:fs';import path from 'node:path';
+const output=path.resolve('../../outputs/Artboard Time-lapse.sketchplugin/Contents/Sketch');fs.mkdirSync(output,{recursive:true});
+const entries={start:'Start / Continue…',startNew:'Start New Recording…',toggle:'Pause / Resume',finish:'Finish & Create Video',status:'Status',preferences:'Recording Preferences…',exportSaved:'Export Saved Session…'};
+const commands=Object.entries(entries).map(([id,name])=>({name,identifier:id,script:'commands-v0.3.1.js',handler:id}));
+commands.push({identifier:'follow-edits',script:'commands-v0.3.1.js',handlers:{onDocumentChanged:'onDocumentChanged',actions:{OpenDocument:'onOpenDocument','CloseDocument.finish':'onCloseDocument'}}});
+fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({name:'Artboard Time-lapse',identifier:'com.artlambi.artboard-timelapse',version:'0.3.1',disableCocoaScriptPreprocessor:true,description:'Record an artboard’s progress and export a local time-lapse.',author:'Artboard Time-lapse',compatibleVersion:'2026.3',commands,menu:{title:'Artboard Time-lapse',items:Object.keys(entries)}},null,2));
+await build({entryPoints:['src/commands.js'],outfile:path.join(output,'commands-v0.3.1.js'),bundle:true,format:'iife',globalName:'TimeLapse',platform:'neutral',mainFields:['main'],target:'safari15',external:['sketch','sketch/*','buffer','path','timers','util','events','stream','os','process','string_decoder'],plugins:[{name:'sketch-runtime',setup(build){build.onResolve({filter:/^fs$/},()=>({path:path.resolve('src/sketch-io.js')}));build.onResolve({filter:/^child_process$/},()=>({path:path.resolve('node_modules/@skpm/child_process/index.js')}));}}],banner:{js:"var Buffer = require('buffer').Buffer;"},footer:{js:[...Object.keys(entries),'onDocumentChanged','onOpenDocument','onCloseDocument'].map(key=>`var ${key} = function(context) { return TimeLapse.${key}(context); };`).join('\n')}});
+console.log(output);
+const resources=path.resolve(output,'../Resources');fs.mkdirSync(resources,{recursive:true});
+const notices=['upng-js','pako','@skpm/fs','@skpm/child_process'].map(name=>name+'\n\n'+fs.readFileSync(path.join('node_modules',name,'LICENSE'),'utf8')).join('\n\n----------------\n\n');
+fs.writeFileSync(path.join(resources,'THIRD-PARTY-NOTICES.txt'),notices);

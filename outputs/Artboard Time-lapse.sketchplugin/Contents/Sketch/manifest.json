@@ -1,0 +1,76 @@
+{
+  "name": "Artboard Time-lapse",
+  "identifier": "com.artlambi.artboard-timelapse",
+  "version": "0.3.1",
+  "disableCocoaScriptPreprocessor": true,
+  "description": "Record an artboard’s progress and export a local time-lapse.",
+  "author": "Artboard Time-lapse",
+  "compatibleVersion": "2026.3",
+  "commands": [
+    {
+      "name": "Start / Continue…",
+      "identifier": "start",
+      "script": "commands-v0.3.1.js",
+      "handler": "start"
+    },
+    {
+      "name": "Start New Recording…",
+      "identifier": "startNew",
+      "script": "commands-v0.3.1.js",
+      "handler": "startNew"
+    },
+    {
+      "name": "Pause / Resume",
+      "identifier": "toggle",
+      "script": "commands-v0.3.1.js",
+      "handler": "toggle"
+    },
+    {
+      "name": "Finish & Create Video",
+      "identifier": "finish",
+      "script": "commands-v0.3.1.js",
+      "handler": "finish"
+    },
+    {
+      "name": "Status",
+      "identifier": "status",
+      "script": "commands-v0.3.1.js",
+      "handler": "status"
+    },
+    {
+      "name": "Recording Preferences…",
+      "identifier": "preferences",
+      "script": "commands-v0.3.1.js",
+      "handler": "preferences"
+    },
+    {
+      "name": "Export Saved Session…",
+      "identifier": "exportSaved",
+      "script": "commands-v0.3.1.js",
+      "handler": "exportSaved"
+    },
+    {
+      "identifier": "follow-edits",
+      "script": "commands-v0.3.1.js",
+      "handlers": {
+        "onDocumentChanged": "onDocumentChanged",
+        "actions": {
+          "OpenDocument": "onOpenDocument",
+          "CloseDocument.finish": "onCloseDocument"
+        }
+      }
+    }
+  ],
+  "menu": {
+    "title": "Artboard Time-lapse",
+    "items": [
+      "start",
+      "startNew",
+      "toggle",
+      "finish",
+      "status",
+      "preferences",
+      "exportSaved"
+    ]
+  }
+}

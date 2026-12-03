@@ -1,0 +1,53 @@
+TAP version 13
+# Subtest: first artwork edit asks; opening an empty document and repeated prompts do nothing
+ok 1 - first artwork edit asks; opening an empty document and repeated prompts do nothing
+  ---
+  duration_ms: 0.332583
+  type: 'test'
+  ...
+# Subtest: automatic is opt-in and manual suppresses prompts
+ok 2 - automatic is opt-in and manual suppresses prompts
+  ---
+  duration_ms: 0.043667
+  type: 'test'
+  ...
+# Subtest: reopening unfinished recording asks or resumes, paused stays paused, finished never resumes
+ok 3 - reopening unfinished recording asks or resumes, paused stays paused, finished never resumes
+  ---
+  duration_ms: 0.07925
+  type: 'test'
+  ...
+# Subtest: document links and dismissals survive fresh plugin contexts without affecting other documents
+ok 4 - document links and dismissals survive fresh plugin contexts without affecting other documents
+  ---
+  duration_ms: 0.094583
+  type: 'test'
+  ...
+# Subtest: saved paths retain the recording link when unsaved metadata is discarded
+not ok 5 - saved paths retain the recording link when unsaved metadata is discarded
+  ---
+  duration_ms: 0.113333
+  type: 'test'
+  location: '/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/entry-policy.test.js:25:1'
+  failureType: 'testCodeFailure'
+  error: "Cannot read properties of null (reading 'folder')"
+  code: 'ERR_TEST_FAILURE'
+  name: 'TypeError'
+  stack: |-
+    TestContext.<anonymous> (/Users/artlambi/Documents/Codex/2026-10-08/i-m-looking-for-a-way/work/sketch-timelapse/test/entry-policy.test.js:28:53)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 4
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 34.628792

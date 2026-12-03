@@ -1,0 +1,254 @@
+
+> artboard-timelapse@0.3.0 test
+> node --test test/*.test.js
+
+TAP version 13
+# Subtest: Finish queued immediately before closing is committed and exported without a closed-document capture
+ok 1 - Finish queued immediately before closing is committed and exported without a closed-document capture
+  ---
+  duration_ms: 11.376875
+  type: 'test'
+  ...
+# Subtest: Pause queued immediately before closing preserves paused intent
+ok 2 - Pause queued immediately before closing preserves paused intent
+  ---
+  duration_ms: 7.575125
+  type: 'test'
+  ...
+# Subtest: the running command follows a native document ID change on first save
+ok 3 - the running command follows a native document ID change on first save
+  ---
+  duration_ms: 4.925959
+  type: 'test'
+  ...
+# Subtest: first artwork edit asks; opening an empty document and repeated prompts do nothing
+ok 4 - first artwork edit asks; opening an empty document and repeated prompts do nothing
+  ---
+  duration_ms: 0.379416
+  type: 'test'
+  ...
+# Subtest: automatic is opt-in and manual suppresses prompts
+ok 5 - automatic is opt-in and manual suppresses prompts
+  ---
+  duration_ms: 0.05075
+  type: 'test'
+  ...
+# Subtest: reopening unfinished recording asks or resumes, paused stays paused, finished never resumes
+ok 6 - reopening unfinished recording asks or resumes, paused stays paused, finished never resumes
+  ---
+  duration_ms: 0.090125
+  type: 'test'
+  ...
+# Subtest: document links and dismissals survive fresh plugin contexts without affecting other documents
+ok 7 - document links and dismissals survive fresh plugin contexts without affecting other documents
+  ---
+  duration_ms: 0.120042
+  type: 'test'
+  ...
+# Subtest: saved paths retain the recording link when unsaved metadata is discarded
+ok 8 - saved paths retain the recording link when unsaved metadata is discarded
+  ---
+  duration_ms: 0.099
+  type: 'test'
+  ...
+# Subtest: edit routing follows artwork changes, not selection, duplication, naming or canvas position
+ok 9 - edit routing follows artwork changes, not selection, duplication, naming or canvas position
+  ---
+  duration_ms: 0.649
+  type: 'test'
+  ...
+# Subtest: ambiguous multi-artboard changes follow only a single selected affected artboard
+ok 10 - ambiguous multi-artboard changes follow only a single selected affected artboard
+  ---
+  duration_ms: 0.127667
+  type: 'test'
+  ...
+# Subtest: A to B to A remains one session with old final state and frame provenance
+ok 11 - A to B to A remains one session with old final state and frame provenance
+  ---
+  duration_ms: 11.586791
+  type: 'test'
+  ...
+# Subtest: paused edits retarget without capturing; Resume starts on copy
+ok 12 - paused edits retarget without capturing; Resume starts on copy
+  ---
+  duration_ms: 5.531375
+  type: 'test'
+  ...
+# Subtest: rejects different documents or dimensions without replacing original target
+ok 13 - rejects different documents or dimensions without replacing original target
+  ---
+  duration_ms: 2.74425
+  type: 'test'
+  ...
+# Subtest: follow failure preserves target and frames; finalized recordings cannot retarget
+ok 14 - follow failure preserves target and frames; finalized recordings cannot retarget
+  ---
+  duration_ms: 6.662583
+  type: 'test'
+  ...
+# Subtest: layer-list disclosure and ruler guides are not artwork edits
+ok 15 - layer-list disclosure and ruler guides are not artwork edits
+  ---
+  duration_ms: 0.111667
+  type: 'test'
+  ...
+# Subtest: closing and reopening appends to the same recording without idle frames
+ok 16 - closing and reopening appends to the same recording without idle frames
+  ---
+  duration_ms: 10.690375
+  type: 'test'
+  ...
+# Subtest: paused recordings reopen paused and Finish does not capture paused work
+ok 17 - paused recordings reopen paused and Finish does not capture paused work
+  ---
+  duration_ms: 4.589625
+  type: 'test'
+  ...
+# Subtest: disposal and closed-document detection preserve unfinished intent
+ok 18 - disposal and closed-document detection preserve unfinished intent
+  ---
+  duration_ms: 7.555208
+  type: 'test'
+  ...
+# Subtest: a finished recording cannot be restored or appended by Start
+ok 19 - a finished recording cannot be restored or appended by Start
+  ---
+  duration_ms: 3.176917
+  type: 'test'
+  ...
+# Subtest: a persisted recording from abrupt runtime loss restores without overwriting history
+ok 20 - a persisted recording from abrupt runtime loss restores without overwriting history
+  ---
+  duration_ms: 3.193125
+  type: 'test'
+  ...
+# Subtest: Finish rejects a failed state commit so export cannot report a finished session
+ok 21 - Finish rejects a failed state commit so export cannot report a finished session
+  ---
+  duration_ms: 1.926667
+  type: 'test'
+  ...
+# Subtest: recording identity can survive the first save changing the native document ID
+ok 22 - recording identity can survive the first save changing the native document ID
+  ---
+  duration_ms: 1.639125
+  type: 'test'
+  ...
+# Subtest: native write failures throw rather than pretending a frame was saved
+ok 23 - native write failures throw rather than pretending a frame was saved
+  ---
+  duration_ms: 0.487042
+  type: 'test'
+  ...
+# Subtest: exclusive frame writes are rejected if a frame already exists
+ok 24 - exclusive frame writes are rejected if a frame already exists
+  ---
+  duration_ms: 0.069542
+  type: 'test'
+  ...
+# Subtest: selection resolves one top-level frame and rejects ambiguity
+ok 25 - selection resolves one top-level frame and rejects ambiguity
+  ---
+  duration_ms: 0.155709
+  type: 'test'
+  ...
+# Subtest: samples immediately and at five seconds, with pause/resume/final capture
+ok 26 - samples immediately and at five seconds, with pause/resume/final capture
+  ---
+  duration_ms: 12.2935
+  type: 'test'
+  ...
+# Subtest: resize pauses; finish preserves the last valid frames
+ok 27 - resize pauses; finish preserves the last valid frames
+  ---
+  duration_ms: 4.316375
+  type: 'test'
+  ...
+# Subtest: deleted target interrupts without losing frames
+ok 28 - deleted target interrupts without losing frames
+  ---
+  duration_ms: 4.06875
+  type: 'test'
+  ...
+# Subtest: failed write stops recording and reports actual retained count
+ok 29 - failed write stops recording and reports actual retained count
+  ---
+  duration_ms: 2.935333
+  type: 'test'
+  ...
+# Subtest: finish waits for pending capture and never overlaps exports
+ok 30 - finish waits for pending capture and never overlaps exports
+  ---
+  duration_ms: 4.501458
+  type: 'test'
+  ...
+# Subtest: runtime ownership prevents duplicate Start and ignores stale controls
+ok 31 - runtime ownership prevents duplicate Start and ignores stale controls
+  ---
+  duration_ms: 0.614666
+  type: 'test'
+  ...
+# Subtest: retains visual changes and suppresses duplicate PNG encodings
+ok 32 - retains visual changes and suppresses duplicate PNG encodings
+  ---
+  duration_ms: 7.31325
+  type: 'test'
+  ...
+# Subtest: same target creates separate sessions and roundtrips paused state
+ok 33 - same target creates separate sessions and roundtrips paused state
+  ---
+  duration_ms: 2.656583
+  type: 'test'
+  ...
+# Subtest: failed frame write does not advance history
+ok 34 - failed frame write does not advance history
+  ---
+  duration_ms: 2.938291
+  type: 'test'
+  ...
+# Subtest: failed manifest commit preserves orphan and cannot overwrite it
+ok 35 - failed manifest commit preserves orphan and cannot overwrite it
+  ---
+  duration_ms: 3.760458
+  type: 'test'
+  ...
+# Subtest: rejects missing frames and traversal in imported manifests
+ok 36 - rejects missing frames and traversal in imported manifests
+  ---
+  duration_ms: 3.99325
+  type: 'test'
+  ...
+# Subtest: rejects changed image dimensions without corrupting history
+ok 37 - rejects changed image dimensions without corrupting history
+  ---
+  duration_ms: 2.973333
+  type: 'test'
+  ...
+# Subtest: encodes ordered odd-sized transparent PNGs in a literal unusual path
+ok 38 - encodes ordered odd-sized transparent PNGs in a literal unusual path
+  ---
+  duration_ms: 194.209375
+  type: 'test'
+  ...
+# Subtest: single-frame session exports with hold and retry preserves existing video
+ok 39 - single-frame session exports with hold and retry preserves existing video
+  ---
+  duration_ms: 71.357583
+  type: 'test'
+  ...
+# Subtest: missing encoder and failed process keep source frames retryable
+ok 40 - missing encoder and failed process keep source frames retryable
+  ---
+  duration_ms: 26.903167
+  type: 'test'
+  ...
+1..40
+# tests 40
+# suites 0
+# pass 40
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 339.594584
