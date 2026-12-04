@@ -4,7 +4,7 @@
 // new folder so continuing and exporting keep working. The running recording is never touched.
 const fs=require('fs'),path=require('path');
 const {loadSession,setSessionState,uniquePath,safeName}=require('./session');
-const {stamp,recordingTitle,LEGACY_FOLDER,LEGACY_VIDEO}=require('./naming');
+const {stamp,recordingTitle,LEGACY_FOLDER,LEGACY_VIDEO}=require('./naming'),{KEY}=require('./control');
 const INDEX='documentRecordingsV1';
 function videoAge(name){return parseInt(name.split('-')[1],36)||0;}
 function tidyLegacyNames(settings,{activeFolder=null,log=()=>{}}={}){
@@ -29,6 +29,9 @@ function tidyLegacyNames(settings,{activeFolder=null,log=()=>{}}={}){
   for(const [key,record] of Object.entries(latest))updated[key]=record&&renamed[record.folder]?{...record,folder:renamed[record.folder]}:record;
   settings.setSettingForKey(INDEX,updated);
   const last=settings.settingForKey('lastSession');if(renamed[last])settings.setSettingForKey('lastSession',renamed[last]);
+  // A suspended recording's status still names its folder; Finish falls back to it.
+  const active=settings.sessionVariable&&settings.sessionVariable(KEY);
+  if(active&&renamed[active.folder])settings.setSessionVariable(KEY,{...active,folder:renamed[active.folder]});
  }
  return renamed;
 }

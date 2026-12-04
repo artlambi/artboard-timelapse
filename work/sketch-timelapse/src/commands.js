@@ -31,20 +31,23 @@ function tidyNames(){
  try{tidyLegacyNames(settings,{activeFolder:active&&!terminal.includes(active.state)?active.folder:null,log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
 }
 function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].find(p=>fs.existsSync(p));}
-async function encode(session){
+// Frames are deleted only by Finish, never by Export Saved Session re-exporting a recording.
+async function encode(session,{finishing=false}={}){
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
- const cleared=flag('deleteFrames')&&deleteFrames(session);
+ const cleared=finishing&&flag('deleteFrames')&&deleteFrames(session);
  sketch.UI.message('Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.'));
  return {...result,framesDeleted:cleared};
 }
 // Only for finished recordings in their own folder, after the video exists: removes the Frames
-// folder (images and session.json) and remembers the recording as finished.
+// folder (images and session.json) and remembers the recording as finished. If any image can't be
+// removed, session.json is kept and lists the images that are left, so they can still be exported.
 function deleteFrames(session){
  const m=session.manifest;
  if(m.layout!=='recording'||!m.finishedAt||path.basename(session.folder)!=='Frames')return false;
  try{
-  for(const frame of m.frames){try{fs.unlinkSync(path.join(session.folder,frame.file));}catch(_){}}
+  const left=m.frames.filter(frame=>{const file=path.join(session.folder,frame.file);try{fs.unlinkSync(file);}catch(_){}return fs.existsSync(file);});
+  if(left.length){setSessionState(session,m.state,m.error,{frames:left});console.error('Time-lapse frame cleanup: '+left.length+' frame(s) could not be removed; kept session.json.');return false;}
   fs.unlinkSync(path.join(session.folder,'session.json'));
   try{fs.rmdirSync(session.folder);}catch(_){}
   rememberFinished(settings,session);
@@ -90,7 +93,7 @@ function launch(session,restore=false){
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
      if(request.action==='finish'){
       const saved=await recorder.finish();timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
-      try{await encode(saved);}finally{cleanup();fiber.cleanup();}return;
+      try{await encode(saved,{finishing:true});}finally{cleanup();fiber.cleanup();}return;
      }
     }
     if(!adapter.documentIsOpen(doc.id)){await recorder.suspend();cleanup();fiber.cleanup();return;}
@@ -115,10 +118,11 @@ function startRecording(target,folder){
   const result=launch(session);if(result)settings.setSettingForKey('captureRoot',folder);return result;
  }catch(e){report(e);return false;}
 }
+function savedRoot(){const saved=settings.settingForKey('captureRoot');return saved&&fs.existsSync(saved)?saved:null;}
 // Asked once: later recordings go straight into the remembered folder (changed in Settings).
 function recordingsRoot(){
  const saved=settings.settingForKey('captureRoot');
- if(saved&&fs.existsSync(saved))return saved;
+ if(savedRoot())return saved;
  const picked=pickFolder(saved?'Your time-lapse folder can’t be found. Choose where to save time-lapses. Each recording gets its own folder inside it.':'Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won’t be asked again. You can change it in Settings.');
  if(picked)settings.setSettingForKey('captureRoot',picked);
  return picked;
@@ -168,7 +172,9 @@ function considerDocument(doc,event,target){
  settings.setSessionVariable(seenKey(doc),true);
  if(action==='recover'){report(Error('This document’s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording.'));return;}
  if(action==='resume'||action==='restore-paused'){launch(session,true);return;}
- if(action==='start-new'){beginNew(doc,target,true);return;}
+ // An automatic start never opens a folder picker mid-edit: without a usable folder it asks
+ // with the Record offer instead, and the folder is chosen only after the person clicks Record.
+ if(action==='start-new'&&savedRoot()){beginNew(doc,target,true);return;}
  const resume=action==='prompt-resume';
  ui.offer({resume,name:session?session.manifest.name:(target&&target.name)||'This document',
   isAvailable:()=>!!getDocument(doc.id)&&!busy(),isVisible:()=>visible(doc),
@@ -216,8 +222,8 @@ function finish(){
  if(active&&!terminal.includes(active.state)){try{enqueue(settings,'finish');}catch(e){report(e);}return;}
  try{
   const doc=sketch.getSelectedDocument(),session=doc&&savedFor(doc);
-  if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder);return;}
-  if(active&&active.folder){exportFolder(active.folder);return;}
+  if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return;}
+  if(active&&active.folder){exportFolder(active.folder,{finishing:true});return;}
   throw Error('No recording for this document. Use Export Saved Session to choose one.');
  }catch(e){report(e);}
 }
@@ -233,12 +239,14 @@ function preferences(){
    chooseFolder:()=>pickFolder('Choose where to save your time-lapses. Each recording gets its own folder inside it.'),
    showFolder:folder=>{if(folder&&fs.existsSync(folder))NSWorkspace.sharedWorkspace().openURL(NSURL.fileURLWithPath(folder));}});
   if(!result)return;
-  settings.setSettingForKey('recordingMode',result.mode);
   if(result.root)settings.setSettingForKey('captureRoot',result.root);
+  // Automatic recording needs a folder up front, so it never has to ask while you draw.
+  if(result.mode==='auto'&&!savedRoot()){const picked=pickFolder('Record automatically saves into this folder. Each recording gets its own folder inside it.');if(picked)settings.setSettingForKey('captureRoot',picked);}
+  settings.setSettingForKey('recordingMode',result.mode);
   settings.setSettingForKey('deleteFrames',!!result.deleteFrames);settings.setSettingForKey('losslessFrames',!!result.lossless);
   sketch.UI.message('Time-lapse settings saved.');
  }catch(e){report(e);}
 }
-function exportFolder(folder){let fiber;try{const session=loadSession(folder);fiber=asyncAPI.createFiber();encode(session).catch(report).finally(()=>fiber.cleanup());}catch(e){if(fiber)fiber.cleanup();report(e);}}
+function exportFolder(folder,options={}){let fiber;try{const session=loadSession(folder);fiber=asyncAPI.createFiber();encode(session,options).catch(report).finally(()=>fiber.cleanup());}catch(e){if(fiber)fiber.cleanup();report(e);}}
 function exportSaved(){try{tidyNames();const folder=pickFolder('Choose a recording’s Frames folder (or an older session folder) containing session.json.');if(folder)exportFolder(folder);}catch(e){report(e);}}
 module.exports={onDocumentChanged,onOpenDocument,onCloseDocument,start,startNew,startRecording,launch,considerDocument,toggle,finish,status,preferences,exportSaved,exportFolder};

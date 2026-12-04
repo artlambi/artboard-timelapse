@@ -1460,6 +1460,38 @@ var TimeLapse = (() => {
     }
   });
 
+  // src/control.js
+  var require_control = __commonJS({
+    "src/control.js"(exports, module) {
+      var KEY = "recorder";
+      var QUEUE = "requests";
+      function claim(settings, token) {
+        const active = settings.sessionVariable(KEY);
+        if (active && !["stopped", "error", "suspended"].includes(active.state)) throw Error("A time-lapse is already running. Finish it before starting another.");
+        settings.setSessionVariable(KEY, { token, state: "starting", count: 0 });
+        settings.setSessionVariable(QUEUE, []);
+      }
+      function enqueue(settings, action, target) {
+        const active = settings.sessionVariable(KEY);
+        if (!active || ["stopped", "error", "suspended"].includes(active.state)) throw Error("No active recording. Use Export Saved Session for previous frames.");
+        const requests = settings.sessionVariable(QUEUE) || [];
+        const previous = requests[requests.length - 1];
+        if (action === "follow" && previous && previous.action === "follow" && previous.target.layerId === target.layerId) return;
+        requests.push({ token: active.token, action, ...target ? { target } : {} });
+        settings.setSessionVariable(QUEUE, requests);
+      }
+      function drain(settings, token) {
+        const active = settings.sessionVariable(KEY);
+        if (!active || active.token !== token) return [];
+        const requests = settings.sessionVariable(QUEUE) || [];
+        if (!requests.length) return [];
+        settings.setSessionVariable(QUEUE, []);
+        return requests.filter((r) => r.token === token);
+      }
+      module.exports = { claim, enqueue, drain, KEY };
+    }
+  });
+
   // src/tidy.js
   var require_tidy = __commonJS({
     "src/tidy.js"(exports, module) {
@@ -1467,6 +1499,7 @@ var TimeLapse = (() => {
       var path = __require("path");
       var { loadSession, setSessionState, uniquePath, safeName } = require_session();
       var { stamp, recordingTitle, LEGACY_FOLDER, LEGACY_VIDEO } = require_naming();
+      var { KEY } = require_control();
       var INDEX = "documentRecordingsV1";
       function videoAge(name) {
         return parseInt(name.split("-")[1], 36) || 0;
@@ -1498,6 +1531,8 @@ var TimeLapse = (() => {
           settings.setSettingForKey(INDEX, updated);
           const last = settings.settingForKey("lastSession");
           if (renamed[last]) settings.setSettingForKey("lastSession", renamed[last]);
+          const active = settings.sessionVariable && settings.sessionVariable(KEY);
+          if (active && renamed[active.folder]) settings.setSessionVariable(KEY, { ...active, folder: renamed[active.folder] });
         }
         return renamed;
       }
@@ -1669,38 +1704,6 @@ var TimeLapse = (() => {
         return sketch.getDocuments().some((d) => d.id === documentId);
       }
       module.exports = { resolveTarget, capture, captureOptions, documentIsOpen };
-    }
-  });
-
-  // src/control.js
-  var require_control = __commonJS({
-    "src/control.js"(exports, module) {
-      var KEY = "recorder";
-      var QUEUE = "requests";
-      function claim(settings, token) {
-        const active = settings.sessionVariable(KEY);
-        if (active && !["stopped", "error", "suspended"].includes(active.state)) throw Error("A time-lapse is already running. Finish it before starting another.");
-        settings.setSessionVariable(KEY, { token, state: "starting", count: 0 });
-        settings.setSessionVariable(QUEUE, []);
-      }
-      function enqueue(settings, action, target) {
-        const active = settings.sessionVariable(KEY);
-        if (!active || ["stopped", "error", "suspended"].includes(active.state)) throw Error("No active recording. Use Export Saved Session for previous frames.");
-        const requests = settings.sessionVariable(QUEUE) || [];
-        const previous = requests[requests.length - 1];
-        if (action === "follow" && previous && previous.action === "follow" && previous.target.layerId === target.layerId) return;
-        requests.push({ token: active.token, action, ...target ? { target } : {} });
-        settings.setSessionVariable(QUEUE, requests);
-      }
-      function drain(settings, token) {
-        const active = settings.sessionVariable(KEY);
-        if (!active || active.token !== token) return [];
-        const requests = settings.sessionVariable(QUEUE) || [];
-        if (!requests.length) return [];
-        settings.setSessionVariable(QUEUE, []);
-        return requests.filter((r) => r.token === token);
-      }
-      module.exports = { claim, enqueue, drain, KEY };
     }
   });
 
@@ -2427,10 +2430,10 @@ var TimeLapse = (() => {
       function ffmpeg() {
         return ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].find((p) => fs.existsSync(p));
       }
-      async function encode(session) {
+      async function encode(session, { finishing = false } = {}) {
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
-        const cleared = flag("deleteFrames") && deleteFrames(session);
+        const cleared = finishing && flag("deleteFrames") && deleteFrames(session);
         sketch.UI.message("Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames."));
         return { ...result, framesDeleted: cleared };
       }
@@ -2438,11 +2441,18 @@ var TimeLapse = (() => {
         const m = session.manifest;
         if (m.layout !== "recording" || !m.finishedAt || path.basename(session.folder) !== "Frames") return false;
         try {
-          for (const frame of m.frames) {
+          const left = m.frames.filter((frame) => {
+            const file = path.join(session.folder, frame.file);
             try {
-              fs.unlinkSync(path.join(session.folder, frame.file));
+              fs.unlinkSync(file);
             } catch (_) {
             }
+            return fs.existsSync(file);
+          });
+          if (left.length) {
+            setSessionState(session, m.state, m.error, { frames: left });
+            console.error("Time-lapse frame cleanup: " + left.length + " frame(s) could not be removed; kept session.json.");
+            return false;
           }
           fs.unlinkSync(path.join(session.folder, "session.json"));
           try {
@@ -2539,7 +2549,7 @@ var TimeLapse = (() => {
                   }
                   publish2({ state: "encoding" });
                   try {
-                    await encode(saved);
+                    await encode(saved, { finishing: true });
                   } finally {
                     cleanup2();
                     fiber.cleanup();
@@ -2610,9 +2620,13 @@ var TimeLapse = (() => {
           return false;
         }
       }
+      function savedRoot() {
+        const saved = settings.settingForKey("captureRoot");
+        return saved && fs.existsSync(saved) ? saved : null;
+      }
       function recordingsRoot() {
         const saved = settings.settingForKey("captureRoot");
-        if (saved && fs.existsSync(saved)) return saved;
+        if (savedRoot()) return saved;
         const picked = pickFolder(saved ? "Your time-lapse folder can\u2019t be found. Choose where to save time-lapses. Each recording gets its own folder inside it." : "Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won\u2019t be asked again. You can change it in Settings.");
         if (picked) settings.setSettingForKey("captureRoot", picked);
         return picked;
@@ -2697,7 +2711,7 @@ var TimeLapse = (() => {
           launch(session, true);
           return;
         }
-        if (action === "start-new") {
+        if (action === "start-new" && savedRoot()) {
           beginNew(doc, target, true);
           return;
         }
@@ -2790,11 +2804,11 @@ var TimeLapse = (() => {
           if (session) {
             setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
             settings.setSessionVariable(seenKey(doc), true);
-            exportFolder(session.folder);
+            exportFolder(session.folder, { finishing: true });
             return;
           }
           if (active && active.folder) {
-            exportFolder(active.folder);
+            exportFolder(active.folder, { finishing: true });
             return;
           }
           throw Error("No recording for this document. Use Export Saved Session to choose one.");
@@ -2826,8 +2840,12 @@ ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
             }
           });
           if (!result) return;
-          settings.setSettingForKey("recordingMode", result.mode);
           if (result.root) settings.setSettingForKey("captureRoot", result.root);
+          if (result.mode === "auto" && !savedRoot()) {
+            const picked = pickFolder("Record automatically saves into this folder. Each recording gets its own folder inside it.");
+            if (picked) settings.setSettingForKey("captureRoot", picked);
+          }
+          settings.setSettingForKey("recordingMode", result.mode);
           settings.setSettingForKey("deleteFrames", !!result.deleteFrames);
           settings.setSettingForKey("losslessFrames", !!result.lossless);
           sketch.UI.message("Time-lapse settings saved.");
@@ -2835,12 +2853,12 @@ ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
           report(e);
         }
       }
-      function exportFolder(folder) {
+      function exportFolder(folder, options = {}) {
         let fiber;
         try {
           const session = loadSession(folder);
           fiber = asyncAPI.createFiber();
-          encode(session).catch(report).finally(() => fiber.cleanup());
+          encode(session, options).catch(report).finally(() => fiber.cleanup());
         } catch (e) {
           if (fiber) fiber.cleanup();
           report(e);
