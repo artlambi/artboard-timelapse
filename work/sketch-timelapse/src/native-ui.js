@@ -180,6 +180,15 @@ function confirmFinish(status){
  alert.addButtonWithTitle('Finish & Create Video');alert.addButtonWithTitle('Cancel');
  return Number(alert.runModal())===1000;
 }
+// A recording's folder was moved or deleted. Returns 'find', 'new' or null (Cancel).
+function missingRecording({name,allowNew=true}){
+ const alert=NSAlert.alloc().init();
+ alert.setMessageText('Can’t find this document’s recording');
+ alert.setInformativeText('The folder “'+name+'” was moved or deleted. If you moved it, find it to carry on where you left off.'+(allowNew?' Or start a new recording; the old one stays wherever it is now.':''));
+ alert.addButtonWithTitle('Find Folder…');if(allowNew)alert.addButtonWithTitle('Start New Recording');alert.addButtonWithTitle('Cancel');
+ const answer=Number(alert.runModal());
+ return answer===1000?'find':allowNew&&answer===1001?'new':null;
+}
 function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
 // Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
 // Skipped when Reduce Motion is on, and removed while paused.
@@ -271,4 +280,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};
+module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};

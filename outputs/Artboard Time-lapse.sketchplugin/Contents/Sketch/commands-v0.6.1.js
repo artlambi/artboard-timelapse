@@ -1726,6 +1726,14 @@ var TimeLapse = (() => {
         const index = settings.settingForKey(INDEX) || {};
         for (const [key, record] of Object.entries(index)) if (record && record.folder === session.folder) write(settings, key, { ...record, finished: true });
       }
+      function moveFolder(settings, from, to) {
+        const index = settings.settingForKey(INDEX) || {};
+        for (const [key, record] of Object.entries(index)) if (record && record.folder === from) write(settings, key, { ...record, folder: to, finished: false });
+      }
+      function forgetFolder(settings, folder) {
+        const index = settings.settingForKey(INDEX) || {};
+        for (const [key, record] of Object.entries(index)) if (record && record.folder === folder) write(settings, key, { ...record, finished: true });
+      }
       function rememberDismissal(settings, documentId, documentPath) {
         const record = { dismissed: true, path: documentPath || null };
         write(settings, documentId, record);
@@ -1744,7 +1752,7 @@ var TimeLapse = (() => {
         if (record && record.dismissed || event !== "edit" || !hasTarget) return "none";
         return mode === "auto" ? "start-new" : "prompt-new";
       }
-      module.exports = { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished };
+      module.exports = { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder };
     }
   });
 
@@ -2170,6 +2178,16 @@ var TimeLapse = (() => {
         alert.addButtonWithTitle("Cancel");
         return Number(alert.runModal()) === 1e3;
       }
+      function missingRecording({ name, allowNew = true }) {
+        const alert = NSAlert.alloc().init();
+        alert.setMessageText("Can\u2019t find this document\u2019s recording");
+        alert.setInformativeText("The folder \u201C" + name + "\u201D was moved or deleted. If you moved it, find it to carry on where you left off." + (allowNew ? " Or start a new recording; the old one stays wherever it is now." : ""));
+        alert.addButtonWithTitle("Find Folder\u2026");
+        if (allowNew) alert.addButtonWithTitle("Start New Recording");
+        alert.addButtonWithTitle("Cancel");
+        const answer = Number(alert.runModal());
+        return answer === 1e3 ? "find" : allowNew && answer === 1001 ? "new" : null;
+      }
       function reduceMotion() {
         try {
           return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();
@@ -2334,7 +2352,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
@@ -2356,7 +2374,7 @@ var TimeLapse = (() => {
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
       var { claim, enqueue, drain, KEY } = require_control();
-      var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished } = require_entry_policy();
+      var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
@@ -2482,6 +2500,40 @@ var TimeLapse = (() => {
           bindDocument(session, doc.id, session.manifest.documentKey || documentKey(doc));
         }
         return session;
+      }
+      function missingFolder(record) {
+        return !!(record && record.folder && !record.finished && !fs.existsSync(path.join(record.folder, "session.json")));
+      }
+      function recoverMoved(doc, target, { finishing = false } = {}) {
+        const record = recordFor(doc);
+        if (!missingFolder(record)) return false;
+        const choice = ui.missingRecording({ name: path.basename(record.folder), allowNew: !finishing });
+        if (choice === "new") {
+          forgetFolder(settings, record.folder);
+          beginNew(doc, target);
+          return true;
+        }
+        if (choice !== "find") return true;
+        const folder = pickFolder("Find \u201C" + path.basename(record.folder) + "\u201D: choose its Frames folder, or for recordings before 0.5.0 the folder that holds session.json.");
+        if (!folder) return true;
+        if (!fs.existsSync(path.join(folder, "session.json"))) throw Error("That folder has no session.json. Choose the recording\u2019s Frames folder, or for recordings before 0.5.0 the folder that holds session.json.");
+        const found = loadSession(folder).manifest;
+        if (found.documentKey !== documentKey(doc) && found.documentId !== doc.id) throw Error("That folder holds a recording of a different document.");
+        moveFolder(settings, record.folder, folder);
+        if (settings.settingForKey("lastSession") === record.folder) settings.setSettingForKey("lastSession", folder);
+        const session = savedFor(doc);
+        if (finishing) {
+          setSessionState(session, "stopped", null, { finishedAt: session.manifest.finishedAt || Date.now(), resumeState: null });
+          settings.setSessionVariable(seenKey(doc), true);
+          exportFolder(session.folder, { finishing: true });
+          return true;
+        }
+        if (!session.manifest.finishedAt && session.manifest.state !== "stopped") {
+          launch(session, true);
+          return true;
+        }
+        sketch.UI.message("Found it. That recording is already finished; choose Start / Continue to begin a new one.", doc);
+        return true;
       }
       function validateSavedTarget(doc, session) {
         const layer = doc.getLayerWithID(session.manifest.layerId);
@@ -2672,6 +2724,7 @@ var TimeLapse = (() => {
           if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
+          if (recoverMoved(doc, null)) return;
           const session = savedFor(doc);
           if (session && !session.manifest.finishedAt && session.manifest.state !== "stopped") {
             launch(session, true);
@@ -2703,6 +2756,14 @@ var TimeLapse = (() => {
         const action = entryAction({ event, hasTarget: !!target, mode: mode(), record, manifest: session && session.manifest });
         if (action === "none") return;
         settings.setSessionVariable(seenKey(doc), true);
+        if (action === "recover" && missingFolder(record)) {
+          try {
+            recoverMoved(doc, target);
+          } catch (e) {
+            report(e);
+          }
+          return;
+        }
         if (action === "recover") {
           report(Error("This document\u2019s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording."));
           return;
@@ -2800,7 +2861,9 @@ var TimeLapse = (() => {
           return;
         }
         try {
-          const doc = sketch.getSelectedDocument(), session = doc && savedFor(doc);
+          const doc = sketch.getSelectedDocument();
+          if (doc && recoverMoved(doc, null, { finishing: true })) return;
+          const session = doc && savedFor(doc);
           if (session) {
             setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
             settings.setSessionVariable(seenKey(doc), true);

@@ -5,7 +5,7 @@ const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,rec
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,KEY}=require('./control');
-const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished}=require('./entry-policy');
+const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChange';
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
@@ -61,6 +61,28 @@ function savedFor(doc){
  const session=loadSession(record.folder);
  if(session.manifest.documentId!==doc.id){if(session.manifest.documentKey!==documentKey(doc)&&!(doc.path&&record.path===doc.path))throw Error('This recording belongs to another document.');bindDocument(session,doc.id,session.manifest.documentKey||documentKey(doc));}
  return session;
+}
+function missingFolder(record){return !!(record&&record.folder&&!record.finished&&!fs.existsSync(path.join(record.folder,'session.json')));}
+// The recording's folder was moved or deleted (for example into iCloud). Asks the person to find
+// it, which relinks it and carries on, or to start a new recording. Returns false when the folder
+// is where it should be, so the caller goes on as usual.
+function recoverMoved(doc,target,{finishing=false}={}){
+ const record=recordFor(doc);if(!missingFolder(record))return false;
+ const choice=ui.missingRecording({name:path.basename(record.folder),allowNew:!finishing});
+ if(choice==='new'){forgetFolder(settings,record.folder);beginNew(doc,target);return true;}
+ if(choice!=='find')return true;
+ const folder=pickFolder('Find “'+path.basename(record.folder)+'”: choose its Frames folder, or for recordings before 0.5.0 the folder that holds session.json.');
+ if(!folder)return true;
+ if(!fs.existsSync(path.join(folder,'session.json')))throw Error('That folder has no session.json. Choose the recording’s Frames folder, or for recordings before 0.5.0 the folder that holds session.json.');
+ const found=loadSession(folder).manifest;
+ if(found.documentKey!==documentKey(doc)&&found.documentId!==doc.id)throw Error('That folder holds a recording of a different document.');
+ moveFolder(settings,record.folder,folder);
+ if(settings.settingForKey('lastSession')===record.folder)settings.setSettingForKey('lastSession',folder);
+ const session=savedFor(doc);
+ if(finishing){setSessionState(session,'stopped',null,{finishedAt:session.manifest.finishedAt||Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return true;}
+ if(!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return true;}
+ sketch.UI.message('Found it. That recording is already finished; choose Start / Continue to begin a new one.',doc);
+ return true;
 }
 function validateSavedTarget(doc,session){
  const layer=doc.getLayerWithID(session.manifest.layerId);
@@ -157,6 +179,7 @@ function start(){
  try{tidyNames();
   if(busy())throw Error('A time-lapse is already running. Close that document or Finish it first.');
   const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');
+  if(recoverMoved(doc,null))return;
   const session=savedFor(doc);
   if(session&&!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return;}
   beginNew(doc,null);
@@ -170,6 +193,7 @@ function considerDocument(doc,event,target){
  const action=entryAction({event,hasTarget:!!target,mode:mode(),record,manifest:session&&session.manifest});
  if(action==='none')return;
  settings.setSessionVariable(seenKey(doc),true);
+ if(action==='recover'&&missingFolder(record)){try{recoverMoved(doc,target);}catch(e){report(e);}return;}
  if(action==='recover'){report(Error('This document’s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording.'));return;}
  if(action==='resume'||action==='restore-paused'){launch(session,true);return;}
  // An automatic start never opens a folder picker mid-edit: without a usable folder it asks
@@ -221,7 +245,9 @@ function finish(){
  const active=settings.sessionVariable(KEY);
  if(active&&!terminal.includes(active.state)){try{enqueue(settings,'finish');}catch(e){report(e);}return;}
  try{
-  const doc=sketch.getSelectedDocument(),session=doc&&savedFor(doc);
+  const doc=sketch.getSelectedDocument();
+  if(doc&&recoverMoved(doc,null,{finishing:true}))return;
+  const session=doc&&savedFor(doc);
   if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return;}
   if(active&&active.folder){exportFolder(active.folder,{finishing:true});return;}
   throw Error('No recording for this document. Use Export Saved Session to choose one.');

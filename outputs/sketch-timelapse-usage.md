@@ -2,7 +2,7 @@
 
 A local Sketch plugin that follows your artwork across artboards and records its progress as snapshots and turns them into an MP4.
 
-## Use it — version 0.6.0
+## Use it — version 0.6.1
 
 1. Start drawing inside an artboard. On the first artwork edit, the plugin asks **Record this exploration?** Opening a blank document alone does not trigger it.
 2. Choose **Record**. The very first time, the plugin asks where to save your time-lapses; after that it never asks again. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
@@ -68,6 +68,7 @@ Tested with Sketch **2026.3.1** on this Mac. FFmpeg is required for MP4 export a
 - Closing the document suspends an unfinished recording. Deleting its target interrupts capture; saved frames remain available.
 - After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the recording's `Frames` folder (or, for recordings before 0.5.0, the folder containing `session.json`). It creates a new video without overwriting a prior one.
 - A failure after video preparation begins leaves the frames intact and writes `encoding-error.log` in the `Frames` folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
+- Moved a recording's folder, for example into iCloud? The next time you open, continue or finish that document, the plugin asks **Can’t find this document’s recording**. Choose **Find Folder…** and select the recording's `Frames` folder (or, before 0.5.0, the folder with `session.json`) to carry on where you left off, or **Start New Recording** to leave it behind.
 - Reopening an unfinished recording uses your Ask / Automatic / Only manual preference. Missing files or an interrupted error state show a recovery message instead of silently losing history.
 
 Keep the frames and `session.json` together. An incomplete image left by an interrupted write may remain in the folder but is not included in the video unless it was committed in the manifest.

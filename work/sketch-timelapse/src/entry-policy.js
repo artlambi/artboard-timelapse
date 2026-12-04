@@ -4,6 +4,10 @@ function write(settings,documentId,record){settings.setSettingForKey(INDEX,{...(
 function rememberSession(settings,session,documentPath){const record={folder:session.folder,path:documentPath||null};write(settings,session.manifest.documentKey||session.manifest.documentId,record);if(documentPath)write(settings,'path:'+documentPath,record);}
 // The frames were deleted after the video was made: the recording is done, not missing.
 function rememberFinished(settings,session){const index=settings.settingForKey(INDEX)||{};for(const [key,record] of Object.entries(index))if(record&&record.folder===session.folder)write(settings,key,{...record,finished:true});}
+// The person found a moved recording folder: every record of the old folder now points to the new one.
+function moveFolder(settings,from,to){const index=settings.settingForKey(INDEX)||{};for(const [key,record] of Object.entries(index))if(record&&record.folder===from)write(settings,key,{...record,folder:to,finished:false});}
+// The person chose to start over without a moved recording: stop asking about it.
+function forgetFolder(settings,folder){const index=settings.settingForKey(INDEX)||{};for(const [key,record] of Object.entries(index))if(record&&record.folder===folder)write(settings,key,{...record,finished:true});}
 function rememberDismissal(settings,documentId,documentPath){const record={dismissed:true,path:documentPath||null};write(settings,documentId,record);if(documentPath)write(settings,'path:'+documentPath,record);}
 function entryAction({event,hasTarget,mode='ask',record,manifest,seen=false,busy=false}){
  if(busy||seen||mode==='manual')return 'none';
@@ -18,4 +22,4 @@ function entryAction({event,hasTarget,mode='ask',record,manifest,seen=false,busy
  if(record&&record.dismissed||event!=='edit'||!hasTarget)return 'none';
  return mode==='auto'?'start-new':'prompt-new';
 }
-module.exports={entryAction,lookup,rememberSession,rememberDismissal,rememberFinished};
+module.exports={entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder};
