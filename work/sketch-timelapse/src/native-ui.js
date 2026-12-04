@@ -55,25 +55,29 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // Recording indicator: a small capsule inside the recorded document's own window,
 // placed in the widest empty stretch of Sketch's toolbar row. Sketch draws its
 // toolbar in SwiftUI without an NSToolbar, so free space is found through the
-// window's accessibility tree. Clicking the capsule opens Pause/Finish/Folder.
+// window's accessibility tree. Pause/Resume and Stop sit inside the pill as 28 pt toolbar buttons;
+// clicking the status opens a menu with Pause/Finish/Folder.
 // Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
-const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,trail:14};
+const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,split:6,symbol:12};
 // Recording light: a solid core that beats slightly while a soft halo grows from its edge and fades,
 // once per period (after LottieFiles' "Dot recording light red").
 const LIGHT={period:1.6,box:20,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
-const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,COMPACT_WIDTH=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
+// Narrower fallbacks: the dot with Pause (64 pt), then the dot alone (36 pt).
+const COMPACT_WIDTH=PILL.inset*2+PILL.item*2,DOT_WIDTH=PILL.height;
+const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
 // pill must not follow the free gap around: it starts at the window centre, stays put while its
 // spot is clear (keeping its left edge as the frame count grows), and when it does have to move,
-// it takes the nearest clear spot. Sizes fall back from full to a compact dot, then to hidden.
-function placePill({items,width,full,compact=COMPACT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING,prefer=null}){
+// it takes the nearest clear spot. Sizes fall back from full to compact (dot and Pause), to the dot
+// alone, then to hidden.
+function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING,prefer=null}){
  const spans=items.filter(i=>i.w>0&&i.x+i.w>left&&i.x<width-right).map(i=>[i.x,i.x+i.w]).sort((a,b)=>a[0]-b[0]);
  const gaps=[];let cursor=left;
  for(const [from,to] of spans){if(from>cursor)gaps.push([cursor,from]);cursor=Math.max(cursor,to);}
  if(width-right>cursor)gaps.push([cursor,width-right]);
  const clear=(x,size)=>gaps.some(g=>x-pad>=g[0]&&x+size+pad<=g[1]);
- for(const [mode,size] of [['full',full],['compact',compact]]){
+ for(const [mode,size] of [['full',full],['compact',compact],['dot',dot]]){
   const centred=Math.round((width-size)/2);
   const x=prefer&&Number.isFinite(prefer.x)?Math.round(prefer.x):centred;
   if(clear(x,size))return {mode,x};
@@ -112,15 +116,20 @@ function toolbarItems(window,ignore){
  walk(window.contentView(),0);
  return items;
 }
-// Pill layout in the glass view's bottom-up coordinates. The glyph is centred on the label's
-// cap height (not its line box), which is where the eye reads the middle of "Recording".
-function pillWidth(labelWidth){return Math.ceil(labelWidth)+PILL.lead+PILL.glyph+PILL.gap+PILL.trail;}
-function pillLayout({compact,labelWidth,labelHeight,ascender,capHeight}){
- const h=PILL.height,g=PILL.glyph;
- if(compact)return {width:h,glyph:{x:(h-g)/2,y:(h-g)/2},label:null};
+// Pill layout in the glass view's bottom-up coordinates: the status (glyph and label, which opens
+// the menu) on the left, then Pause/Resume and Stop as 28 pt items inset 4 pt like Sketch's own
+// tool groups. The glyph is centred on the label's cap height (not its line box), which is where
+// the eye reads the middle of "Recording".
+function pillWidth(labelWidth){return Math.ceil(labelWidth)+PILL.lead+PILL.glyph+PILL.gap+PILL.split+PILL.item*2+PILL.inset;}
+function pillLayout({mode='full',labelWidth,labelHeight,ascender,capHeight}){
+ const h=PILL.height,g=PILL.glyph,i=PILL.inset,item=PILL.item;
+ if(mode==='dot')return {width:DOT_WIDTH,glyph:{x:(h-g)/2,y:(h-g)/2},label:null,menu:{x:0,w:DOT_WIDTH},toggle:null,stop:null};
+ if(mode==='compact')return {width:COMPACT_WIDTH,glyph:{x:i+(item-g)/2,y:(h-g)/2},label:null,menu:{x:0,w:i+item},toggle:{x:i+item,y:i},stop:null};
  const labelY=Math.round((h-labelHeight)/2),labelTop=h-labelY-labelHeight;
  const capCentre=labelTop+ascender-capHeight/2,glyphY=Math.round((h-capCentre-g/2)*2)/2;
- return {width:pillWidth(labelWidth),glyph:{x:PILL.lead,y:glyphY},label:{x:PILL.lead+g+PILL.gap,y:labelY,w:Math.ceil(labelWidth),h:labelHeight}};
+ const width=pillWidth(labelWidth),labelX=PILL.lead+g+PILL.gap,controls=width-i-item*2;
+ return {width,glyph:{x:PILL.lead,y:glyphY},label:{x:labelX,y:labelY,w:Math.ceil(labelWidth),h:labelHeight},
+  menu:{x:0,w:controls},toggle:{x:controls,y:i},stop:{x:controls+item,y:i}};
 }
 function pillContainer(){
  const rect=NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT),Glass=NSClassFromString('NSGlassEffectView');
@@ -149,6 +158,28 @@ function recordingGlyphs(){
  for(const x of [0,5]){const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());pause.layer().addSublayer(bar);}
  return {light,halo,core,pause};
 }
+// Toolbar-style icon button (SF Symbols), highlighted on hover like Sketch's own tool buttons.
+function controlButton(){
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,PILL.item,PILL.item));
+ button.setBezelStyle(11);button.setShowsBorderOnlyWhileMouseInside(true);button.setTitle('');button.setImagePosition(1);
+ try{button.setContentTintColor(NSColor.labelColor());}catch(_){}
+ return button;
+}
+function symbol(name,description){
+ try{
+  const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,description);
+  const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(PILL.symbol,0.23);
+  return image.imageWithSymbolConfiguration(config)||image;
+ }catch(_){return null;}
+}
+// Stop ends the recording for good, so it asks first. The menu's Finish item does not.
+function confirmFinish(status){
+ const alert=NSAlert.alloc().init();
+ alert.setMessageText('Finish this time-lapse?');
+ alert.setInformativeText('Recording “'+(status.name||'Artboard')+'” stops and the video is made from its '+frameLabel(status.count||0)+'. You can’t add to this recording afterwards.');
+ alert.addButtonWithTitle('Finish & Create Video');alert.addButtonWithTitle('Cancel');
+ return Number(alert.runModal())===1000;
+}
 function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
 // Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
 // Skipped when Reduce Motion is on, and removed while paused.
@@ -167,18 +198,22 @@ function setPulse(glyphs,on){
  halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');
  halo.addAnimation_forKey(ripple,'ripple');core.addAnimation_forKey(beat,'beat');
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now}){
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
  const container=pillContainer(),box=container.view,content=container.content;
  box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
  const font=NSFont.systemFontOfSize(PILL.font),label=NSTextField.labelWithString('');
  label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);
  const glyphs=recordingGlyphs();
- // A transparent button on top takes the click for the whole pill.
- const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT));
+ // A transparent button over the status opens the menu.
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,DOT_WIDTH,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
- for(const view of [glyphs.light,glyphs.pause,label,button])content.addSubview(view);
+ const toggleButton=controlButton(),stopButton=controlButton();
+ stopButton.setImage(symbol('stop.fill','Finish'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
+ for(const view of [glyphs.light,glyphs.pause,label,button,toggleButton,stopButton])content.addSubview(view);
  let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
+ toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
+ stopButton.setCOSJSTargetFunction(()=>{if(status&&!closed&&confirm(status)&&!closed)onFinish();});
  button.setCOSJSTargetFunction(()=>{
   if(!status||closed)return;
   const menu=NSMenu.alloc().initWithTitle('Artboard Time-lapse');menu.setAutoenablesItems(false);
@@ -195,6 +230,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   label.setStringValue(pillTitle(status));label.sizeToFit();
   glyphs.light.setHidden(paused);glyphs.pause.setHidden(!paused);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
+  toggleButton.setImage(symbol(paused?'play.fill':'pause.fill',paused?'Resume':'Pause'));
+  toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
   const size=label.frame().size;
   metrics={labelWidth:Number(size.width),labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
@@ -207,14 +244,16 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   const spot=placePill({items,width:w,full:fullWidth,prefer});
   if(spot.mode==='hidden'){box.setHidden(true);return;}
   placed={x:spot.x,windowWidth:w};
-  const layout=pillLayout({...metrics,compact:spot.mode==='compact'}),g=PILL.glyph;
+  const layout=pillLayout({...metrics,mode:spot.mode}),g=PILL.glyph;
   box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
   content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));
   const spill=(LIGHT.box-g)/2;glyphs.light.setFrame(NSMakeRect(layout.glyph.x-spill,layout.glyph.y-spill,LIGHT.box,LIGHT.box));
   glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
   label.setHidden(!layout.label);
   if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
-  button.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));box.setHidden(false);
+  button.setFrame(NSMakeRect(layout.menu.x,0,layout.menu.w,PILL_HEIGHT));
+  for(const [view,spot] of [[toggleButton,layout.toggle],[stopButton,layout.stop]]){view.setHidden(!spot);if(spot)view.setFrame(NSMakeRect(spot.x,spot.y,PILL.item,PILL.item));}
+  box.setHidden(false);
  }
  return {
   update(next){
@@ -232,4 +271,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,settingsWindow,buildSettings,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};
+module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};

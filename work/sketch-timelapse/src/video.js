@@ -7,12 +7,11 @@ function buildVideoArgs(session,outputPath) {
  '-filter_complex',`color=c=white:s=${w}x${h}:r=10,format=rgba[bg];[bg][0:v]overlay=shortest=1:format=auto,format=yuv420p,tpad=stop_mode=clone:stop_duration=2[v]`,
  '-map','[v]','-an','-c:v','libx264','-preset','medium','-crf','18','-pix_fmt','yuv420p','-r','10','-movflags','+faststart',outputPath];
 }
-// New recordings put the video next to the Frames folder, named after the recording;
-// older flat sessions keep timestamped videos beside their frames.
-function videoPath(session,token){
+// Videos are named after the recording: beside the Frames folder for new recordings, beside the
+// frames for older flat sessions. A second export adds " 2" instead of overwriting.
+function videoPath(session){
  const m=session.manifest;
- if(m.layout==='recording')return uniquePath(recordingFolder(session),safeName(m.title||m.name||'Time-lapse'),'.mp4');
- return path.join(session.folder,'timelapse-'+token+'.mp4');
+ return uniquePath(recordingFolder(session),safeName(m.title||m.name||'Time-lapse'),'.mp4');
 }
 async function exportVideo(session,{ffmpegPath,spawn}) {
  session=loadSession(session.folder);
@@ -39,7 +38,7 @@ async function exportVideo(session,{ffmpegPath,spawn}) {
    if(process.stdin)process.stdin.end();
   });
   if(!fs.existsSync(temporary)||fs.statSync(temporary).size===0)throw Error('FFmpeg produced no video.');
-  const output=videoPath(session,token);
+  const output=videoPath(session);
   fs.renameSync(temporary,output);
   return {path:output};
  }catch(e){

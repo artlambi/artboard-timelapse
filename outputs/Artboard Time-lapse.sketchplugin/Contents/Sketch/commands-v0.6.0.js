@@ -1432,6 +1432,79 @@ var TimeLapse = (() => {
     }
   });
 
+  // src/naming.js
+  var require_naming = __commonJS({
+    "src/naming.js"(exports, module) {
+      var path = __require("path");
+      var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      function stamp(date = /* @__PURE__ */ new Date()) {
+        const d = date instanceof Date ? date : new Date(date), pad = (n) => String(n).padStart(2, "0");
+        return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear() + " " + pad(d.getHours()) + "." + pad(d.getMinutes());
+      }
+      function documentName(documentPath) {
+        if (!documentPath) return "Untitled";
+        let name = String(documentPath);
+        try {
+          name = decodeURIComponent(name);
+        } catch (_) {
+        }
+        return path.basename(name).replace(/\.sketch(cloud)?$/i, "").trim() || "Untitled";
+      }
+      function recordingTitle(documentPath, artboardName) {
+        const doc = documentName(documentPath), artboard = String(artboardName || "").trim() || "Artboard";
+        return doc.toLowerCase() === artboard.toLowerCase() ? artboard : doc + " \u2014 " + artboard;
+      }
+      var LEGACY_FOLDER = /-[0-9a-z]{6,10}-[0-9a-z]{6,8}$/;
+      var LEGACY_VIDEO = /^timelapse-[0-9a-z]{6,10}-[0-9a-z]{6,8}\.mp4$/;
+      module.exports = { stamp, documentName, recordingTitle, LEGACY_FOLDER, LEGACY_VIDEO };
+    }
+  });
+
+  // src/tidy.js
+  var require_tidy = __commonJS({
+    "src/tidy.js"(exports, module) {
+      var fs = require_sketch_io();
+      var path = __require("path");
+      var { loadSession, setSessionState, uniquePath, safeName } = require_session();
+      var { stamp, recordingTitle, LEGACY_FOLDER, LEGACY_VIDEO } = require_naming();
+      var INDEX = "documentRecordingsV1";
+      function videoAge(name) {
+        return parseInt(name.split("-")[1], 36) || 0;
+      }
+      function tidyLegacyNames(settings, { activeFolder = null, log = () => {
+      } } = {}) {
+        const index = settings.settingForKey(INDEX) || {}, renamed = {};
+        const folders = [...new Set(Object.values(index).filter((r) => r && r.folder).map((r) => r.folder))];
+        for (const folder of folders) {
+          if (folder === activeFolder || !LEGACY_FOLDER.test(path.basename(folder))) continue;
+          try {
+            if (!fs.existsSync(path.join(folder, "session.json"))) continue;
+            const session = loadSession(folder), m = session.manifest;
+            const record = Object.values(index).find((r) => r && r.folder === folder && r.path);
+            const title = recordingTitle(record && record.path, m.name);
+            setSessionState(session, m.state, m.error, { title });
+            const videos = fs.readdirSync(folder).filter((name) => LEGACY_VIDEO.test(name)).sort((a, b) => videoAge(a) - videoAge(b));
+            for (const video of videos) fs.renameSync(path.join(folder, video), uniquePath(folder, safeName(title), ".mp4"));
+            const next = uniquePath(path.dirname(folder), safeName(title + " \u2014 " + stamp(m.createdAt || Date.now())));
+            fs.renameSync(folder, next);
+            renamed[folder] = next;
+          } catch (e) {
+            log("Could not rename " + folder + ": " + String(e.message || e));
+          }
+        }
+        if (Object.keys(renamed).length) {
+          const latest = settings.settingForKey(INDEX) || {}, updated = {};
+          for (const [key, record] of Object.entries(latest)) updated[key] = record && renamed[record.folder] ? { ...record, folder: renamed[record.folder] } : record;
+          settings.setSettingForKey(INDEX, updated);
+          const last = settings.settingForKey("lastSession");
+          if (renamed[last]) settings.setSettingForKey("lastSession", renamed[last]);
+        }
+        return renamed;
+      }
+      module.exports = { tidyLegacyNames };
+    }
+  });
+
   // src/recorder.js
   var require_recorder = __commonJS({
     "src/recorder.js"(exports, module) {
@@ -1713,10 +1786,9 @@ var TimeLapse = (() => {
           outputPath
         ];
       }
-      function videoPath(session, token) {
+      function videoPath(session) {
         const m = session.manifest;
-        if (m.layout === "recording") return uniquePath(recordingFolder(session), safeName(m.title || m.name || "Time-lapse"), ".mp4");
-        return path.join(session.folder, "timelapse-" + token + ".mp4");
+        return uniquePath(recordingFolder(session), safeName(m.title || m.name || "Time-lapse"), ".mp4");
       }
       async function exportVideo(session, { ffmpegPath, spawn }) {
         session = loadSession(session.folder);
@@ -1758,7 +1830,7 @@ var TimeLapse = (() => {
             if (process2.stdin) process2.stdin.end();
           });
           if (!fs.existsSync(temporary) || fs.statSync(temporary).size === 0) throw Error("FFmpeg produced no video.");
-          const output = videoPath(session, token);
+          const output = videoPath(session);
           fs.renameSync(temporary, output);
           return { path: output };
         } catch (e) {
@@ -1922,17 +1994,18 @@ var TimeLapse = (() => {
         const { alert, read } = buildSettings(options);
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, trail: 14 };
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12 };
       var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
+      var COMPACT_WIDTH = PILL.inset * 2 + PILL.item * 2;
+      var DOT_WIDTH = PILL.height;
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
-      var COMPACT_WIDTH = PILL.height;
       var ROW_BOTTOM = 52;
       var LEFT_RESERVED = 90;
       var RIGHT_RESERVED = 8;
       var GAP_PADDING = 12;
       var RESCAN_MS = 1e4;
-      function placePill({ items, width, full, compact = COMPACT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING, prefer = null }) {
+      function placePill({ items, width, full, compact = COMPACT_WIDTH, dot = DOT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING, prefer = null }) {
         const spans = items.filter((i) => i.w > 0 && i.x + i.w > left && i.x < width - right).map((i) => [i.x, i.x + i.w]).sort((a, b) => a[0] - b[0]);
         const gaps = [];
         let cursor = left;
@@ -1942,7 +2015,7 @@ var TimeLapse = (() => {
         }
         if (width - right > cursor) gaps.push([cursor, width - right]);
         const clear = (x, size) => gaps.some((g) => x - pad >= g[0] && x + size + pad <= g[1]);
-        for (const [mode, size] of [["full", full], ["compact", compact]]) {
+        for (const [mode, size] of [["full", full], ["compact", compact], ["dot", dot]]) {
           const centred = Math.round((width - size) / 2);
           const x = prefer && Number.isFinite(prefer.x) ? Math.round(prefer.x) : centred;
           if (clear(x, size)) return { mode, x };
@@ -2000,14 +2073,23 @@ var TimeLapse = (() => {
         return items;
       }
       function pillWidth(labelWidth) {
-        return Math.ceil(labelWidth) + PILL.lead + PILL.glyph + PILL.gap + PILL.trail;
+        return Math.ceil(labelWidth) + PILL.lead + PILL.glyph + PILL.gap + PILL.split + PILL.item * 2 + PILL.inset;
       }
-      function pillLayout({ compact, labelWidth, labelHeight, ascender, capHeight }) {
-        const h = PILL.height, g = PILL.glyph;
-        if (compact) return { width: h, glyph: { x: (h - g) / 2, y: (h - g) / 2 }, label: null };
+      function pillLayout({ mode = "full", labelWidth, labelHeight, ascender, capHeight }) {
+        const h = PILL.height, g = PILL.glyph, i = PILL.inset, item = PILL.item;
+        if (mode === "dot") return { width: DOT_WIDTH, glyph: { x: (h - g) / 2, y: (h - g) / 2 }, label: null, menu: { x: 0, w: DOT_WIDTH }, toggle: null, stop: null };
+        if (mode === "compact") return { width: COMPACT_WIDTH, glyph: { x: i + (item - g) / 2, y: (h - g) / 2 }, label: null, menu: { x: 0, w: i + item }, toggle: { x: i + item, y: i }, stop: null };
         const labelY = Math.round((h - labelHeight) / 2), labelTop = h - labelY - labelHeight;
         const capCentre = labelTop + ascender - capHeight / 2, glyphY = Math.round((h - capCentre - g / 2) * 2) / 2;
-        return { width: pillWidth(labelWidth), glyph: { x: PILL.lead, y: glyphY }, label: { x: PILL.lead + g + PILL.gap, y: labelY, w: Math.ceil(labelWidth), h: labelHeight } };
+        const width = pillWidth(labelWidth), labelX = PILL.lead + g + PILL.gap, controls = width - i - item * 2;
+        return {
+          width,
+          glyph: { x: PILL.lead, y: glyphY },
+          label: { x: labelX, y: labelY, w: Math.ceil(labelWidth), h: labelHeight },
+          menu: { x: 0, w: controls },
+          toggle: { x: controls, y: i },
+          stop: { x: controls + item, y: i }
+        };
       }
       function pillContainer() {
         const rect = NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT), Glass = NSClassFromString("NSGlassEffectView");
@@ -2056,6 +2138,35 @@ var TimeLapse = (() => {
         }
         return { light, halo, core, pause };
       }
+      function controlButton() {
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
+        button2.setBezelStyle(11);
+        button2.setShowsBorderOnlyWhileMouseInside(true);
+        button2.setTitle("");
+        button2.setImagePosition(1);
+        try {
+          button2.setContentTintColor(NSColor.labelColor());
+        } catch (_) {
+        }
+        return button2;
+      }
+      function symbol(name, description) {
+        try {
+          const image = NSImage.imageWithSystemSymbolName_accessibilityDescription(name, description);
+          const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(PILL.symbol, 0.23);
+          return image.imageWithSymbolConfiguration(config) || image;
+        } catch (_) {
+          return null;
+        }
+      }
+      function confirmFinish(status) {
+        const alert = NSAlert.alloc().init();
+        alert.setMessageText("Finish this time-lapse?");
+        alert.setInformativeText("Recording \u201C" + (status.name || "Artboard") + "\u201D stops and the video is made from its " + frameLabel(status.count || 0) + ". You can\u2019t add to this recording afterwards.");
+        alert.addButtonWithTitle("Finish & Create Video");
+        alert.addButtonWithTitle("Cancel");
+        return Number(alert.runModal()) === 1e3;
+      }
       function reduceMotion() {
         try {
           return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();
@@ -2096,7 +2207,7 @@ var TimeLapse = (() => {
         halo.addAnimation_forKey(ripple, "ripple");
         core.addAnimation_forKey(beat, "beat");
       }
-      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now }) {
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish }) {
         const container = pillContainer(), box = container.view, content = container.content;
         box.setIdentifier("timelapse-indicator");
         box.setAutoresizingMask(1 | 4 | 8);
@@ -2105,17 +2216,27 @@ var TimeLapse = (() => {
         label2.setTextColor(NSColor.labelColor());
         label2.setLineBreakMode(4);
         const glyphs = recordingGlyphs();
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT));
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, DOT_WIDTH, PILL_HEIGHT));
         button2.setBordered(false);
         button2.setTitle("");
         button2.setTransparent(true);
-        for (const view of [glyphs.light, glyphs.pause, label2, button2]) content.addSubview(view);
+        const toggleButton = controlButton(), stopButton = controlButton();
+        stopButton.setImage(symbol("stop.fill", "Finish"));
+        stopButton.setToolTip("Finish and create the video");
+        stopButton.setAccessibilityLabel("Finish and create the video");
+        for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
         let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
           if (action === "folder") onShowFolder();
         }
+        toggleButton.setCOSJSTargetFunction(() => {
+          if (status && !closed) onToggle();
+        });
+        stopButton.setCOSJSTargetFunction(() => {
+          if (status && !closed && confirm(status) && !closed) onFinish();
+        });
         button2.setCOSJSTargetFunction(() => {
           if (!status || closed) return;
           const menu = NSMenu.alloc().initWithTitle("Artboard Time-lapse");
@@ -2143,6 +2264,9 @@ var TimeLapse = (() => {
           glyphs.pause.setHidden(!paused);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
+          toggleButton.setImage(symbol(paused ? "play.fill" : "pause.fill", paused ? "Resume" : "Pause"));
+          toggleButton.setToolTip(paused ? "Resume recording" : "Pause recording");
+          toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
           const size = label2.frame().size;
           metrics = { labelWidth: Number(size.width), labelHeight: Number(size.height), ascender: Number(font.ascender()), capHeight: Number(font.capHeight()) };
@@ -2157,7 +2281,7 @@ var TimeLapse = (() => {
             return;
           }
           placed = { x: spot.x, windowWidth: w };
-          const layout = pillLayout({ ...metrics, compact: spot.mode === "compact" }), g = PILL.glyph;
+          const layout = pillLayout({ ...metrics, mode: spot.mode }), g = PILL.glyph;
           box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
           content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
           const spill = (LIGHT.box - g) / 2;
@@ -2165,7 +2289,11 @@ var TimeLapse = (() => {
           glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
           label2.setHidden(!layout.label);
           if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
-          button2.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
+          button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
+          for (const [view, spot2] of [[toggleButton, layout.toggle], [stopButton, layout.stop]]) {
+            view.setHidden(!spot2);
+            if (spot2) view.setFrame(NSMakeRect(spot2.x, spot2.y, PILL.item, PILL.item));
+          }
           box.setHidden(false);
         }
         return {
@@ -2203,7 +2331,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
@@ -2220,6 +2348,8 @@ var TimeLapse = (() => {
       var { findEditedTarget, hasArtworkChange } = require_follow();
       var { createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
       var path = __require("path");
+      var { stamp, recordingTitle } = require_naming();
+      var { tidyLegacyNames } = require_tidy();
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
       var { claim, enqueue, drain, KEY } = require_control();
@@ -2256,6 +2386,10 @@ var TimeLapse = (() => {
       function mode() {
         return settings.settingForKey("recordingMode") || "ask";
       }
+      function flag(key) {
+        const value = settings.settingForKey(key);
+        return value === true || value === 1 || String(value) === "true" || String(value) === "1";
+      }
       function documentWindow(documentId) {
         const doc = getDocument(documentId);
         try {
@@ -2280,13 +2414,23 @@ var TimeLapse = (() => {
         panel.setCanCreateDirectories(true);
         return Number(panel.runModal()) === 1 ? String(panel.URL().path()) : null;
       }
+      function tidyNames() {
+        if (settings.sessionVariable("legacyNamesTidied")) return;
+        settings.setSessionVariable("legacyNamesTidied", true);
+        const active = settings.sessionVariable(KEY);
+        try {
+          tidyLegacyNames(settings, { activeFolder: active && !terminal.includes(active.state) ? active.folder : null, log: (message) => console.error("Time-lapse: " + message) });
+        } catch (e) {
+          console.error("Time-lapse tidy-up: " + String(e.message || e));
+        }
+      }
       function ffmpeg() {
         return ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].find((p) => fs.existsSync(p));
       }
       async function encode(session) {
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
-        const cleared = settings.settingForKey("deleteFrames") === true && deleteFrames(session);
+        const cleared = flag("deleteFrames") && deleteFrames(session);
         sketch.UI.message("Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames."));
         return { ...result, framesDeleted: cleared };
       }
@@ -2447,18 +2591,9 @@ var TimeLapse = (() => {
           return false;
         }
       }
-      function recordingTitle(target) {
+      function recordingName(target) {
         const doc = getDocument(target.documentId);
-        let name = "Untitled";
-        try {
-          if (doc && doc.path) name = decodeURIComponent(path.basename(String(doc.path))).replace(/\.sketch(cloud)?$/i, "") || name;
-        } catch (_) {
-        }
-        return name + " \u2014 " + (target.name || "Artboard");
-      }
-      function recordingStamp(date = /* @__PURE__ */ new Date()) {
-        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], pad = (n) => String(n).padStart(2, "0");
-        return date.getDate() + " " + months[date.getMonth()] + " " + date.getFullYear() + " " + pad(date.getHours()) + "." + pad(date.getMinutes());
+        return recordingTitle(doc && doc.path, target.name);
       }
       function startRecording(target, folder) {
         if (busy()) {
@@ -2466,7 +2601,7 @@ var TimeLapse = (() => {
           return false;
         }
         try {
-          const session = createSession(folder, target, { title: recordingTitle(target), stamp: recordingStamp(), frameFormat: settings.settingForKey("losslessFrames") === true ? "png" : "jpg" });
+          const session = createSession(folder, target, { title: recordingName(target), stamp: stamp(), frameFormat: flag("losslessFrames") ? "png" : "jpg" });
           const result = launch(session);
           if (result) settings.setSettingForKey("captureRoot", folder);
           return result;
@@ -2519,6 +2654,7 @@ var TimeLapse = (() => {
       }
       function start() {
         try {
+          tidyNames();
           if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
@@ -2534,6 +2670,7 @@ var TimeLapse = (() => {
       }
       function startNew() {
         try {
+          tidyNames();
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
           beginNew(doc, null);
@@ -2611,6 +2748,7 @@ var TimeLapse = (() => {
         }
       }
       function onOpenDocument(context) {
+        tidyNames();
         const doc = actionDocument(context);
         if (!doc) return;
         settings.setSessionVariable(seenKey(doc), null);
@@ -2676,11 +2814,12 @@ ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
       }
       function preferences() {
         try {
+          tidyNames();
           const result = ui.settingsWindow({
             mode: mode(),
             root: settings.settingForKey("captureRoot") || null,
-            deleteFrames: settings.settingForKey("deleteFrames") === true,
-            lossless: settings.settingForKey("losslessFrames") === true,
+            deleteFrames: flag("deleteFrames"),
+            lossless: flag("losslessFrames"),
             chooseFolder: () => pickFolder("Choose where to save your time-lapses. Each recording gets its own folder inside it."),
             showFolder: (folder) => {
               if (folder && fs.existsSync(folder)) NSWorkspace.sharedWorkspace().openURL(NSURL.fileURLWithPath(folder));
@@ -2709,6 +2848,7 @@ ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
       }
       function exportSaved() {
         try {
+          tidyNames();
           const folder = pickFolder("Choose a recording\u2019s Frames folder (or an older session folder) containing session.json.");
           if (folder) exportFolder(folder);
         } catch (e) {

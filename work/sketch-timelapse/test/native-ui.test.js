@@ -52,13 +52,14 @@ test('when the toolbar grows into the pill, it moves the shortest distance to a 
  const spot=placePill({items:blocked,width:1920,full:120,prefer:{x:650}});
  assert.equal(spot.mode,'full');assert.equal(spot.x,720+12);
 });
-test('narrower windows keep the pill between the tool groups, then shrink it to a dot, then hide it',()=>{
+test('narrower windows keep the pill between the tool groups, then drop Stop and the label, then the controls, then hide it',()=>{
  const {placePill}=fixture().ui;
- const at=width=>placePill({items:shift(measured,1400,width-1920),width,full:120});
- const medium=at(1280);assert.equal(medium.mode,'full');assert.ok(medium.x>=628&&medium.x+120<=1477-640-12);
- const narrow=at(1150);assert.equal(narrow.mode,'compact');assert.ok(narrow.x>=628&&narrow.x+36<=1477-770-12,JSON.stringify(narrow));
- const tight=at(1080);assert.equal(tight.mode,'compact');assert.ok(tight.x>=90+12&&tight.x+36<=189-12,'falls back to the free strip beside the window buttons');
- assert.equal(placePill({items:[{x:90,w:900}],width:1000,full:120}).mode,'hidden');
+ const at=width=>placePill({items:shift(measured,1400,width-1920),width,full:184});
+ const medium=at(1280);assert.equal(medium.mode,'full');assert.ok(medium.x>=628&&medium.x+184<=1477-640-12);
+ const narrow=at(1150);assert.equal(narrow.mode,'compact');assert.ok(narrow.x>=628&&narrow.x+64<=1477-770-12,'dot and Pause stay between the tool groups: '+JSON.stringify(narrow));
+ const tight=at(1080);assert.equal(tight.mode,'compact');assert.ok(tight.x>=90+12&&tight.x+64<=189-12,'falls back to the free strip beside the window buttons');
+ assert.equal(placePill({items:[{x:90,w:840}],width:1000,full:184}).mode,'dot');
+ assert.equal(placePill({items:[{x:90,w:900}],width:1000,full:184}).mode,'hidden');
 });
 test('without accessibility data the pill falls back to the window centre',()=>{
  const {placePill}=fixture().ui;
@@ -78,20 +79,26 @@ test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',(
  // Measured from Sketch's own NSGlassEffectView tool groups: y 8, height 36, radius 18, 28 pt items inset by 4.
  assert.deepEqual([PILL.top,PILL.height,PILL.radius,PILL.inset,PILL.item,PILL.font],[8,36,18,4,28,13]);
  assert.equal(PILL.top+PILL.height,44);assert.equal(PILL.inset*2+PILL.item,PILL.height);
- assert.equal(pillWidth(90.2),91+13+8+6+14);
+ assert.equal(pillWidth(90.2),91+13+8+6+6+28+28+4);
  // SF Pro 13 pt metrics as AppKit reports them: line box 16, ascender 12.38, cap height 9.14.
- const full=pillLayout({compact:false,labelWidth:90.2,labelHeight:16,ascender:12.38,capHeight:9.14});
+ const full=pillLayout({mode:'full',labelWidth:90.2,labelHeight:16,ascender:12.38,capHeight:9.14});
  const labelTop=36-full.label.y-full.label.h,capCentre=labelTop+12.38-9.14/2,dotCentre=36-(full.glyph.y+PILL.glyph/2);
  assert.ok(Math.abs(dotCentre-capCentre)<=0.25,`dot ${dotCentre} vs text ${capCentre}`);
  assert.equal(full.label.y,10);assert.equal(full.glyph.x,13);assert.equal(full.label.x,13+8+6);
- const dot=pillLayout({compact:true,labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
- assert.deepEqual(JSON.parse(JSON.stringify(dot)),{width:36,glyph:{x:14,y:14},label:null});
+ // Pause and Stop are 28 pt items, 4 pt from the right edge and centred vertically like Sketch's tools.
+ assert.deepEqual(JSON.parse(JSON.stringify([full.toggle,full.stop])),[{x:full.width-4-56,y:4},{x:full.width-4-28,y:4}]);
+ assert.ok(full.label.x+full.label.w+PILL.split<=full.toggle.x,'the label never runs under Pause');
+ assert.deepEqual(JSON.parse(JSON.stringify(full.menu)),{x:0,w:full.toggle.x},'clicking the status opens the menu; the buttons keep their own clicks');
+ const compact=pillLayout({mode:'compact',labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
+ assert.deepEqual(JSON.parse(JSON.stringify(compact)),{width:64,glyph:{x:14,y:14},label:null,menu:{x:0,w:32},toggle:{x:32,y:4},stop:null});
+ const dot=pillLayout({mode:'dot',labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
+ assert.deepEqual(JSON.parse(JSON.stringify(dot)),{width:36,glyph:{x:14,y:14},label:null,menu:{x:0,w:36},toggle:null,stop:null});
 });
 test('the recording light\'s halo stays inside its box and clear of the label',()=>{
  const {PILL,LIGHT,pillLayout}=fixture().ui;
  const haloMax=PILL.glyph*LIGHT.halo.to,coreMax=PILL.glyph*Math.max(...LIGHT.beat.values);
  assert.ok(haloMax<=LIGHT.box&&coreMax<=LIGHT.box,'nothing is cut off by the light\'s box');
- const layout=pillLayout({compact:false,labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
+ const layout=pillLayout({mode:'full',labelWidth:90,labelHeight:16,ascender:12.38,capHeight:9.14});
  const centreX=layout.glyph.x+PILL.glyph/2,centreY=layout.glyph.y+PILL.glyph/2;
  assert.ok(centreX+haloMax/2<layout.label.x,'halo never touches the text');
  assert.ok(centreX-haloMax/2>0&&centreY-haloMax/2>0&&centreY+haloMax/2<PILL.height,'halo stays inside the pill');

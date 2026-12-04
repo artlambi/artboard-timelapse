@@ -212,3 +212,10 @@ Requests: stop asking for a folder at every start; keep the video and frames tog
 Tests: 76 pass. New coverage: folder naming and uniqueness, JPEG append/dedup/loadSession, legacy PNG sessions, a real FFmpeg-made JPEG encoded to a video beside Frames with a non-overwriting second export, ask-once (no panel when the folder exists), re-ask when missing, Lossless, frame deletion with the finished index record, and the entry policy for deleted frames.
 
 Live (Sketch 2026.4.1, QA harness on a disposable 1600×2400 document): Sketch's JPEG export parsed and stored as `frame-000001.jpg` (251 KB) in `Timelapse QA — Timelapse QA — 4 Dec 2026 11.01/Frames`; Finish wrote `Timelapse QA — Timelapse QA.mp4` (H.264, 1600×2400) beside it. Not checked live: frame deletion, the Settings window's appearance and the first-run folder prompt. Sketch stopped answering harness commands while an unrelated "Open" panel was up.
+
+## 0.6.0 — readable names, Pause and Stop on the pill (2026-12-04)
+
+- **Readable names.** New titles are "<Doc> — <Artboard>", written once when both names match. Recordings from before 0.5.0 (folders like `signal-visual-mx7mgu86-36gd42oh`, videos `timelapse-<id>.mp4`) are renamed once per Sketch session to "<title> — <d Mon yyyy HH.MM>" and "<title>.mp4" (then " 2", oldest first). The document index and `lastSession` follow the new path, so continuing and exporting keep working; the running recording is skipped. Unit-tested with a legacy session, two legacy videos, an untouched running recording and the index update.
+- **Pill controls (option A).** Pause/Resume and Stop are 28 pt toolbar-style SF Symbol buttons inset 4 pt, as in Sketch's tool groups; Stop shows *Finish this time-lapse?* first. The status area keeps the menu. Narrow windows fall back to dot + Pause (64 pt), then the dot (36 pt), then hidden.
+- **Live.** Recording and paused pills previewed in the QA window: glass group, buttons aligned, ▶ shown while paused. Not checked live: the Stop confirmation, frame deletion and the legacy rename, because Sketch stopped answering harness commands while two folder pickers waited on other Spaces.
+- Tests: 78 pass.

@@ -2,7 +2,7 @@ const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=requ
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
 const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
-const path=require('path');
+const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,KEY}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished}=require('./entry-policy');
@@ -15,6 +15,8 @@ function documentKey(doc){return settings.documentSettingForKey(doc,'recordingId
 function ensureDocumentKey(doc,preferred){let key=settings.documentSettingForKey(doc,'recordingIdentity');const linked=key&&lookup(settings,key);if(!key||linked&&linked.path&&doc.path&&linked.path!==doc.path){key=preferred||id();settings.setDocumentSettingForKey(doc,'recordingIdentity',key);}return key;}
 function seenKey(doc){return 'entrySeen:'+documentKey(doc);}
 function mode(){return settings.settingForKey('recordingMode')||'ask';}
+// On/off settings, tolerant of values stored as 1 or 'true' rather than a JavaScript boolean.
+function flag(key){const value=settings.settingForKey(key);return value===true||value===1||String(value)==='true'||String(value)==='1';}
 function documentWindow(documentId){const doc=getDocument(documentId);try{return doc&&doc.sketchObject&&doc.sketchObject.windowForSheet()||null;}catch(_){return null;}}
 function reveal(folder){NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(folder)]);}
 function visible(doc){const current=sketch.getSelectedDocument();return !current||current.id===doc.id;}
@@ -22,11 +24,17 @@ function pickFolder(message){
  const panel=NSOpenPanel.openPanel();panel.setMessage(message);panel.setCanChooseDirectories(true);panel.setCanChooseFiles(false);panel.setAllowsMultipleSelection(false);panel.setCanCreateDirectories(true);
  return Number(panel.runModal())===1?String(panel.URL().path()):null;
 }
+// Renames pre-0.5.0 recording folders and videos to readable names, once per Sketch session.
+function tidyNames(){
+ if(settings.sessionVariable('legacyNamesTidied'))return;settings.setSessionVariable('legacyNamesTidied',true);
+ const active=settings.sessionVariable(KEY);
+ try{tidyLegacyNames(settings,{activeFolder:active&&!terminal.includes(active.state)?active.folder:null,log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
+}
 function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].find(p=>fs.existsSync(p));}
 async function encode(session){
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
- const cleared=settings.settingForKey('deleteFrames')===true&&deleteFrames(session);
+ const cleared=flag('deleteFrames')&&deleteFrames(session);
  sketch.UI.message('Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.'));
  return {...result,framesDeleted:cleared};
 }
@@ -99,20 +107,11 @@ function launch(session,restore=false){
   return true;
  }catch(e){if(token)settings.setSessionVariable(KEY,{token,state:'error',error:String(e.message||e)});if(fiber)fiber.cleanup();report(e);return false;}
 }
-// "Garden — Hero — 4 Dec 2026 14.32"
-function recordingTitle(target){
- const doc=getDocument(target.documentId);let name='Untitled';
- try{if(doc&&doc.path)name=decodeURIComponent(path.basename(String(doc.path))).replace(/\.sketch(cloud)?$/i,'')||name;}catch(_){}
- return name+' — '+(target.name||'Artboard');
-}
-function recordingStamp(date=new Date()){
- const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],pad=n=>String(n).padStart(2,'0');
- return date.getDate()+' '+months[date.getMonth()]+' '+date.getFullYear()+' '+pad(date.getHours())+'.'+pad(date.getMinutes());
-}
+function recordingName(target){const doc=getDocument(target.documentId);return recordingTitle(doc&&doc.path,target.name);}
 function startRecording(target,folder){
  if(busy()){report(Error('A time-lapse is already running. Close that document or Finish it first.'));return false;}
  try{
-  const session=createSession(folder,target,{title:recordingTitle(target),stamp:recordingStamp(),frameFormat:settings.settingForKey('losslessFrames')===true?'png':'jpg'});
+  const session=createSession(folder,target,{title:recordingName(target),stamp:stamp(),frameFormat:flag('losslessFrames')?'png':'jpg'});
   const result=launch(session);if(result)settings.setSettingForKey('captureRoot',folder);return result;
  }catch(e){report(e);return false;}
 }
@@ -151,7 +150,7 @@ function beginNew(doc,target,automatic=false){
  return startRecording(target,folder);
 }
 function start(){
- try{
+ try{tidyNames();
   if(busy())throw Error('A time-lapse is already running. Close that document or Finish it first.');
   const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');
   const session=savedFor(doc);
@@ -159,7 +158,7 @@ function start(){
   beginNew(doc,null);
  }catch(e){report(e);}
 }
-function startNew(){try{const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');beginNew(doc,null);}catch(e){report(e);}}
+function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');beginNew(doc,null);}catch(e){report(e);}}
 function considerDocument(doc,event,target){
  if(!doc||busy()||settings.sessionVariable(seenKey(doc)))return;
  const record=recordFor(doc);let session=null;
@@ -200,6 +199,7 @@ function actionDocument(context){
  if(!native)return null;try{return sketch.fromNative(native);}catch(_){return null;}
 }
 function onOpenDocument(context){
+ tidyNames();
  const doc=actionDocument(context);if(!doc)return;
  settings.setSessionVariable(seenKey(doc),null);
  const fiber=asyncAPI.createFiber();timers.setTimeout(()=>{try{considerDocument(getDocument(doc.id),'open');}finally{fiber.cleanup();}},600);
@@ -227,9 +227,9 @@ function status(){
  sketch.UI.alert('Artboard Time-lapse',`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`);
 }
 function preferences(){
- try{
+ try{tidyNames();
   const result=ui.settingsWindow({mode:mode(),root:settings.settingForKey('captureRoot')||null,
-   deleteFrames:settings.settingForKey('deleteFrames')===true,lossless:settings.settingForKey('losslessFrames')===true,
+   deleteFrames:flag('deleteFrames'),lossless:flag('losslessFrames'),
    chooseFolder:()=>pickFolder('Choose where to save your time-lapses. Each recording gets its own folder inside it.'),
    showFolder:folder=>{if(folder&&fs.existsSync(folder))NSWorkspace.sharedWorkspace().openURL(NSURL.fileURLWithPath(folder));}});
   if(!result)return;
@@ -240,5 +240,5 @@ function preferences(){
  }catch(e){report(e);}
 }
 function exportFolder(folder){let fiber;try{const session=loadSession(folder);fiber=asyncAPI.createFiber();encode(session).catch(report).finally(()=>fiber.cleanup());}catch(e){if(fiber)fiber.cleanup();report(e);}}
-function exportSaved(){try{const folder=pickFolder('Choose a recording’s Frames folder (or an older session folder) containing session.json.');if(folder)exportFolder(folder);}catch(e){report(e);}}
+function exportSaved(){try{tidyNames();const folder=pickFolder('Choose a recording’s Frames folder (or an older session folder) containing session.json.');if(folder)exportFolder(folder);}catch(e){report(e);}}
 module.exports={onDocumentChanged,onOpenDocument,onCloseDocument,start,startNew,startRecording,launch,considerDocument,toggle,finish,status,preferences,exportSaved,exportFolder};

@@ -96,17 +96,17 @@ exports.glassinfo=guard(()=>{
 // Live preview of the production pill in the front window with a fake status; unpreview removes it.
 const ui=require('../src/native-ui');
 exports.preview=guard(context=>{
- const win=sketch.getSelectedDocument().sketchObject.windowForSheet();
+ const win=doc().sketchObject.windowForSheet();
  const pill=ui.recordingIndicator({getWindow:()=>win,onToggle(){},onFinish(){},onShowFolder(){}});
  const state=String(context.state||'recording'),frames=Number(context.frames||5);
  pill.update({state,count:frames,name:'Preview'});
  const subs=win.contentView().subviews(),found=[];
- for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(2).stringValue()):null,pulse:String(v.className())==='NSGlassEffectView'?(()=>{const l=v.contentView().subviews().objectAtIndex(0).layer().sublayers();if(!l||l.count()<2)return 'older pill';return {ripple:!!l.objectAtIndex(0).animationForKey('ripple'),beat:!!l.objectAtIndex(1).animationForKey('beat')};})():null});}}
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame();found.push({cls:String(v.className()),x:Number(f.origin.x),y:Number(win.contentView().frame().size.height)-Number(f.origin.y)-Number(f.size.height),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(v.className())==='NSGlassEffectView'?String(v.contentView().subviews().objectAtIndex(2).stringValue()):null,buttons:(()=>{const k=v.contentView().subviews(),out=[];for(let j=4;j<k.count();j++){const b=k.objectAtIndex(j),f=b.frame();out.push({tip:String(b.toolTip()),x:Number(f.origin.x),y:Number(f.origin.y),w:Number(f.size.width),hidden:!!b.isHidden(),image:!!b.image()});}return out;})(),pulse:String(v.className())==='NSGlassEffectView'?(()=>{const l=v.contentView().subviews().objectAtIndex(0).layer().sublayers();if(!l||l.count()<2)return 'older pill';return {ripple:!!l.objectAtIndex(0).animationForKey('ripple'),beat:!!l.objectAtIndex(1).animationForKey('beat')};})():null});}}
  write({previewed:true,state,frames,found});
 });
 exports.unpreview=guard(()=>{
- const win=sketch.getSelectedDocument().sketchObject.windowForSheet(),subs=win.contentView().subviews(),gone=[];
- for(let i=subs.count()-1;i>=0;i--){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'&&String(v.className())==='NSGlassEffectView'){const kids=v.contentView().subviews(),tip=String(kids.objectAtIndex(kids.count()-1).toolTip()||'');if(tip.indexOf('“Preview”')<0)continue;v.removeFromSuperview();gone.push(i);}}
+ const win=doc().sketchObject.windowForSheet(),subs=win.contentView().subviews(),gone=[];
+ for(let i=subs.count()-1;i>=0;i--){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'&&String(v.className())==='NSGlassEffectView'){const kids=v.contentView().subviews();let tip='';for(let k=0;k<kids.count();k++)tip+=String(kids.objectAtIndex(k).toolTip()||'');if(tip.indexOf('“Preview”')<0)continue;v.removeFromSuperview();gone.push(i);}}
  write({removed:gone.length});
 });
 // Read-only: sample the preview pill's animated layers (presentation values).
@@ -139,7 +139,8 @@ exports.formats=guard(context=>{
 });
 
 // 0.5: settings values for this harness identifier, the recordings tree, and a non-modal Settings preview.
-exports.set=guard(context=>{for(const key of Object.keys(context))settings.setSettingForKey(key,context[key]);write({set:context});});
+// Context values arrive as Cocoa objects; store plain JavaScript values like the Settings window does.
+exports.set=guard(context=>{const out={};for(const key of Object.keys(context)){const raw=String(context[key]);const value=raw==='true'||raw==='1'?true:raw==='false'||raw==='0'?false:raw;settings.setSettingForKey(key,value);out[key]=value;}write({set:out});});
 exports.tree=guard(()=>{
  const fm=NSFileManager.defaultManager(),list=dir=>{const out={};const names=fm.contentsOfDirectoryAtPath_error(dir,null)||[];for(let i=0;i<names.count();i++){const n=String(names.objectAtIndex(i)),p=dir+'/'+n,isDir=Number(fm.attributesOfItemAtPath_error(p,null).fileType()==='NSFileTypeDirectory');out[n]=String(fm.attributesOfItemAtPath_error(p,null).fileType())==='NSFileTypeDirectory'?list(p):Number(fm.attributesOfItemAtPath_error(p,null).fileSize());}return out;};
  write({captureRoot:settings.settingForKey('captureRoot'),tree:list(ROOT+'/recordings'),index:settings.settingForKey('documentRecordingsV1')});
@@ -151,3 +152,4 @@ exports.settingspreview=guard(()=>{
  settings.setSessionVariable('qaSettingsShown',true);write({shown:true,frame:String(w.frame())});
 });
 exports.unsettings=guard(()=>{const ws=NSApp.windows();let closed=0;for(let i=0;i<ws.count();i++){const w=ws.objectAtIndex(i);if(String(w.identifier())==='timelapse-settings-preview'){w.orderOut(null);closed++;}}write({closed});});
+exports.flags=guard(()=>{const v=settings.settingForKey('deleteFrames');write({type:typeof v,value:String(v),strictTrue:v===true});});
