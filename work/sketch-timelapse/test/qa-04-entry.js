@@ -153,3 +153,19 @@ exports.settingspreview=guard(()=>{
 });
 exports.unsettings=guard(()=>{const ws=NSApp.windows();let closed=0;for(let i=0;i<ws.count();i++){const w=ws.objectAtIndex(i);if(String(w.identifier())==='timelapse-settings-preview'){w.orderOut(null);closed++;}}write({closed});});
 exports.flags=guard(()=>{const v=settings.settingForKey('deleteFrames');write({type:typeof v,value:String(v),strictTrue:v===true});});
+// Register a copy of a pre-0.5.0 QA session in this harness's index and run the rename on it.
+exports.legacy=guard(context=>{
+ const {tidyLegacyNames}=require('../src/tidy');
+ const folder=String(context.folder),index=settings.settingForKey('documentRecordingsV1')||{};
+ index.legacyQA={folder,path:FILE};index['path:'+FILE+'-legacy']={folder,path:FILE};settings.setSettingForKey('documentRecordingsV1',index);
+ const renamed=tidyLegacyNames(settings,{log:m=>write({log:m})});
+ const after=settings.settingForKey('documentRecordingsV1');
+ write({renamed,legacyQA:after.legacyQA});
+});
+// Press the running pill's Stop button, as a click would (shows the confirmation).
+exports.stopclick=guard(()=>{
+ const win=doc().sketchObject.windowForSheet(),subs=win.contentView().subviews();
+ for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())!=='timelapse-indicator')continue;
+  const kids=v.contentView().subviews();for(let k=0;k<kids.count();k++){const b=kids.objectAtIndex(k);if(String(b.toolTip()||'')==='Finish and create the video'){write({clicking:true});b.performClick(null);write({clicked:true});return;}}}
+ write({clicked:false});
+});

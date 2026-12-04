@@ -4,7 +4,7 @@ import fs from 'node:fs';import path from 'node:path';
 const output=path.resolve('QA04.sketchplugin/Contents/Sketch');fs.rmSync(path.resolve('QA04.sketchplugin'),{recursive:true,force:true});fs.mkdirSync(output,{recursive:true});
 
 const script='qa-'+Date.now()+'.js';
-const entries=['front','setup','start','edit','select','jank','inspect','resize','toggle','finish','close','views','glassinfo','preview','unpreview','probe','formats'];
+const entries=['front','setup','start','edit','select','jank','inspect','resize','toggle','finish','close','views','glassinfo','preview','unpreview','probe','formats','set','tree','settingspreview','unsettings','flags','legacy','stopclick'];
 const commands=entries.map(id=>({name:id,identifier:id,script:script,handler:id}));
 commands.push({identifier:'qa-events',script:script,handlers:{onDocumentChanged:'onDocumentChanged',actions:{'CloseDocument.finish':'onCloseDocument'}}});
 fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({name:'Time-lapse 0.4 QA',identifier:'com.artlambi.timelapse-qa-v04',version:'0.4.0',disableCocoaScriptPreprocessor:true,compatibleVersion:'2026.3',commands,menu:{title:'Time-lapse 0.4 QA',items:entries}},null,2));
