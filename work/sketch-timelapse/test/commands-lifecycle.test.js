@@ -1,36 +1,39 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createRequire}=require('node:module');
-const {root,png,target}=require('./helpers');
+const {root,png,jpeg,target}=require('./helpers');
 const {createSession,loadSession}=require('../src/session');
 
 function fixture(t){
- const values={},metadata={},alerts=[],exports=[],offers=[];
- let open=true,interval,captures=0;
+ const values={},metadata={},alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null},ui={settings:null};
+ let open=true,interval,captures=0,panels=0;
  const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
  const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v,
   settingForKey:k=>values[k],setSettingForKey:(k,v)=>values[k]=v,
   documentSettingForKey:(_doc,k)=>metadata[k],setDocumentSettingForKey:(_doc,k,v)=>metadata[k]=v};
  const sketch={getDocuments:()=>open?[doc]:[],getSelectedDocument:()=>open?doc:null,fromNative:x=>x,
-  UI:{message(){},alert:(_title,message)=>alerts.push(message)}};
+  UI:{message(){},alert:(_title,message)=>alerts.push(message),INPUT_TYPE:{selection:'selection'},
+   getInputFromUser(message,options,callback){prompts.push({message,options});picker.answer===null?callback('cancelled'):callback(null,picker.answer(options));}}};
  const mocks={'sketch':sketch,'sketch/settings':settings,
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
   'timers':{setInterval:fn=>(interval=fn,1),clearInterval(){}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
-   capture(){assert.ok(open,'must not capture after document closure');captures++;return png();},
+   capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
    documentIsOpen:documentId=>open&&documentId===doc.id},
-  './native-ui':{recordingControls:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}})},
+  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
-  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x}};
+  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x},
+  NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
+   runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
  const commands=module.exports,session=createSession(root(t),target);
- return {commands,session,doc,values,metadata,alerts,exports,offers,
+ return {commands,session,doc,values,metadata,alerts,exports,offers,prompts,picker,ui,
   async start(){assert.equal(commands.launch(session),true);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof interval,'function');},
   close(){open=false;commands.onCloseDocument({actionContext:{document:doc}});},
   reopen(){open=true;},
-  tick:()=>interval(),captures:()=>captures};
+  tick:()=>interval(),captures:()=>captures,panels:()=>panels};
 }
 
 test('Finish queued immediately before closing is committed and exported without a closed-document capture',async t=>{
@@ -92,4 +95,120 @@ test('Not now remains dismissed at the same saved path when identity metadata wa
  f.close();delete f.metadata.recordingIdentity;f.doc.id='reopened-document';f.reopen();
  f.commands.considerDocument(f.doc,'edit',{...target,documentId:f.doc.id});
  assert.equal(f.offers.length,1);assert.deepEqual(f.alerts,[]);
+});
+
+test('an idle recording keeps ticking without exporting the artboard again',async t=>{
+ const f=fixture(t);await f.start();
+ for(let i=0;i<40;i++)await f.tick();
+ assert.equal(f.captures(),1);assert.equal(f.values.recorder.state,'recording');assert.deepEqual(f.alerts,[]);
+ f.close();await f.tick();
+});
+
+test('only artwork edits in the recorded document mark it as changed',async t=>{
+ const f=fixture(t);await f.start();f.doc.pages=[{layers:[]}];
+ const edit=(...paths)=>f.commands.onDocumentChanged({actionContext:paths.map(p=>({fullPath:()=>p,type:()=>1}))});
+ edit('pages[0].layers[0].isSelected','pages[0].layers[0].name');
+ assert.equal(f.values.lastArtworkChange,undefined);
+ const before=Date.now();edit('pages[0].layers[0].layers[3].style.fills[0].color');
+ assert.equal(f.values.lastArtworkChange.documentId,f.doc.id);assert.ok(f.values.lastArtworkChange.at>=before);
+ f.close();await f.tick();
+});
+test('Start with nothing selected asks which artboard to record instead of refusing',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ const frame=(id,name)=>({id,name,isFrame:true,parent:page,frame:{width:3,height:3}});
+ page.layers=[frame('frame','Header'),frame('other','Footer')];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.commands.start();
+ assert.equal(f.prompts.length,1);assert.match(f.prompts[0].message,/which artboard/i);
+ assert.deepEqual(Array.from(f.prompts[0].options.possibleValues),['Footer  ·  3×3','Header  ·  3×3']);
+ assert.deepEqual(f.alerts,[],'cancelling the picker is silent');assert.equal(f.values.recorder,undefined);
+ f.picker.answer=options=>options.possibleValues[1];f.picker.folder=root(t);
+ f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);
+ const [recording]=fs.readdirSync(f.picker.folder);
+ assert.match(recording,/^design — Header — \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}\.\d{2}$/);
+ const saved=loadSession(path.join(f.picker.folder,recording,'Frames')).manifest;
+ assert.equal(saved.layerId,'frame');assert.equal(saved.frameFormat,'jpg');assert.equal(saved.layout,'recording');
+ assert.equal(f.values.captureRoot,f.picker.folder);
+ f.close();await f.tick();
+});
+test('later recordings go straight into the remembered folder without asking',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');
+ assert.equal(path.basename(f.values.recorder.folder),'Frames');
+ assert.equal(path.dirname(path.dirname(f.values.recorder.folder)),f.values.captureRoot);
+ assert.match(fs.readdirSync(f.values.recorder.folder).join(','),/frame-000001\.jpg/);
+ f.close();await f.tick();
+});
+test('a missing remembered folder asks again, and Lossless keeps PNG frames',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot='/nowhere/time-lapses';f.values.losslessFrames=true;f.picker.folder=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),1);assert.equal(f.values.captureRoot,f.picker.folder);
+ assert.equal(loadSession(f.values.recorder.folder).manifest.frameFormat,'png');
+ f.close();await f.tick();
+});
+test('Finish with Delete frames on keeps only the video and the document is not flagged for recovery',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot=root(t);f.values.deleteFrames=true;
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.values.recorder.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,1);assert.equal(fs.existsSync(frames),false);assert.equal(fs.existsSync(path.dirname(frames)),true);
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
+ f.values.recordingMode='ask';f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
+ f.commands.considerDocument(f.doc,'open');assert.deepEqual(f.alerts,[]);
+});
+test('Start explains when the document has no artboards at all',t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1',layers:[]};
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.commands.start();assert.equal(f.prompts.length,0);assert.match(f.alerts[0],/no artboards/i);
+});
+
+function oneArtboard(f){
+ const page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+}
+test('Automatic mode without a saved folder asks with the Record offer instead of opening a folder picker mid-edit',async t=>{
+ const f=fixture(t);oneArtboard(f);f.values.recordingMode='auto';
+ f.commands.considerDocument(f.doc,'edit',{...target,layerId:'frame'});
+ assert.equal(f.panels(),0,'no folder picker while drawing');assert.equal(f.values.recorder,undefined);assert.equal(f.offers.length,1);
+ f.picker.folder=root(t);f.offers[0].onAccept(false);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),1,'the folder is chosen after clicking Record');assert.equal(f.values.recorder.state,'recording');
+ f.close();await f.tick();
+});
+test('choosing Record automatically in Settings without a folder asks for one right away',t=>{
+ const f=fixture(t);f.picker.folder=root(t);
+ f.ui.settings={mode:'auto',root:null,deleteFrames:false,lossless:false};f.commands.preferences();
+ assert.equal(f.panels(),1);assert.equal(f.values.captureRoot,f.picker.folder);assert.equal(f.values.recordingMode,'auto');
+ f.ui.settings={mode:'auto',root:null,deleteFrames:false,lossless:false};f.commands.preferences();
+ assert.equal(f.panels(),1,'not asked again once a folder is saved');
+});
+test('Export Saved Session never deletes frames, even with Delete frames on',async t=>{
+ const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.values.recorder.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
+ f.values.deleteFrames=true;f.commands.exportFolder(frames);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,2);assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
+ assert.equal(loadSession(frames).manifest.frames.length>0,true);assert.deepEqual(f.alerts,[]);
+});
+test('if a frame cannot be removed, session.json is kept and lists the frames that are left',async t=>{
+ const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);f.values.deleteFrames=true;
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.values.recorder.folder,stuck=path.join(frames,'frame-000001.jpg');
+ fs.rmSync(stuck);fs.mkdirSync(stuck);fs.writeFileSync(path.join(stuck,'keep'),'x');
+ f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,1);
+ const saved=JSON.parse(fs.readFileSync(path.join(frames,'session.json'),'utf8'));
+ assert.deepEqual(saved.frames.map(frame=>frame.file),['frame-000001.jpg']);
+ assert.notEqual(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
 });

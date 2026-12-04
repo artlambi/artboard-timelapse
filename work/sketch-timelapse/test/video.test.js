@@ -32,3 +32,17 @@ test('missing encoder and failed process keep source frames retryable',async t=>
  assert.ok(fs.readFileSync(path.join(s.folder,'encoding-error.log'),'utf8').length>0);
  const result=await exportVideo(s,{ffmpegPath:ffmpeg,spawn});assert.ok(fs.existsSync(result.path));
 });
+
+const {buildVideoArgs}=require('../src/video'),{recordingFolder}=require('../src/session');
+function realJpeg(color){return execFileSync(ffmpeg,['-v','error','-f','lavfi','-i',`color=c=${color}:s=5x3`,'-frames:v','1','-q:v','2','-f','mjpeg','pipe:1']);}
+test('encodes JPEG frames into a video named after the recording, next to its Frames folder',async t=>{
+ const s=createSession(root(t),target,{title:'Garden — Header',stamp:'4 Dec 2026 14.32',frameFormat:'jpg'});
+ appendFrame(s,realJpeg('red'),1);appendFrame(s,realJpeg('blue'),2);
+ assert.ok(buildVideoArgs(s,'out.mp4').includes('frame-%06d.jpg'));
+ const first=await exportVideo(s,{ffmpegPath:ffmpeg,spawn});
+ assert.equal(first.path,path.join(recordingFolder(s),'Garden — Header.mp4'));
+ const meta=info(first.path);assert.equal(meta.streams[0].width,6);assert.equal(meta.streams[0].height,4);
+ const second=await exportVideo(s,{ffmpegPath:ffmpeg,spawn});
+ assert.equal(path.basename(second.path),'Garden — Header 2.mp4','a second export never overwrites the first');
+ assert.deepEqual(fs.readdirSync(s.folder).filter(f=>f.startsWith('.encoding')),[]);
+});

@@ -1,14 +1,24 @@
 const {selectedTarget}=require('./target');
+const ROOT_METADATA=/^\.(frame|name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/;
+const NESTED_METADATA=/\.(name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/;
+// Returns the page and top-level layer index a change touches when it can alter
+// pixels inside that layer, or null for selection, naming, locking, layer-list,
+// ruler, export-setting and root-position changes.
+function artworkChange(path){
+ const match=/^pages\[(\d+)\]\.layers\[(\d+)\](.+)$/.exec(String(path));
+ if(!match)return null;
+ const suffix=match[3];
+ if(ROOT_METADATA.test(suffix)||NESTED_METADATA.test(suffix))return null;
+ return {page:Number(match[1]),index:Number(match[2])};
+}
+function hasArtworkChange(changes){return changes.some(change=>!!artworkChange(change.path));}
 function findEditedTarget(doc,changes){
  if(!doc)return null;
  const affected={};
  for(const change of changes){
-  const match=/^pages\[(\d+)\]\.layers\[(\d+)\](.+)$/.exec(change.path);
-  if(!match)continue;
-  const suffix=match[3];
-  if(/^\.(frame|name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/.test(suffix))continue;
-  if(/\.(name|nameIsFixed|isSelected|selected|isLocked|locked|exportOptions|layerListExpandedType|horizontalRulerData|verticalRulerData)(\.|\[|$)/.test(suffix))continue;
-  const page=doc.pages[Number(match[1])],layer=page&&page.layers[Number(match[2])];
+  const hit=artworkChange(change.path);
+  if(!hit)continue;
+  const page=doc.pages[hit.page],layer=page&&page.layers[hit.index];
   if(layer&&layer.isFrame)affected[layer.id]=layer;
  }
  const ids=Object.keys(affected);let layer;
@@ -16,4 +26,4 @@ function findEditedTarget(doc,changes){
  else if(ids.length>1){try{layer=affected[selectedTarget(doc).layerId];}catch(_){}}
  return layer?{documentId:doc.id,layerId:layer.id,name:layer.name,width:layer.frame.width,height:layer.frame.height}:null;
 }
-module.exports={findEditedTarget};
+module.exports={findEditedTarget,hasArtworkChange,artworkChange};

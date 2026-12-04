@@ -50,6 +50,13 @@ test('follow failure preserves target and frames; finalized recordings cannot re
  await f.recorder.follow({documentId:'doc',layerId:'B',name:'B',width:3,height:3});assert.equal(f.recorder.status().state,'error');assert.equal(f.session.manifest.layerId,'A');
  const g=setup(t);await g.recorder.start();await g.recorder.finish();await g.recorder.follow({documentId:'doc',layerId:'B',name:'B',width:3,height:3});assert.equal(g.session.manifest.layerId,'A');
 });
+test('only pixel-affecting changes count as edits worth exporting',()=>{
+ const {hasArtworkChange}=require('../src/follow');
+ for(const path of ['pages[0].layers[1].isSelected','pages[0].layers[1].layers[2].isSelected','pages[0].layers[1].name','pages[0].layers[1].frame.x','pages[0].layers[1].layers[0].layerListExpandedType','pages[0].horizontalRulerData','selectedPage'])
+  assert.equal(hasArtworkChange([change(path)]),false,path);
+ for(const path of ['pages[0].layers[1].layers[0].frame.x','pages[0].layers[1].layers[0].style.fills[0].color','pages[2].layers[0].layers[4]','pages[0].layers[1].layers[0].attributedString'])
+  assert.equal(hasArtworkChange([change(path)]),true,path);
+});
 test('layer-list disclosure and ruler guides are not artwork edits',()=>{
  for(const suffix of ['.layerListExpandedType','.layers[0].layerListExpandedType','.horizontalRulerData.guides[0]','.verticalRulerData.guides[0]'])assert.equal(findEditedTarget(doc,[change('pages[0].layers[1]'+suffix)]),null);
 });

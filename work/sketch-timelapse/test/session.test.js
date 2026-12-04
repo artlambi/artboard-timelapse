@@ -13,6 +13,30 @@ test('retains visual changes and suppresses duplicate PNG encodings', t => {
  assert.equal(appendFrame(s,png([0,255,0,255]),3).count,2);
  assert.deepEqual(loadSession(s.folder).manifest.frames.map(f=>f.capturedAt),[1,3]);
 });
+function withTextChunk(image){
+ const data=Buffer.from('Comment\0exported again'),chunk=Buffer.alloc(12+data.length);
+ chunk.writeUInt32BE(data.length,0);chunk.write('tEXt',4,'latin1');data.copy(chunk,8);
+ return Buffer.concat([image.subarray(0,33),chunk,image.subarray(33)]);
+}
+test('ignores ancillary PNG metadata but keeps every pixel change', t => {
+ const s=createSession(root(t),target);
+ appendFrame(s,png(),1);
+ assert.equal(appendFrame(s,withTextChunk(png()),2).retained,false);
+ assert.equal(appendFrame(s,png([255,0,0,254]),3).retained,true);
+ assert.equal(appendFrame(s,png(),4).retained,true);
+});
+test('deduplicates against the last saved frame after reopening', t => {
+ const s=createSession(root(t),target);appendFrame(s,png(),1);
+ const reopened=loadSession(s.folder);
+ assert.equal(appendFrame(reopened,png(),2).retained,false);
+ assert.equal(appendFrame(reopened,png([0,0,0,255]),3).count,2);
+});
+test('rejects truncated or non-PNG captures without saving them', t => {
+ const s=createSession(root(t),target);
+ assert.throws(()=>appendFrame(s,png().subarray(0,40),1),/valid PNG/);
+ assert.throws(()=>appendFrame(s,Buffer.from('not an image at all, definitely not one'),1),/valid PNG/);
+ assert.equal(loadSession(s.folder).manifest.frames.length,0);
+});
 test('same target creates separate sessions and roundtrips paused state', t=>{
  const dir=root(t), a=createSession(dir,target), b=createSession(dir,target);
  assert.notEqual(a.folder,b.folder);
@@ -49,4 +73,32 @@ test('rejects changed image dimensions without corrupting history',t=>{
  const s=createSession(root(t),target); appendFrame(s,png(),1);
  assert.throws(()=>appendFrame(s,png([1,2,3,255],4,3),2),/dimensions/i);
  assert.equal(loadSession(s.folder).manifest.frames.length,1);
+});
+
+const {jpeg} = require('./helpers');
+const {jpegInfo, recordingFolder} = require('../src/session');
+test('new recordings get their own folder with a Frames subfolder and JPEG frames', t => {
+ const base=root(t);
+ const s=createSession(base,target,{title:'Garden / plan — Header',stamp:'4 Dec 2026 14.32',frameFormat:'jpg'});
+ assert.equal(path.basename(s.folder),'Frames');
+ assert.equal(path.basename(recordingFolder(s)),'Garden - plan — Header — 4 Dec 2026 14.32');
+ const again=createSession(base,target,{title:'Garden / plan — Header',stamp:'4 Dec 2026 14.32',frameFormat:'jpg'});
+ assert.equal(path.basename(recordingFolder(again)),'Garden - plan — Header — 4 Dec 2026 14.32 2');
+ assert.equal(appendFrame(s,jpeg(1),1).count,1);
+ assert.equal(appendFrame(s,jpeg(1),2).retained,false,'identical JPEG bytes are a duplicate');
+ assert.equal(appendFrame(s,jpeg(2),3).count,2);
+ const saved=loadSession(s.folder).manifest;
+ assert.equal(saved.frameFormat,'jpg');assert.deepEqual(saved.frames.map(f=>f.file),['frame-000001.jpg','frame-000002.jpg']);
+ assert.equal(saved.pixelWidth,3);assert.equal(saved.pixelHeight,3);
+});
+test('older sessions without a frame format stay PNG and reject JPEG captures', t => {
+ const s=createSession(root(t),target);
+ assert.equal(s.manifest.frameFormat,'png');assert.equal(recordingFolder(s),s.folder);
+ assert.throws(()=>appendFrame(s,jpeg(1),1));
+ delete s.manifest.frameFormat;appendFrame(s,png(),1);
+ assert.equal(loadSession(s.folder).manifest.frames[0].file,'frame-000001.png');
+});
+test('jpegInfo reads the size from the start-of-frame marker and rejects truncated files', () => {
+ assert.deepEqual([jpegInfo(jpeg(0,1920,1440)).width,jpegInfo(jpeg(0,1920,1440)).height],[1920,1440]);
+ assert.throws(()=>jpegInfo(jpeg().subarray(0,10)));assert.throws(()=>jpegInfo(png()));
 });

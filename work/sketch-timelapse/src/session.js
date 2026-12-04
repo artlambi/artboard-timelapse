@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const UPNG = require('upng-js');
 
 function id() { return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10); }
 function persist(session, manifest) {
@@ -10,31 +9,109 @@ function persist(session, manifest) {
  catch(error) { try{session.io.unlinkSync(temporary);}catch(_){} throw error; }
  session.manifest=manifest;
 }
-function createSession(root, target, settings={}) {
+const FORMATS={png:'png',jpg:'jpg'};
+function frameFormat(manifest){return manifest&&manifest.frameFormat==='jpg'?'jpg':'png';}
+// Finder-friendly names: no slashes or colons, no leading dot, at most 80 characters.
+function safeName(text){return String(text||'').replace(/[\/:]+/g,'-').replace(/[\u0000-\u001f]/g,'').replace(/^[.\s]+/,'').trim().slice(0,80)||'Untitled';}
+function uniquePath(folder,base,extension=''){
+ let candidate=path.join(folder,base+extension),n=2;
+ while(fs.existsSync(candidate))candidate=path.join(folder,base+' '+(n++)+extension);
+ return candidate;
+}
+// Where a recording's files live. New recordings use one folder per recording, with the video at
+// the top and the frames (and session.json) in a Frames subfolder. Older recordings kept
+// everything in one flat folder.
+function recordingFolder(session){return session.manifest&&session.manifest.layout==='recording'?path.dirname(session.folder):session.folder;}
+function createSession(root, target, options={}) {
  if(!Number.isFinite(target.width)||!Number.isFinite(target.height)||target.width<=0||target.height<=0) throw Error('Invalid artboard dimensions.');
- const name=String(target.name||'Artboard').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,60);
- const folder=path.join(root,name+'-'+id());
- fs.mkdirSync(folder);
- const session={folder,io:fs,manifest:{version:1,documentId:target.documentId,layerId:target.layerId,name:target.name,width:target.width,height:target.height,intervalMs:5000,fps:10,holdSeconds:2,state:'paused',frames:[],createdAt:Date.now()}};
+ const format=FORMATS[options.frameFormat]||'png';
+ let folder,layout={};
+ if(options.title){
+  const recording=uniquePath(root,safeName(options.title+(options.stamp?' — '+options.stamp:'')));
+  fs.mkdirSync(recording);folder=path.join(recording,'Frames');fs.mkdirSync(folder);
+  layout={layout:'recording',title:safeName(options.title)};
+ }else{
+  const name=String(target.name||'Artboard').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,60);
+  folder=path.join(root,name+'-'+id());fs.mkdirSync(folder);
+ }
+ const session={folder,io:fs,manifest:{version:1,documentId:target.documentId,layerId:target.layerId,name:target.name,width:target.width,height:target.height,intervalMs:5000,fps:10,holdSeconds:2,state:'paused',frames:[],createdAt:Date.now(),frameFormat:format,...layout}};
  persist(session,session.manifest); return session;
 }
-function decoded(bytes) {
- const array=new Uint8Array(bytes.length); for(let i=0;i<bytes.length;i++) array[i]=bytes[i];
- const decoded=UPNG.decode(array.buffer);
- return {width:decoded.width,height:decoded.height,pixels:new Uint8Array(UPNG.toRGBA8(decoded)[0])};
+
+// Decoding a large PNG in JavaScript took hundreds of milliseconds on Sketch's
+// main thread. Sketch's exporter is deterministic, so two captures show the same
+// pixels exactly when their image-defining chunks match. Ancillary metadata and
+// trailing bytes are ignored.
+const SIGNATURE=[137,80,78,71,13,10,26,10];
+const PIXEL_CHUNKS=['IHDR','PLTE','tRNS','IDAT'];
+function invalid(){return Error('Captured image is not a valid PNG.');}
+function pngInfo(bytes) {
+ if(!bytes||bytes.length<33) throw invalid();
+ for(let i=0;i<SIGNATURE.length;i++) if(bytes[i]!==SIGNATURE[i]) throw invalid();
+ const u32=at=>bytes[at]*16777216+(bytes[at+1]<<16)+(bytes[at+2]<<8)+bytes[at+3];
+ const chunks=[];let offset=8,width=0,height=0,ended=false;
+ while(offset+12<=bytes.length) {
+  const length=u32(offset),start=offset+8,end=start+length;
+  if(end+4>bytes.length) throw invalid();
+  const type=String.fromCharCode(bytes[offset+4],bytes[offset+5],bytes[offset+6],bytes[offset+7]);
+  if(type==='IHDR'){width=u32(start);height=u32(start+4);}
+  if(PIXEL_CHUNKS.includes(type)) chunks.push({start:offset+4,end});
+  offset=end+4;
+  if(type==='IEND'){ended=true;break;}
+ }
+ if(!ended||!width||!height) throw invalid();
+ return {width,height,bytes,chunks};
 }
-function equalPixels(a,b) {
- if(!a||a.width!==b.width||a.height!==b.height||a.pixels.length!==b.pixels.length) return false;
- for(let i=0;i<a.pixels.length;i++) if(a.pixels[i]!==b.pixels[i]) return false;
+// JPEG frames: Sketch's JPEG export is also deterministic, so identical bytes mean identical
+// pixels. Dimensions come from the start-of-frame marker.
+function invalidJpeg(){return Error('Captured image is not a valid JPEG.');}
+function jpegInfo(bytes) {
+ if(!bytes||bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8) throw invalidJpeg();
+ if(bytes[bytes.length-2]!==0xFF||bytes[bytes.length-1]!==0xD9) throw invalidJpeg();
+ let offset=2;
+ while(offset+9<bytes.length){
+  if(bytes[offset]!==0xFF) throw invalidJpeg();
+  const marker=bytes[offset+1];
+  if(marker===0xFF){offset++;continue;}
+  if(marker===0x01||(marker>=0xD0&&marker<=0xD7)){offset+=2;continue;}
+  const length=(bytes[offset+2]<<8)|bytes[offset+3];
+  if(marker>=0xC0&&marker<=0xCF&&marker!==0xC4&&marker!==0xC8&&marker!==0xCC){
+   const height=(bytes[offset+5]<<8)|bytes[offset+6],width=(bytes[offset+7]<<8)|bytes[offset+8];
+   if(!width||!height) throw invalidJpeg();
+   return {width,height,bytes};
+  }
+  if(length<2) throw invalidJpeg();
+  offset+=2+length;
+ }
+ throw invalidJpeg();
+}
+function imageInfo(bytes,format){return format==='jpg'?jpegInfo(bytes):pngInfo(bytes);}
+function sameImage(a,b){
+ if(!a||!b||a.width!==b.width||a.height!==b.height) return false;
+ if(a.chunks&&b.chunks) return samePixels(a,b);
+ if(a.chunks||b.chunks||a.bytes.length!==b.bytes.length) return false;
+ for(let i=0;i<a.bytes.length;i++) if(a.bytes[i]!==b.bytes[i]) return false;
+ return true;
+}
+function samePixels(a,b) {
+ if(!a||a.width!==b.width||a.height!==b.height||a.chunks.length!==b.chunks.length) return false;
+ for(let c=0;c<a.chunks.length;c++) {
+  const x=a.chunks[c],y=b.chunks[c],length=x.end-x.start;
+  if(length!==y.end-y.start) return false;
+  for(let i=0;i<length;i++) if(a.bytes[x.start+i]!==b.bytes[y.start+i]) return false;
+ }
  return true;
 }
 function appendFrame(session,bytes,timestamp) {
- const picture=decoded(bytes), m=session.manifest;
+ const m=session.manifest,format=frameFormat(m),picture=imageInfo(bytes,format);
  if(m.pixelWidth && (picture.width!==m.pixelWidth||picture.height!==m.pixelHeight)) throw Error('Image dimensions changed. Restore the original artboard size.');
- if(!session.previous && m.frames.length) session.previous=decoded(session.io.readFileSync(path.join(session.folder,m.frames[m.frames.length-1].file)));
- if(equalPixels(session.previous,picture)) return {retained:false,count:m.frames.length};
+ if(!session.previous && m.frames.length) {
+  try { session.previous=imageInfo(session.io.readFileSync(path.join(session.folder,m.frames[m.frames.length-1].file)),format); }
+  catch(_) { session.previous=null; }
+ }
+ if(sameImage(session.previous,picture)) return {retained:false,count:m.frames.length};
  let n=m.frames.length+1, file;
- do { file='frame-'+String(n++).padStart(6,'0')+'.png'; } while(session.io.existsSync(path.join(session.folder,file)));
+ do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
  session.io.writeFileSync(path.join(session.folder,file),bytes,{flag:'wx'});
  const next={...m,pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
  persist(session,next);
@@ -55,8 +132,9 @@ function loadSession(folder) {
  const m=JSON.parse(fs.readFileSync(path.join(folder,'session.json'),'utf8'));
  if(m.version!==1 || !Number.isFinite(m.width)||m.width<=0||!Number.isFinite(m.height)||m.height<=0||!Array.isArray(m.frames)||m.fps!==10||m.holdSeconds!==2) throw Error('Unsupported or invalid session manifest.');
  const seen={};
+ const pattern=frameFormat(m)==='jpg'?/^frame-\d{6,}\.jpg$/:/^frame-\d{6,}\.png$/;
  for(const frame of m.frames) {
-  if(!/^frame-\d{6,}\.png$/.test(frame.file)||seen[frame.file]) throw Error('Invalid frame path in session.');
+  if(!pattern.test(frame.file)||seen[frame.file]) throw Error('Invalid frame path in session.');
   seen[frame.file]=true;
   const file=path.join(folder,frame.file);
   if(!fs.existsSync(file)) throw Error('Missing frame: '+frame.file);
@@ -64,4 +142,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={createSession,appendFrame,loadSession,setSessionState,retargetSession,bindDocument,decoded,id};
+module.exports={createSession,appendFrame,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

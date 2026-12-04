@@ -1,6 +1,19 @@
 const {appendFrame,setSessionState,retargetSession}=require('./session');
-function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true}) {
+// Exporting a large artboard blocks Sketch for several hundred milliseconds.
+// With lastChangeAt, ticks export only after an artwork edit, once the canvas has
+// been quiet for SETTLE_MS (or after MAX_WAIT_MS of continuous editing), and
+// never more often than INTERVAL_MS. Without it, ticks sample every interval.
+const INTERVAL_MS=5000,SETTLE_MS=2000,MAX_WAIT_MS=20000;
+function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true,lastChangeAt=null}) {
  let state=session.manifest.finishedAt||session.manifest.state==='stopped'?'stopped':'paused',error=null,pending=null,finishing=false,nextAt=0,disposed=false;
+ let sampledAt=-Infinity,waitingSince=null;
+ function due(now){
+  if(!lastChangeAt)return now>=nextAt;
+  const changed=Number(lastChangeAt())||0;
+  if(!(changed>=sampledAt)){waitingSince=null;return false;}
+  if(waitingSince===null)waitingSince=now;
+  return now>=nextAt&&(now-changed>=SETTLE_MS||now-waitingSince>=MAX_WAIT_MS);
+ }
  function transition(next,message,extra={}) {
   state=next;error=message||null;
   try{setSessionState(session,state,error,extra);}catch(e){state='error';error=String(e.message||e);}
@@ -13,7 +26,7 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
     const target=resolveTarget(session.manifest.documentId,session.manifest.layerId);
     if(!target){transition('error','The recorded artboard or document is no longer open. Saved frames are safe.');return;}
     if(target.width!==session.manifest.width||target.height!==session.manifest.height){transition('paused','Artboard dimensions changed. Restore the original size to resume, or Finish the saved frames.');return;}
-    const started=clock();const bytes=await capture(target);
+    const started=clock();sampledAt=started+1;waitingSince=null;const bytes=await capture(target);
     appendFrame(session,bytes,clock());session.lastCaptureMs=clock()-started;
    }catch(e){transition('error',String(e.message||e));}
   };
@@ -32,12 +45,12 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
    if(session.manifest.finishedAt||session.manifest.state==='stopped')throw Error('This recording is finished. Start a new recording.');
    const paused=session.manifest.state==='paused'||session.manifest.state==='suspended'&&session.manifest.resumeState==='paused';
    transition(paused?'paused':'recording');
-   if(state==='recording')await sample();nextAt=clock()+5000;
+   if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;
   },
-  async start(){if(disposed||finishing||state==='stopped')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+5000;},
-  async tick(){if(!disposed&&!finishing&&!documentIsOpen(session.manifest.documentId)){await suspend();return;}if(disposed||finishing||state!=='recording'||pending||clock()<nextAt)return;await sample();nextAt=clock()+5000;},
+  async start(){if(disposed||finishing||state==='stopped')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
+  async tick(){if(!disposed&&!finishing&&!documentIsOpen(session.manifest.documentId)){await suspend();return;}if(disposed||finishing||state!=='recording'||pending||!due(clock()))return;await sample();nextAt=clock()+INTERVAL_MS;},
   pause(){if(state==='recording')transition('paused');},
-  async resume(){if(disposed||finishing||state!=='paused')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+5000;},
+  async resume(){if(disposed||finishing||state!=='paused')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
   async follow(target){
    if(disposed||finishing||!['recording','paused'].includes(state)||target.documentId!==session.manifest.documentId||target.layerId===session.manifest.layerId)return;
    if(pending)await pending;
@@ -50,7 +63,7 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
     if(disposed||finishing||state==='error')return;
     retargetSession(session,{...target,width:next.width,height:next.height},clock());
     if(state==='recording')await sample();
-    nextAt=clock()+5000;
+    nextAt=clock()+INTERVAL_MS;
     if(state!=='error')notify('Recording now follows '+target.name+'.');
    }catch(e){transition('error',String(e.message||e));}
   },

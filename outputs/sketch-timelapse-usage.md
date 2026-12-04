@@ -1,16 +1,40 @@
 # Artboard Time-lapse
 
-A local Sketch plugin that follows your artwork across artboards and records its progress as PNG snapshots and turns them into an MP4.
+A local Sketch plugin that follows your artwork across artboards and records its progress as snapshots and turns them into an MP4.
 
-## Use it — version 0.3.1
+## Use it — version 0.6.0
 
 1. Start drawing inside an artboard. On the first artwork edit, the plugin asks **Record this exploration?** Opening a blank document alone does not trigger it.
-2. Choose **Record**, then pick a destination folder. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
-3. Work normally. Every five seconds, the plugin exports the current artboard at 1× and keeps the image if its pixels changed. Artwork edits in another same-sized artboard in the active recorded document move recording there automatically.
-4. The floating controls show the artwork name, saved frame count, and **Pause / Resume** and **Finish** controls. The same commands are under **Plugins → Artboard Time-lapse**.
-5. **Finish & Create Video** ends that recording permanently and creates an MP4. PNG frames remain in its folder. **Start New Recording…** creates a separate session.
+2. Choose **Record**. The very first time, the plugin asks where to save your time-lapses; after that it never asks again. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
+3. Work normally. After you change the artwork, the plugin waits until you pause for two seconds, exports the artboard at 1× and keeps the image if it changed. It takes at most one snapshot every five seconds, and at least one every twenty seconds while you edit without a break. While you are not editing, it does no work at all. Artwork edits in another same-sized artboard in the active recorded document move recording there automatically.
+4. A **● Recording · 12** pill sits in the recorded document's toolbar, centred in the window. It stays where it is while you work, even as Sketch's toolbar changes with your selection, and only moves if a toolbar group would cover it. It uses the same liquid glass and size as Sketch's own tool groups, so it blends in. Its red dot works like a recording light: it beats gently while a soft red halo ripples out and fades, every 1.6 seconds. The animation stops while paused and when macOS Reduce Motion is on. The pill shows the saved frame count and turns into **Paused** when paused. Two buttons sit inside it, the same size as Sketch's own tool buttons: **Pause** (▶ **Resume** while paused) and **Stop**, which asks *Finish this time-lapse?* before it ends the recording and makes the video. Click the status text for a menu with **Pause / Resume Recording**, **Finish & Create Video** and **Show Recording Folder**. On a narrower window the pill drops Stop and the label (keeping the dot and Pause), then shrinks to the dot alone, and it hides if the toolbar has no room. The same commands are under **Plugins → Artboard Time-lapse**.
+5. **Finish & Create Video** ends that recording permanently and creates the MP4 in the recording's folder. A short **Time-lapse saved** message confirms it; Finder does not open. **Start New Recording…** creates a separate recording.
 
-**Recording Preferences…** offers Ask, Automatic, and Only manual. The installed default is Ask. **Start / Continue…** manually starts or restores a recording at any time when another recording is not active.
+## Where recordings are saved
+
+Every recording gets its own folder inside your time-lapse folder, holding the video and its frames together:
+
+```
+Time-lapses/
+  Garden — Hero — 4 Dec 2026 14.32/
+    Garden — Hero.mp4        ← created when you Finish
+    Frames/                  ← snapshots and session.json
+```
+
+The folder is named after the document, the artboard (once, if they share a name), and when the recording started. Exporting again never overwrites a video; it adds `Garden — Hero 2.mp4`. If the time-lapse folder is moved or deleted, the next recording asks for it again. Recordings made before 0.5.0 stay where they are and keep working. From 0.6.0, their folders and videos lose the random code at the end of their names the next time the plugin runs: `signal-visual-mx7mgu86-36gd42oh` becomes `signal visual — 4 Dec 2026 10.12`, and `timelapse-mx7nbifr-bkstv9yx.mp4` becomes `signal visual.mp4`. A recording that is running is left alone until next time.
+
+Snapshots are JPEG at 90% quality, about a quarter of the size of PNG and quicker to export, with no visible difference in the video. Recordings started before 0.5.0 keep using PNG, so one recording never mixes formats.
+
+## Settings
+
+**Plugins → Artboard Time-lapse → Settings…** has:
+
+- **When you edit a document**: Ask before recording (default), Record automatically, or Only when I start it.
+- **Save recordings to**: the time-lapse folder, with **Change…** and **Show in Finder**.
+- **Delete frames after the video is made**: off by default. When on, Finish keeps only the video in the recording's folder.
+- **Lossless frames (PNG)**: off by default. About four times larger; applies to new recordings.
+
+**Start / Continue…** manually starts or restores a recording at any time when another recording is not active. If no artboard is selected, it asks **Which artboard do you want to record?** and lists the current page's artboards first, with their sizes. If the document has only one artboard, it records that one without asking.
 
 ## Coming back tomorrow
 
@@ -22,7 +46,7 @@ Save the Sketch document so you can reopen it. The plugin stores a small recordi
 
 Only one recording can run at a time. Close its document or Finish before recording another document. Sessions already stopped by version 0.2 remain finished; they are still exportable.
 
-The video plays ten captured snapshots per second, then holds the last image for two seconds. A session with 300 distinct snapshots produces about 32 seconds of video. Idle periods disappear. Changes made and undone between samples may be missed.
+The video plays ten captured snapshots per second, then holds the last image for two seconds. A session with 300 distinct snapshots produces about 32 seconds of video. Idle periods disappear. Changes made and undone between snapshots may be missed. Sketch reports edits without saying which document they came from, so edits count only while the recorded document is the one in front.
 
 ## Working with copies
 
@@ -42,17 +66,17 @@ Tested with Sketch **2026.3.1** on this Mac. FFmpeg is required for MP4 export a
 
 - Keep the recorded artboard at its original size. Resizing pauses capture; restore the dimensions and Resume, or Finish to export the existing frames.
 - Closing the document suspends an unfinished recording. Deleting its target interrupts capture; saved frames remain available.
-- After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the folder containing `session.json`. It creates a new video without overwriting a prior one.
-- A failure after video preparation begins leaves the PNG files intact and writes `encoding-error.log` in the session folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
+- After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the recording's `Frames` folder (or, for recordings before 0.5.0, the folder containing `session.json`). It creates a new video without overwriting a prior one.
+- A failure after video preparation begins leaves the frames intact and writes `encoding-error.log` in the `Frames` folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
 - Reopening an unfinished recording uses your Ask / Automatic / Only manual preference. Missing files or an interrupted error state show a recovery message instead of silently losing history.
 
-Keep the PNG files and `session.json` together. An incomplete image left by an interrupted write may remain in the folder but is not included in the video unless it was committed in the manifest.
+Keep the frames and `session.json` together. An incomplete image left by an interrupted write may remain in the folder but is not included in the video unless it was committed in the manifest.
 
 ## Output and limits
 
-Transparent areas stay transparent in the source PNGs and become white in the MP4. The video uses H.264 and adds at most one white pixel along the right or bottom edge when necessary for even video dimensions. Only one artboard is captured at a time, with switches stored in the session history.
+Transparent areas become white in the MP4 (and in JPEG frames); PNG frames keep transparency. The video uses H.264 and adds at most one white pixel along the right or bottom edge when necessary for even video dimensions. Only one artboard is captured at a time, with switches stored in the session history.
 
-Live checks covered captured edits, unchanged-frame suppression, pause/resume, selection changes, automatic pause on resize, Finish, and exporting a saved session after the recorder stopped. A 641×361 test artboard took roughly 14–34 ms per capture in observed samples. Complex artwork can take longer; no multi-hour stress test or forced Sketch crash was performed.
+Live checks covered captured edits, unchanged-frame suppression, pause/resume, selection changes, automatic pause on resize, Finish, and exporting a saved session after the recorder stopped. Exporting a large artboard briefly blocks Sketch (about 0.2–0.7 seconds for 1600–1920 pt wide artboards in tests), which is why 0.4.0 waits for a pause in your editing and skips exports entirely while you are idle. No multi-hour stress test or forced Sketch crash was performed.
 
 ## Remove it
 
