@@ -199,3 +199,16 @@ Live verification used the installed 0.3.1 plugin on a fresh disposable saved do
 Future QA cleanup must check window visibility after subsequent timer cycles, not just immediately after a click. Test bundles and repair commands are excluded from deliverable archives.
 
 Final check: native panel inventory returned an empty list after targeted fiber cleanup. Independent read-only review reported no Critical/Important findings and independently ran all 46 tests successfully. Installed 0.3.1 files match the delivered bundle.
+
+## 0.5.0 — one folder per recording, JPEG frames, Settings (2026-12-04)
+
+Requests: stop asking for a folder at every start; keep the video and frames together; make frames smaller.
+
+- **Save location.** Asked once, then remembered (`captureRoot`; an existing value counts). A missing folder is asked for again. Each recording gets `<root>/<Doc> — <Artboard> — <d Mon yyyy HH.MM>/` holding `Frames/` (images and `session.json`) and, after Finish, `<Doc> — <Artboard>.mp4`. Re-exports add ` 2`, never overwrite. Older flat sessions keep their layout and timestamped videos.
+- **Finish.** Shows "Time-lapse saved in …"; Finder no longer opens. The pill's Show Recording Folder opens the recording folder rather than Frames.
+- **JPEG frames.** New recordings export JPEG at 0.9. Measured on a 1920×1440 artboard: PNG 703 KB / 395 ms, JPEG 190 KB / 280 ms, 44.6 dB PSNR against PNG (the H.264 encode alone is about 41 dB). Sketch's export is deterministic, so duplicates are detected by byte equality; the size comes from the start-of-frame marker. Sessions without `frameFormat` stay PNG, including when continued.
+- **Settings…** replaces Recording Preferences: when to record, the save folder (Change…, Show in Finder), Delete frames after the video is made (off), Lossless frames (PNG) (off). Deleting frames removes `Frames/` after a successful finish and marks the document's index record `finished`, so reopening the document is not reported as a recording needing attention.
+
+Tests: 76 pass. New coverage: folder naming and uniqueness, JPEG append/dedup/loadSession, legacy PNG sessions, a real FFmpeg-made JPEG encoded to a video beside Frames with a non-overwriting second export, ask-once (no panel when the folder exists), re-ask when missing, Lossless, frame deletion with the finished index record, and the entry policy for deleted frames.
+
+Live (Sketch 2026.4.1, QA harness on a disposable 1600×2400 document): Sketch's JPEG export parsed and stored as `frame-000001.jpg` (251 KB) in `Timelapse QA — Timelapse QA — 4 Dec 2026 11.01/Frames`; Finish wrote `Timelapse QA — Timelapse QA.mp4` (H.264, 1600×2400) beside it. Not checked live: frame deletion, the Settings window's appearance and the first-run folder prompt. Sketch stopped answering harness commands while an unrelated "Open" panel was up.

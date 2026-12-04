@@ -1,10 +1,11 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
-const {createSession,loadSession,setSessionState,bindDocument,id}=require('./session');
+const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
+const path=require('path');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,KEY}=require('./control');
-const {entryAction,lookup,rememberSession,rememberDismissal}=require('./entry-policy');
+const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChange';
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
@@ -25,12 +26,27 @@ function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].fi
 async function encode(session){
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
- NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(result.path)]);
- sketch.UI.message('Time-lapse saved. Your original frames are kept too.');return result;
+ const cleared=settings.settingForKey('deleteFrames')===true&&deleteFrames(session);
+ sketch.UI.message('Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.'));
+ return {...result,framesDeleted:cleared};
+}
+// Only for finished recordings in their own folder, after the video exists: removes the Frames
+// folder (images and session.json) and remembers the recording as finished.
+function deleteFrames(session){
+ const m=session.manifest;
+ if(m.layout!=='recording'||!m.finishedAt||path.basename(session.folder)!=='Frames')return false;
+ try{
+  for(const frame of m.frames){try{fs.unlinkSync(path.join(session.folder,frame.file));}catch(_){}}
+  fs.unlinkSync(path.join(session.folder,'session.json'));
+  try{fs.rmdirSync(session.folder);}catch(_){}
+  rememberFinished(settings,session);
+  return true;
+ }catch(e){console.error('Time-lapse frame cleanup: '+String(e.message||e));return false;}
 }
 function recordFor(doc){const pathRecord=doc.path&&lookup(settings,'path:'+doc.path);if(pathRecord)return pathRecord;const record=lookup(settings,documentKey(doc));return record&&record.path&&doc.path&&record.path!==doc.path?null:record;}
 function savedFor(doc){
  const record=recordFor(doc);if(!record||!record.folder)return null;
+ if(record.finished&&!fs.existsSync(path.join(record.folder,'session.json')))return null;
  const session=loadSession(record.folder);
  if(session.manifest.documentId!==doc.id){if(session.manifest.documentKey!==documentKey(doc)&&!(doc.path&&record.path===doc.path))throw Error('This recording belongs to another document.');bindDocument(session,doc.id,session.manifest.documentKey||documentKey(doc));}
  return session;
@@ -47,7 +63,7 @@ function launch(session,restore=false){
   validateSavedTarget(doc,session);token=id();claim(settings,token);bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
   rememberSession(settings,session,doc.path);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
   const lastChangeAt=()=>{const change=settings.sessionVariable(CHANGED);return change&&change.documentId===session.manifest.documentId?change.at:0;};
-  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
+  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,capture:target=>adapter.capture(target,frameFormat(session.manifest)),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
   let timer,busyTick=false,cleaned=false,controls,published='';
   function publish(extra={}){
    const status=recorder.status(),value={token,...status,...extra},serial=JSON.stringify(value);
@@ -76,16 +92,37 @@ function launch(session,restore=false){
   }
   (restore?recorder.restore():recorder.start()).then(()=>{
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
-   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:toggle,onFinish:finish,onShowFolder:()=>reveal(session.folder)});publish();
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:toggle,onFinish:finish,onShowFolder:()=>reveal(recordingFolder(session))});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});
   return true;
  }catch(e){if(token)settings.setSessionVariable(KEY,{token,state:'error',error:String(e.message||e)});if(fiber)fiber.cleanup();report(e);return false;}
 }
+// "Garden — Hero — 4 Dec 2026 14.32"
+function recordingTitle(target){
+ const doc=getDocument(target.documentId);let name='Untitled';
+ try{if(doc&&doc.path)name=decodeURIComponent(path.basename(String(doc.path))).replace(/\.sketch(cloud)?$/i,'')||name;}catch(_){}
+ return name+' — '+(target.name||'Artboard');
+}
+function recordingStamp(date=new Date()){
+ const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],pad=n=>String(n).padStart(2,'0');
+ return date.getDate()+' '+months[date.getMonth()]+' '+date.getFullYear()+' '+pad(date.getHours())+'.'+pad(date.getMinutes());
+}
 function startRecording(target,folder){
  if(busy()){report(Error('A time-lapse is already running. Close that document or Finish it first.'));return false;}
- try{const result=launch(createSession(folder,target));if(result)settings.setSettingForKey('captureRoot',folder);return result;}catch(e){report(e);return false;}
+ try{
+  const session=createSession(folder,target,{title:recordingTitle(target),stamp:recordingStamp(),frameFormat:settings.settingForKey('losslessFrames')===true?'png':'jpg'});
+  const result=launch(session);if(result)settings.setSettingForKey('captureRoot',folder);return result;
+ }catch(e){report(e);return false;}
+}
+// Asked once: later recordings go straight into the remembered folder (changed in Settings).
+function recordingsRoot(){
+ const saved=settings.settingForKey('captureRoot');
+ if(saved&&fs.existsSync(saved))return saved;
+ const picked=pickFolder(saved?'Your time-lapse folder can’t be found. Choose where to save time-lapses. Each recording gets its own folder inside it.':'Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won’t be asked again. You can change it in Settings.');
+ if(picked)settings.setSettingForKey('captureRoot',picked);
+ return picked;
 }
 // Nothing usable selected: ask which artboard to record instead of refusing.
 // Returns null when the person cancels.
@@ -109,8 +146,7 @@ function beginNew(doc,target,automatic=false){
   if(automatic)return false;
   target=askForTarget(doc);if(!target)return false;
  }
- let folder=automatic&&settings.settingForKey('captureRoot');
- if(!folder||!fs.existsSync(folder))folder=pickFolder('Choose where to save your time-lapses and frames.');
+ const folder=recordingsRoot();
  if(!folder)return false;
  return startRecording(target,folder);
 }
@@ -191,13 +227,18 @@ function status(){
  sketch.UI.alert('Artboard Time-lapse',`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`);
 }
 function preferences(){
- const choices=['Ask before recording','Automatically start and continue','Only start manually'];
- sketch.UI.getInputFromUser('Recording preference',{type:sketch.UI.INPUT_TYPE.selection,possibleValues:choices,initialValue:choices[['ask','auto','manual'].indexOf(mode())]||choices[0]},(error,value)=>{
-  if(error)return;let next=['ask','auto','manual'][choices.indexOf(value)];if(!next)return;
-  if(next==='auto'&&!settings.settingForKey('captureRoot')){const root=pickFolder('Choose where automatic recordings should be saved.');if(!root)return;settings.setSettingForKey('captureRoot',root);}
-  settings.setSettingForKey('recordingMode',next);sketch.UI.message('Recording preference saved.');
- });
+ try{
+  const result=ui.settingsWindow({mode:mode(),root:settings.settingForKey('captureRoot')||null,
+   deleteFrames:settings.settingForKey('deleteFrames')===true,lossless:settings.settingForKey('losslessFrames')===true,
+   chooseFolder:()=>pickFolder('Choose where to save your time-lapses. Each recording gets its own folder inside it.'),
+   showFolder:folder=>{if(folder&&fs.existsSync(folder))NSWorkspace.sharedWorkspace().openURL(NSURL.fileURLWithPath(folder));}});
+  if(!result)return;
+  settings.setSettingForKey('recordingMode',result.mode);
+  if(result.root)settings.setSettingForKey('captureRoot',result.root);
+  settings.setSettingForKey('deleteFrames',!!result.deleteFrames);settings.setSettingForKey('losslessFrames',!!result.lossless);
+  sketch.UI.message('Time-lapse settings saved.');
+ }catch(e){report(e);}
 }
 function exportFolder(folder){let fiber;try{const session=loadSession(folder);fiber=asyncAPI.createFiber();encode(session).catch(report).finally(()=>fiber.cleanup());}catch(e){if(fiber)fiber.cleanup();report(e);}}
-function exportSaved(){try{const folder=pickFolder('Choose a time-lapse session folder containing session.json.');if(folder)exportFolder(folder);}catch(e){report(e);}}
+function exportSaved(){try{const folder=pickFolder('Choose a recording’s Frames folder (or an older session folder) containing session.json.');if(folder)exportFolder(folder);}catch(e){report(e);}}
 module.exports={onDocumentChanged,onOpenDocument,onCloseDocument,start,startNew,startRecording,launch,considerDocument,toggle,finish,status,preferences,exportSaved,exportFolder};

@@ -10,7 +10,7 @@ function doc(){return sketch.getDocuments().find(d=>d.path&&decodeURIComponent(S
 function board(){const d=doc();return d&&d.getLayerWithID(settings.settingForKey('qaBoard'));}
 const exportsLog=()=>settings.sessionVariable('qaExports')||[];
 const originalCapture=adapter.capture;
-adapter.capture=target=>{const t0=Date.now();const bytes=originalCapture(target);settings.setSessionVariable('qaExports',exportsLog().concat({at:t0,ms:Date.now()-t0}));return bytes;};
+adapter.capture=(target,format)=>{const t0=Date.now();const bytes=originalCapture(target,format);settings.setSessionVariable('qaExports',exportsLog().concat({at:t0,ms:Date.now()-t0,format,bytes:bytes.length}));return bytes;};
 function guard(fn){return context=>{try{fn(context);}catch(e){write({error:String(e&&e.stack||e)});}};}
 exports.setup=guard(()=>{
  const d=new sketch.Document();d.selectedPage.name='Time-lapse QA';
@@ -26,7 +26,8 @@ exports.setup=guard(()=>{
 exports.start=guard(()=>{
  settings.setSessionVariable('qaExports',[]);
  const d=doc(),b=board();d.selectedLayers.layers=[b];
- const ok=commands.startRecording({documentId:d.id,layerId:b.id,name:b.name,width:b.frame.width,height:b.frame.height},ROOT);
+ NSFileManager.defaultManager().createDirectoryAtPath_withIntermediateDirectories_attributes_error(ROOT+'/recordings',true,null,null);
+ const ok=commands.startRecording({documentId:d.id,layerId:b.id,name:b.name,width:b.frame.width,height:b.frame.height},ROOT+'/recordings');
  write({started:ok});
 });
 exports.edit=guard(()=>{
@@ -117,3 +118,36 @@ exports.probe=guard(()=>{
   out.push({lightFrame:String(NSStringFromRect(light.frame())),lightHidden:!!light.isHidden(),wantsLayer:!!light.wantsLayer(),count:layers?Number(layers.count()):0,halo:layers&&sample(layers.objectAtIndex(0)),core:layers&&sample(layers.objectAtIndex(1)),anims:layers?String(layers.objectAtIndex(0).animationKeys()):null});}
  write(out);
 });
+// Read-only: export named artboards from open documents in several formats; report size, time, determinism.
+exports.formats=guard(context=>{
+ const names=String(context.names||'signal visual').split('|'),dir=ROOT+'/formats',out=[];
+ NSFileManager.defaultManager().createDirectoryAtPath_withIntermediateDirectories_attributes_error(dir,true,null,null);
+ const variants=[['png',{formats:'png'}],['jpg90',{formats:'jpg',compression:0.9}],['jpg80',{formats:'jpg',compression:0.8}],['webp',{formats:'webp'}],['heic',{formats:'heic'}]];
+ for(const name of names){
+  let layer=null;for(const d of sketch.getDocuments()){for(const p of d.pages){for(const l of p.layers){if(!layer&&l.isFrame&&l.name===name)layer=l;}}}
+  if(!layer){out.push({name,missing:true});continue;}
+  for(const [label,opts] of variants){
+   try{
+    const t0=Date.now(),a=sketch.export(layer,Object.assign({output:false,scales:'1'},opts)),ms=Date.now()-t0,b=sketch.export(layer,Object.assign({output:false,scales:'1'},opts));
+    const ext=opts.formats,file=dir+'/'+name.replace(/[^a-z0-9]+/gi,'-')+'-'+label+'.'+ext;
+    a.toNSData().writeToFile_atomically(file,true);
+    out.push({name,label,w:layer.frame.width,h:layer.frame.height,kb:Math.round(a.length/1024),ms,deterministic:a.equals(b),file});
+   }catch(e){out.push({name,label,error:String(e.message||e)});}
+  }
+ }
+ write(out);
+});
+
+// 0.5: settings values for this harness identifier, the recordings tree, and a non-modal Settings preview.
+exports.set=guard(context=>{for(const key of Object.keys(context))settings.setSettingForKey(key,context[key]);write({set:context});});
+exports.tree=guard(()=>{
+ const fm=NSFileManager.defaultManager(),list=dir=>{const out={};const names=fm.contentsOfDirectoryAtPath_error(dir,null)||[];for(let i=0;i<names.count();i++){const n=String(names.objectAtIndex(i)),p=dir+'/'+n,isDir=Number(fm.attributesOfItemAtPath_error(p,null).fileType()==='NSFileTypeDirectory');out[n]=String(fm.attributesOfItemAtPath_error(p,null).fileType())==='NSFileTypeDirectory'?list(p):Number(fm.attributesOfItemAtPath_error(p,null).fileSize());}return out;};
+ write({captureRoot:settings.settingForKey('captureRoot'),tree:list(ROOT+'/recordings'),index:settings.settingForKey('documentRecordingsV1')});
+});
+let settingsPreview=null;
+exports.settingspreview=guard(()=>{
+ const {alert}=ui.buildSettings({mode:'ask',root:ROOT+'/recordings',deleteFrames:false,lossless:false,chooseFolder:()=>null,showFolder:()=>{}});
+ alert.layout();const w=alert.window();w.setIdentifier('timelapse-settings-preview');w.center();w.orderFrontRegardless();
+ settings.setSessionVariable('qaSettingsShown',true);write({shown:true,frame:String(w.frame())});
+});
+exports.unsettings=guard(()=>{const ws=NSApp.windows();let closed=0;for(let i=0;i<ws.count();i++){const w=ws.objectAtIndex(i);if(String(w.identifier())==='timelapse-settings-preview'){w.orderOut(null);closed++;}}write({closed});});

@@ -1,12 +1,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createRequire}=require('node:module');
-const {root,png,target}=require('./helpers');
+const {root,png,jpeg,target}=require('./helpers');
 const {createSession,loadSession}=require('../src/session');
 
 function fixture(t){
  const values={},metadata={},alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null};
- let open=true,interval,captures=0;
+ let open=true,interval,captures=0,panels=0;
  const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
  const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v,
   settingForKey:k=>values[k],setSettingForKey:(k,v)=>values[k]=v,
@@ -18,7 +18,7 @@ function fixture(t){
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
   'timers':{setInterval:fn=>(interval=fn,1),clearInterval(){}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
-   capture(){assert.ok(open,'must not capture after document closure');captures++;return png();},
+   capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
    documentIsOpen:documentId=>open&&documentId===doc.id},
   './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
@@ -26,14 +26,14 @@ function fixture(t){
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
   NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x},
   NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
-   runModal:()=>picker.folder?1:0,URL:()=>({path:()=>picker.folder})})}};
+   runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
  const commands=module.exports,session=createSession(root(t),target);
  return {commands,session,doc,values,metadata,alerts,exports,offers,prompts,picker,
   async start(){assert.equal(commands.launch(session),true);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof interval,'function');},
   close(){open=false;commands.onCloseDocument({actionContext:{document:doc}});},
   reopen(){open=true;},
-  tick:()=>interval(),captures:()=>captures};
+  tick:()=>interval(),captures:()=>captures,panels:()=>panels};
 }
 
 test('Finish queued immediately before closing is committed and exported without a closed-document capture',async t=>{
@@ -125,8 +125,46 @@ test('Start with nothing selected asks which artboard to record instead of refus
  f.picker.answer=options=>options.possibleValues[1];f.picker.folder=root(t);
  f.commands.start();await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);
- const folder=fs.readdirSync(f.picker.folder).map(name=>path.join(f.picker.folder,name)).find(dir=>fs.existsSync(path.join(dir,'session.json')));
- assert.equal(loadSession(folder).manifest.layerId,'frame');
+ const [recording]=fs.readdirSync(f.picker.folder);
+ assert.match(recording,/^design — Header — \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}\.\d{2}$/);
+ const saved=loadSession(path.join(f.picker.folder,recording,'Frames')).manifest;
+ assert.equal(saved.layerId,'frame');assert.equal(saved.frameFormat,'jpg');assert.equal(saved.layout,'recording');
+ assert.equal(f.values.captureRoot,f.picker.folder);
+ f.close();await f.tick();
+});
+test('later recordings go straight into the remembered folder without asking',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');
+ assert.equal(path.basename(f.values.recorder.folder),'Frames');
+ assert.equal(path.dirname(path.dirname(f.values.recorder.folder)),f.values.captureRoot);
+ assert.match(fs.readdirSync(f.values.recorder.folder).join(','),/frame-000001\.jpg/);
+ f.close();await f.tick();
+});
+test('a missing remembered folder asks again, and Lossless keeps PNG frames',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot='/nowhere/time-lapses';f.values.losslessFrames=true;f.picker.folder=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),1);assert.equal(f.values.captureRoot,f.picker.folder);
+ assert.equal(loadSession(f.values.recorder.folder).manifest.frameFormat,'png');
+ f.close();await f.tick();
+});
+test('Finish with Delete frames on keeps only the video and the document is not flagged for recovery',async t=>{
+ const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
+ page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
+ Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
+ f.values.captureRoot=root(t);f.values.deleteFrames=true;
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.values.recorder.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,1);assert.equal(fs.existsSync(frames),false);assert.equal(fs.existsSync(path.dirname(frames)),true);
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
+ f.values.recordingMode='ask';f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
+ f.commands.considerDocument(f.doc,'open');assert.deepEqual(f.alerts,[]);
 });
 test('Start explains when the document has no artboards at all',t=>{
  const f=fixture(t),page={id:'p',type:'Page',name:'Page 1',layers:[]};

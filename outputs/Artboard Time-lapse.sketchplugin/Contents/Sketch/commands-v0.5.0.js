@@ -1270,12 +1270,37 @@ var TimeLapse = (() => {
         }
         session.manifest = manifest;
       }
-      function createSession(root, target, settings = {}) {
+      var FORMATS = { png: "png", jpg: "jpg" };
+      function frameFormat(manifest) {
+        return manifest && manifest.frameFormat === "jpg" ? "jpg" : "png";
+      }
+      function safeName(text) {
+        return String(text || "").replace(/[\/:]+/g, "-").replace(/[\u0000-\u001f]/g, "").replace(/^[.\s]+/, "").trim().slice(0, 80) || "Untitled";
+      }
+      function uniquePath(folder, base, extension = "") {
+        let candidate = path.join(folder, base + extension), n = 2;
+        while (fs.existsSync(candidate)) candidate = path.join(folder, base + " " + n++ + extension);
+        return candidate;
+      }
+      function recordingFolder(session) {
+        return session.manifest && session.manifest.layout === "recording" ? path.dirname(session.folder) : session.folder;
+      }
+      function createSession(root, target, options = {}) {
         if (!Number.isFinite(target.width) || !Number.isFinite(target.height) || target.width <= 0 || target.height <= 0) throw Error("Invalid artboard dimensions.");
-        const name = String(target.name || "Artboard").replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 60);
-        const folder = path.join(root, name + "-" + id());
-        fs.mkdirSync(folder);
-        const session = { folder, io: fs, manifest: { version: 1, documentId: target.documentId, layerId: target.layerId, name: target.name, width: target.width, height: target.height, intervalMs: 5e3, fps: 10, holdSeconds: 2, state: "paused", frames: [], createdAt: Date.now() } };
+        const format = FORMATS[options.frameFormat] || "png";
+        let folder, layout = {};
+        if (options.title) {
+          const recording = uniquePath(root, safeName(options.title + (options.stamp ? " \u2014 " + options.stamp : "")));
+          fs.mkdirSync(recording);
+          folder = path.join(recording, "Frames");
+          fs.mkdirSync(folder);
+          layout = { layout: "recording", title: safeName(options.title) };
+        } else {
+          const name = String(target.name || "Artboard").replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 60);
+          folder = path.join(root, name + "-" + id());
+          fs.mkdirSync(folder);
+        }
+        const session = { folder, io: fs, manifest: { version: 1, documentId: target.documentId, layerId: target.layerId, name: target.name, width: target.width, height: target.height, intervalMs: 5e3, fps: 10, holdSeconds: 2, state: "paused", frames: [], createdAt: Date.now(), frameFormat: format, ...layout } };
         persist(session, session.manifest);
         return session;
       }
@@ -1308,6 +1333,45 @@ var TimeLapse = (() => {
         if (!ended || !width || !height) throw invalid();
         return { width, height, bytes, chunks };
       }
+      function invalidJpeg() {
+        return Error("Captured image is not a valid JPEG.");
+      }
+      function jpegInfo(bytes) {
+        if (!bytes || bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216) throw invalidJpeg();
+        if (bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) throw invalidJpeg();
+        let offset = 2;
+        while (offset + 9 < bytes.length) {
+          if (bytes[offset] !== 255) throw invalidJpeg();
+          const marker = bytes[offset + 1];
+          if (marker === 255) {
+            offset++;
+            continue;
+          }
+          if (marker === 1 || marker >= 208 && marker <= 215) {
+            offset += 2;
+            continue;
+          }
+          const length = bytes[offset + 2] << 8 | bytes[offset + 3];
+          if (marker >= 192 && marker <= 207 && marker !== 196 && marker !== 200 && marker !== 204) {
+            const height = bytes[offset + 5] << 8 | bytes[offset + 6], width = bytes[offset + 7] << 8 | bytes[offset + 8];
+            if (!width || !height) throw invalidJpeg();
+            return { width, height, bytes };
+          }
+          if (length < 2) throw invalidJpeg();
+          offset += 2 + length;
+        }
+        throw invalidJpeg();
+      }
+      function imageInfo(bytes, format) {
+        return format === "jpg" ? jpegInfo(bytes) : pngInfo(bytes);
+      }
+      function sameImage(a, b) {
+        if (!a || !b || a.width !== b.width || a.height !== b.height) return false;
+        if (a.chunks && b.chunks) return samePixels(a, b);
+        if (a.chunks || b.chunks || a.bytes.length !== b.bytes.length) return false;
+        for (let i = 0; i < a.bytes.length; i++) if (a.bytes[i] !== b.bytes[i]) return false;
+        return true;
+      }
       function samePixels(a, b) {
         if (!a || a.width !== b.width || a.height !== b.height || a.chunks.length !== b.chunks.length) return false;
         for (let c = 0; c < a.chunks.length; c++) {
@@ -1318,19 +1382,19 @@ var TimeLapse = (() => {
         return true;
       }
       function appendFrame(session, bytes, timestamp) {
-        const picture = pngInfo(bytes), m = session.manifest;
+        const m = session.manifest, format = frameFormat(m), picture = imageInfo(bytes, format);
         if (m.pixelWidth && (picture.width !== m.pixelWidth || picture.height !== m.pixelHeight)) throw Error("Image dimensions changed. Restore the original artboard size.");
         if (!session.previous && m.frames.length) {
           try {
-            session.previous = pngInfo(session.io.readFileSync(path.join(session.folder, m.frames[m.frames.length - 1].file)));
+            session.previous = imageInfo(session.io.readFileSync(path.join(session.folder, m.frames[m.frames.length - 1].file)), format);
           } catch (_) {
             session.previous = null;
           }
         }
-        if (samePixels(session.previous, picture)) return { retained: false, count: m.frames.length };
+        if (sameImage(session.previous, picture)) return { retained: false, count: m.frames.length };
         let n = m.frames.length + 1, file;
         do {
-          file = "frame-" + String(n++).padStart(6, "0") + ".png";
+          file = "frame-" + String(n++).padStart(6, "0") + "." + format;
         } while (session.io.existsSync(path.join(session.folder, file)));
         session.io.writeFileSync(path.join(session.folder, file), bytes, { flag: "wx" });
         const next = { ...m, pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
@@ -1354,8 +1418,9 @@ var TimeLapse = (() => {
         const m = JSON.parse(fs.readFileSync(path.join(folder, "session.json"), "utf8"));
         if (m.version !== 1 || !Number.isFinite(m.width) || m.width <= 0 || !Number.isFinite(m.height) || m.height <= 0 || !Array.isArray(m.frames) || m.fps !== 10 || m.holdSeconds !== 2) throw Error("Unsupported or invalid session manifest.");
         const seen = {};
+        const pattern = frameFormat(m) === "jpg" ? /^frame-\d{6,}\.jpg$/ : /^frame-\d{6,}\.png$/;
         for (const frame of m.frames) {
-          if (!/^frame-\d{6,}\.png$/.test(frame.file) || seen[frame.file]) throw Error("Invalid frame path in session.");
+          if (!pattern.test(frame.file) || seen[frame.file]) throw Error("Invalid frame path in session.");
           seen[frame.file] = true;
           const file = path.join(folder, frame.file);
           if (!fs.existsSync(file)) throw Error("Missing frame: " + frame.file);
@@ -1363,7 +1428,7 @@ var TimeLapse = (() => {
         }
         return { folder, manifest: m, io: fs };
       }
-      module.exports = { createSession, appendFrame, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, id };
+      module.exports = { createSession, appendFrame, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -1521,13 +1586,16 @@ var TimeLapse = (() => {
         if (!layer) return null;
         return { layer, width: layer.frame.width, height: layer.frame.height };
       }
-      function capture(target) {
-        return sketch.export(target.layer, { formats: "png", scales: "1", output: false, trimmed: false, saveForWeb: true });
+      function captureOptions(format) {
+        return format === "jpg" ? { formats: "jpg", compression: 0.9, scales: "1", output: false, trimmed: false } : { formats: "png", scales: "1", output: false, trimmed: false, saveForWeb: true };
+      }
+      function capture(target, format = "png") {
+        return sketch.export(target.layer, captureOptions(format));
       }
       function documentIsOpen(documentId) {
         return sketch.getDocuments().some((d) => d.id === documentId);
       }
-      module.exports = { resolveTarget, capture, documentIsOpen };
+      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen };
     }
   });
 
@@ -1578,6 +1646,10 @@ var TimeLapse = (() => {
         write(settings, session.manifest.documentKey || session.manifest.documentId, record);
         if (documentPath) write(settings, "path:" + documentPath, record);
       }
+      function rememberFinished(settings, session) {
+        const index = settings.settingForKey(INDEX) || {};
+        for (const [key, record] of Object.entries(index)) if (record && record.folder === session.folder) write(settings, key, { ...record, finished: true });
+      }
       function rememberDismissal(settings, documentId, documentPath) {
         const record = { dismissed: true, path: documentPath || null };
         write(settings, documentId, record);
@@ -1586,8 +1658,8 @@ var TimeLapse = (() => {
       function entryAction({ event, hasTarget, mode = "ask", record, manifest, seen = false, busy = false }) {
         if (busy || seen || mode === "manual") return "none";
         if (record && record.folder) {
-          if (!manifest) return "recover";
-          if (!manifest.finishedAt && manifest.state !== "stopped") {
+          if (!manifest && !record.finished) return "recover";
+          if (manifest && !manifest.finishedAt && manifest.state !== "stopped") {
             if (manifest.state === "error") return "recover";
             if (manifest.state === "paused" || manifest.resumeState === "paused" && manifest.state === "suspended") return "restore-paused";
             return mode === "auto" ? "resume" : "prompt-resume";
@@ -1596,7 +1668,7 @@ var TimeLapse = (() => {
         if (record && record.dismissed || event !== "edit" || !hasTarget) return "none";
         return mode === "auto" ? "start-new" : "prompt-new";
       }
-      module.exports = { entryAction, lookup, rememberSession, rememberDismissal };
+      module.exports = { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished };
     }
   });
 
@@ -1605,9 +1677,9 @@ var TimeLapse = (() => {
     "src/video.js"(exports, module) {
       var fs = require_sketch_io();
       var path = __require("path");
-      var { id, loadSession } = require_session();
+      var { id, loadSession, frameFormat, recordingFolder, uniquePath, safeName } = require_session();
       function buildVideoArgs(session, outputPath) {
-        const m = session.manifest, w = Math.ceil(m.pixelWidth / 2) * 2, h = Math.ceil(m.pixelHeight / 2) * 2;
+        const m = session.manifest, ext = frameFormat(m), w = Math.ceil(m.pixelWidth / 2) * 2, h = Math.ceil(m.pixelHeight / 2) * 2;
         if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) throw Error("Invalid video dimensions.");
         return [
           "-hide_banner",
@@ -1620,7 +1692,7 @@ var TimeLapse = (() => {
           "-start_number",
           "1",
           "-i",
-          "frame-%06d.png",
+          "frame-%06d." + ext,
           "-filter_complex",
           `color=c=white:s=${w}x${h}:r=10,format=rgba[bg];[bg][0:v]overlay=shortest=1:format=auto,format=yuv420p,tpad=stop_mode=clone:stop_duration=2[v]`,
           "-map",
@@ -1641,15 +1713,20 @@ var TimeLapse = (() => {
           outputPath
         ];
       }
+      function videoPath(session, token) {
+        const m = session.manifest;
+        if (m.layout === "recording") return uniquePath(recordingFolder(session), safeName(m.title || m.name || "Time-lapse"), ".mp4");
+        return path.join(session.folder, "timelapse-" + token + ".mp4");
+      }
       async function exportVideo(session, { ffmpegPath, spawn }) {
         session = loadSession(session.folder);
         if (!session.manifest.frames.length) throw Error("No frames have been saved in this session.");
         if (!ffmpegPath || ffmpegPath[0] !== "/" || !fs.existsSync(ffmpegPath)) throw Error("FFmpeg encoder not found. Install FFmpeg, then use Export Saved Session.");
         const token = id(), staging = path.join(session.folder, ".encoding-" + token);
         fs.mkdirSync(staging);
-        const output = path.join(session.folder, "timelapse-" + token + ".mp4"), temporary = path.join(staging, "result.mp4");
+        const ext = frameFormat(session.manifest), temporary = path.join(staging, "result.mp4");
         try {
-          session.manifest.frames.forEach((f, i) => fs.copyFileSync(path.join(session.folder, f.file), path.join(staging, "frame-" + String(i + 1).padStart(6, "0") + ".png")));
+          session.manifest.frames.forEach((f, i) => fs.copyFileSync(path.join(session.folder, f.file), path.join(staging, "frame-" + String(i + 1).padStart(6, "0") + "." + ext)));
           const args = buildVideoArgs(session, temporary);
           await new Promise((resolve, reject) => {
             let stderr = "", settled = false;
@@ -1681,6 +1758,7 @@ var TimeLapse = (() => {
             if (process2.stdin) process2.stdin.end();
           });
           if (!fs.existsSync(temporary) || fs.statSync(temporary).size === 0) throw Error("FFmpeg produced no video.");
+          const output = videoPath(session, token);
           fs.renameSync(temporary, output);
           return { path: output };
         } catch (e) {
@@ -1697,7 +1775,7 @@ var TimeLapse = (() => {
           }
         }
       }
-      module.exports = { buildVideoArgs, exportVideo };
+      module.exports = { buildVideoArgs, exportVideo, videoPath };
     }
   });
 
@@ -1778,6 +1856,71 @@ var TimeLapse = (() => {
         }, 500);
         window.makeKeyAndOrderFront(null);
         return { close };
+      }
+      var MODES = [["ask", "Ask before recording"], ["auto", "Record automatically"], ["manual", "Only when I start it"]];
+      function buildSettings({ mode = "ask", root = null, deleteFrames = false, lossless = false, chooseFolder, showFolder }) {
+        const W = 440, view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, W, 236));
+        let folder = root;
+        const text = (value, x, y, w, size = 13, secondary = false) => {
+          const field = NSTextField.labelWithString(String(value));
+          field.setFrame(NSMakeRect(x, y, w, 18));
+          field.setFont(NSFont.systemFontOfSize(size));
+          if (secondary) field.setTextColor(NSColor.secondaryLabelColor());
+          view.addSubview(field);
+          return field;
+        };
+        text("When you edit a document", 0, 214, W, 13);
+        const popup = NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(-3, 184, 240, 26), false);
+        for (const [, title] of MODES) popup.addItemWithTitle(title);
+        popup.selectItemAtIndex(Math.max(0, MODES.findIndex((m) => m[0] === mode)));
+        view.addSubview(popup);
+        text("Save recordings to", 0, 154, W, 13);
+        const where = text(folder || "Not chosen yet \u2014 you\u2019ll be asked on your first recording.", 0, 132, W, 12, true);
+        where.setLineBreakMode(5);
+        where.setToolTip(folder || "");
+        const change = NSButton.alloc().initWithFrame(NSMakeRect(-6, 98, 110, 30));
+        change.setTitle("Change\u2026");
+        change.setBezelStyle(1);
+        const show = NSButton.alloc().initWithFrame(NSMakeRect(100, 98, 130, 30));
+        show.setTitle("Show in Finder");
+        show.setBezelStyle(1);
+        show.setEnabled(!!folder);
+        change.setCOSJSTargetFunction(() => {
+          const picked = chooseFolder && chooseFolder();
+          if (picked) {
+            folder = picked;
+            where.setStringValue(picked);
+            where.setToolTip(picked);
+            show.setEnabled(true);
+          }
+        });
+        show.setCOSJSTargetFunction(() => {
+          if (folder && showFolder) showFolder(folder);
+        });
+        view.addSubview(change);
+        view.addSubview(show);
+        const check = (title, note, y, on) => {
+          const box = NSButton.alloc().initWithFrame(NSMakeRect(0, y, W, 20));
+          box.setButtonType(3);
+          box.setTitle(title);
+          box.setState(on ? 1 : 0);
+          view.addSubview(box);
+          text(note, 20, y - 19, W - 20, 11, true);
+          return box;
+        };
+        const remove = check("Delete frames after the video is made", "Each recording folder then keeps only its video.", 62, deleteFrames);
+        const png = check("Lossless frames (PNG)", "About four times larger. Applies to new recordings.", 12, lossless);
+        const alert = NSAlert.alloc().init();
+        alert.setMessageText("Time-lapse Settings");
+        alert.setInformativeText("Each recording gets its own folder with its video and frames.");
+        alert.addButtonWithTitle("Save");
+        alert.addButtonWithTitle("Cancel");
+        alert.setAccessoryView(view);
+        return { alert, read: () => ({ mode: MODES[Number(popup.indexOfSelectedItem())][0], root: folder, deleteFrames: Number(remove.state()) === 1, lossless: Number(png.state()) === 1 }) };
+      }
+      function settingsWindow(options) {
+        const { alert, read } = buildSettings(options);
+        return Number(alert.runModal()) === 1e3 ? read() : null;
       }
       var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, trail: 14 };
       var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
@@ -2060,7 +2203,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
@@ -2075,11 +2218,12 @@ var TimeLapse = (() => {
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange } = require_follow();
-      var { createSession, loadSession, setSessionState, bindDocument, id } = require_session();
+      var { createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
+      var path = __require("path");
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
       var { claim, enqueue, drain, KEY } = require_control();
-      var { entryAction, lookup, rememberSession, rememberDismissal } = require_entry_policy();
+      var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished } = require_entry_policy();
       var { exportVideo } = require_video();
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
@@ -2142,9 +2286,31 @@ var TimeLapse = (() => {
       async function encode(session) {
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
-        NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(result.path)]);
-        sketch.UI.message("Time-lapse saved. Your original frames are kept too.");
-        return result;
+        const cleared = settings.settingForKey("deleteFrames") === true && deleteFrames(session);
+        sketch.UI.message("Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames."));
+        return { ...result, framesDeleted: cleared };
+      }
+      function deleteFrames(session) {
+        const m = session.manifest;
+        if (m.layout !== "recording" || !m.finishedAt || path.basename(session.folder) !== "Frames") return false;
+        try {
+          for (const frame of m.frames) {
+            try {
+              fs.unlinkSync(path.join(session.folder, frame.file));
+            } catch (_) {
+            }
+          }
+          fs.unlinkSync(path.join(session.folder, "session.json"));
+          try {
+            fs.rmdirSync(session.folder);
+          } catch (_) {
+          }
+          rememberFinished(settings, session);
+          return true;
+        } catch (e) {
+          console.error("Time-lapse frame cleanup: " + String(e.message || e));
+          return false;
+        }
       }
       function recordFor(doc) {
         const pathRecord = doc.path && lookup(settings, "path:" + doc.path);
@@ -2155,6 +2321,7 @@ var TimeLapse = (() => {
       function savedFor(doc) {
         const record = recordFor(doc);
         if (!record || !record.folder) return null;
+        if (record.finished && !fs.existsSync(path.join(record.folder, "session.json"))) return null;
         const session = loadSession(record.folder);
         if (session.manifest.documentId !== doc.id) {
           if (session.manifest.documentKey !== documentKey(doc) && !(doc.path && record.path === doc.path)) throw Error("This recording belongs to another document.");
@@ -2201,7 +2368,7 @@ var TimeLapse = (() => {
             return change && change.documentId === session.manifest.documentId ? change.at : 0;
           };
           fiber = asyncAPI.createFiber();
-          recorder = createRecorder({ session, ...adapter, lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
+          recorder = createRecorder({ session, ...adapter, capture: (target) => adapter.capture(target, frameFormat(session.manifest)), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
           let timer, busyTick = false, cleaned = false, controls, published = "";
           fiber.onCleanup(cleanup2);
           async function run() {
@@ -2263,7 +2430,7 @@ var TimeLapse = (() => {
               fiber.cleanup();
               return;
             }
-            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: toggle, onFinish: finish, onShowFolder: () => reveal(session.folder) });
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: toggle, onFinish: finish, onShowFolder: () => reveal(recordingFolder(session)) });
             publish2();
             sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
             timer = timers.setInterval(run, 250);
@@ -2280,19 +2447,40 @@ var TimeLapse = (() => {
           return false;
         }
       }
+      function recordingTitle(target) {
+        const doc = getDocument(target.documentId);
+        let name = "Untitled";
+        try {
+          if (doc && doc.path) name = decodeURIComponent(path.basename(String(doc.path))).replace(/\.sketch(cloud)?$/i, "") || name;
+        } catch (_) {
+        }
+        return name + " \u2014 " + (target.name || "Artboard");
+      }
+      function recordingStamp(date = /* @__PURE__ */ new Date()) {
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], pad = (n) => String(n).padStart(2, "0");
+        return date.getDate() + " " + months[date.getMonth()] + " " + date.getFullYear() + " " + pad(date.getHours()) + "." + pad(date.getMinutes());
+      }
       function startRecording(target, folder) {
         if (busy()) {
           report(Error("A time-lapse is already running. Close that document or Finish it first."));
           return false;
         }
         try {
-          const result = launch(createSession(folder, target));
+          const session = createSession(folder, target, { title: recordingTitle(target), stamp: recordingStamp(), frameFormat: settings.settingForKey("losslessFrames") === true ? "png" : "jpg" });
+          const result = launch(session);
           if (result) settings.setSettingForKey("captureRoot", folder);
           return result;
         } catch (e) {
           report(e);
           return false;
         }
+      }
+      function recordingsRoot() {
+        const saved = settings.settingForKey("captureRoot");
+        if (saved && fs.existsSync(saved)) return saved;
+        const picked = pickFolder(saved ? "Your time-lapse folder can\u2019t be found. Choose where to save time-lapses. Each recording gets its own folder inside it." : "Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won\u2019t be asked again. You can change it in Settings.");
+        if (picked) settings.setSettingForKey("captureRoot", picked);
+        return picked;
       }
       function askForTarget(doc) {
         const choices = artboardChoices(doc);
@@ -2325,8 +2513,7 @@ var TimeLapse = (() => {
           target = askForTarget(doc);
           if (!target) return false;
         }
-        let folder = automatic && settings.settingForKey("captureRoot");
-        if (!folder || !fs.existsSync(folder)) folder = pickFolder("Choose where to save your time-lapses and frames.");
+        const folder = recordingsRoot();
         if (!folder) return false;
         return startRecording(target, folder);
       }
@@ -2488,19 +2675,26 @@ ${active.state} \xB7 ${active.count || 0} saved frames
 ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
       }
       function preferences() {
-        const choices = ["Ask before recording", "Automatically start and continue", "Only start manually"];
-        sketch.UI.getInputFromUser("Recording preference", { type: sketch.UI.INPUT_TYPE.selection, possibleValues: choices, initialValue: choices[["ask", "auto", "manual"].indexOf(mode())] || choices[0] }, (error, value) => {
-          if (error) return;
-          let next = ["ask", "auto", "manual"][choices.indexOf(value)];
-          if (!next) return;
-          if (next === "auto" && !settings.settingForKey("captureRoot")) {
-            const root = pickFolder("Choose where automatic recordings should be saved.");
-            if (!root) return;
-            settings.setSettingForKey("captureRoot", root);
-          }
-          settings.setSettingForKey("recordingMode", next);
-          sketch.UI.message("Recording preference saved.");
-        });
+        try {
+          const result = ui.settingsWindow({
+            mode: mode(),
+            root: settings.settingForKey("captureRoot") || null,
+            deleteFrames: settings.settingForKey("deleteFrames") === true,
+            lossless: settings.settingForKey("losslessFrames") === true,
+            chooseFolder: () => pickFolder("Choose where to save your time-lapses. Each recording gets its own folder inside it."),
+            showFolder: (folder) => {
+              if (folder && fs.existsSync(folder)) NSWorkspace.sharedWorkspace().openURL(NSURL.fileURLWithPath(folder));
+            }
+          });
+          if (!result) return;
+          settings.setSettingForKey("recordingMode", result.mode);
+          if (result.root) settings.setSettingForKey("captureRoot", result.root);
+          settings.setSettingForKey("deleteFrames", !!result.deleteFrames);
+          settings.setSettingForKey("losslessFrames", !!result.lossless);
+          sketch.UI.message("Time-lapse settings saved.");
+        } catch (e) {
+          report(e);
+        }
       }
       function exportFolder(folder) {
         let fiber;
@@ -2515,7 +2709,7 @@ ${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
       }
       function exportSaved() {
         try {
-          const folder = pickFolder("Choose a time-lapse session folder containing session.json.");
+          const folder = pickFolder("Choose a recording\u2019s Frames folder (or an older session folder) containing session.json.");
           if (folder) exportFolder(folder);
         } catch (e) {
           report(e);

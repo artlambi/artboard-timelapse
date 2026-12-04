@@ -74,3 +74,31 @@ test('rejects changed image dimensions without corrupting history',t=>{
  assert.throws(()=>appendFrame(s,png([1,2,3,255],4,3),2),/dimensions/i);
  assert.equal(loadSession(s.folder).manifest.frames.length,1);
 });
+
+const {jpeg} = require('./helpers');
+const {jpegInfo, recordingFolder} = require('../src/session');
+test('new recordings get their own folder with a Frames subfolder and JPEG frames', t => {
+ const base=root(t);
+ const s=createSession(base,target,{title:'Garden / plan — Header',stamp:'4 Dec 2026 14.32',frameFormat:'jpg'});
+ assert.equal(path.basename(s.folder),'Frames');
+ assert.equal(path.basename(recordingFolder(s)),'Garden - plan — Header — 4 Dec 2026 14.32');
+ const again=createSession(base,target,{title:'Garden / plan — Header',stamp:'4 Dec 2026 14.32',frameFormat:'jpg'});
+ assert.equal(path.basename(recordingFolder(again)),'Garden - plan — Header — 4 Dec 2026 14.32 2');
+ assert.equal(appendFrame(s,jpeg(1),1).count,1);
+ assert.equal(appendFrame(s,jpeg(1),2).retained,false,'identical JPEG bytes are a duplicate');
+ assert.equal(appendFrame(s,jpeg(2),3).count,2);
+ const saved=loadSession(s.folder).manifest;
+ assert.equal(saved.frameFormat,'jpg');assert.deepEqual(saved.frames.map(f=>f.file),['frame-000001.jpg','frame-000002.jpg']);
+ assert.equal(saved.pixelWidth,3);assert.equal(saved.pixelHeight,3);
+});
+test('older sessions without a frame format stay PNG and reject JPEG captures', t => {
+ const s=createSession(root(t),target);
+ assert.equal(s.manifest.frameFormat,'png');assert.equal(recordingFolder(s),s.folder);
+ assert.throws(()=>appendFrame(s,jpeg(1),1));
+ delete s.manifest.frameFormat;appendFrame(s,png(),1);
+ assert.equal(loadSession(s.folder).manifest.frames[0].file,'frame-000001.png');
+});
+test('jpegInfo reads the size from the start-of-frame marker and rejects truncated files', () => {
+ assert.deepEqual([jpegInfo(jpeg(0,1920,1440)).width,jpegInfo(jpeg(0,1920,1440)).height],[1920,1440]);
+ assert.throws(()=>jpegInfo(jpeg().subarray(0,10)));assert.throws(()=>jpegInfo(png()));
+});

@@ -28,3 +28,9 @@ test('saved paths retain the recording link when unsaved metadata is discarded',
  assert.equal(lookup(settings,'path:/design.sketch').folder,'/frames/A');
  rememberDismissal(settings,'stable','/design.sketch');assert.equal(lookup(settings,'path:/design.sketch').dismissed,true);
 });
+
+test('a finished recording whose frames were deleted is not treated as missing',()=>{
+ assert.equal(entryAction({...input,record:{folder:'/gone/Frames'}}),'recover');
+ assert.equal(entryAction({...input,record:{folder:'/gone/Frames',finished:true}}),'prompt-new');
+ assert.equal(entryAction({...input,event:'open',record:{folder:'/gone/Frames',finished:true}}),'none');
+});

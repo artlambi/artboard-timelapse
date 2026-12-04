@@ -3,7 +3,7 @@ import fs from 'node:fs';import path from 'node:path';
 const version=JSON.parse(fs.readFileSync('package.json','utf8')).version,script=`commands-v${version}.js`;
 const output=path.resolve('../../outputs/Artboard Time-lapse.sketchplugin/Contents/Sketch');fs.mkdirSync(output,{recursive:true});
 for(const old of fs.readdirSync(output))if(/^commands-v.*\.js$/.test(old))fs.rmSync(path.join(output,old));
-const entries={start:'Start / Continue…',startNew:'Start New Recording…',toggle:'Pause / Resume',finish:'Finish & Create Video',status:'Status',preferences:'Recording Preferences…',exportSaved:'Export Saved Session…'};
+const entries={start:'Start / Continue…',startNew:'Start New Recording…',toggle:'Pause / Resume',finish:'Finish & Create Video',status:'Status',preferences:'Settings…',exportSaved:'Export Saved Session…'};
 const commands=Object.entries(entries).map(([id,name])=>({name,identifier:id,script,handler:id}));
 commands.push({identifier:'follow-edits',script,handlers:{onDocumentChanged:'onDocumentChanged',actions:{OpenDocument:'onOpenDocument','CloseDocument.finish':'onCloseDocument'}}});
 fs.writeFileSync(path.join(output,'manifest.json'),JSON.stringify({name:'Artboard Time-lapse',identifier:'com.artlambi.artboard-timelapse',version,disableCocoaScriptPreprocessor:true,description:'Record an artboard’s progress and export a local time-lapse.',author:'Artboard Time-lapse',compatibleVersion:'2026.3',commands,menu:{title:'Artboard Time-lapse',items:Object.keys(entries)}},null,2));

@@ -27,6 +27,31 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
  timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible())window.orderFrontRegardless();else window.orderOut(null);},500);
  window.makeKeyAndOrderFront(null);return {close};
 }
+// Settings: one modal sheet with the recording mode, the save folder and the frame options.
+const MODES=[['ask','Ask before recording'],['auto','Record automatically'],['manual','Only when I start it']];
+function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,chooseFolder,showFolder}){
+ const W=440,view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,236));let folder=root;
+ const text=(value,x,y,w,size=13,secondary=false)=>{const field=NSTextField.labelWithString(String(value));field.setFrame(NSMakeRect(x,y,w,18));field.setFont(NSFont.systemFontOfSize(size));if(secondary)field.setTextColor(NSColor.secondaryLabelColor());view.addSubview(field);return field;};
+ text('When you edit a document',0,214,W,13);
+ const popup=NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(-3,184,240,26),false);
+ for(const [,title] of MODES)popup.addItemWithTitle(title);
+ popup.selectItemAtIndex(Math.max(0,MODES.findIndex(m=>m[0]===mode)));view.addSubview(popup);
+ text('Save recordings to',0,154,W,13);
+ const where=text(folder||'Not chosen yet — you’ll be asked on your first recording.',0,132,W,12,true);
+ where.setLineBreakMode(5);where.setToolTip(folder||'');
+ const change=NSButton.alloc().initWithFrame(NSMakeRect(-6,98,110,30));change.setTitle('Change…');change.setBezelStyle(1);
+ const show=NSButton.alloc().initWithFrame(NSMakeRect(100,98,130,30));show.setTitle('Show in Finder');show.setBezelStyle(1);show.setEnabled(!!folder);
+ change.setCOSJSTargetFunction(()=>{const picked=chooseFolder&&chooseFolder();if(picked){folder=picked;where.setStringValue(picked);where.setToolTip(picked);show.setEnabled(true);}});
+ show.setCOSJSTargetFunction(()=>{if(folder&&showFolder)showFolder(folder);});
+ view.addSubview(change);view.addSubview(show);
+ const check=(title,note,y,on)=>{const box=NSButton.alloc().initWithFrame(NSMakeRect(0,y,W,20));box.setButtonType(3);box.setTitle(title);box.setState(on?1:0);view.addSubview(box);text(note,20,y-19,W-20,11,true);return box;};
+ const remove=check('Delete frames after the video is made','Each recording folder then keeps only its video.',62,deleteFrames);
+ const png=check('Lossless frames (PNG)','About four times larger. Applies to new recordings.',12,lossless);
+ const alert=NSAlert.alloc().init();alert.setMessageText('Time-lapse Settings');alert.setInformativeText('Each recording gets its own folder with its video and frames.');
+ alert.addButtonWithTitle('Save');alert.addButtonWithTitle('Cancel');alert.setAccessoryView(view);
+ return {alert,read:()=>({mode:MODES[Number(popup.indexOfSelectedItem())][0],root:folder,deleteFrames:Number(remove.state())===1,lossless:Number(png.state())===1})};
+}
+function settingsWindow(options){const {alert,read}=buildSettings(options);return Number(alert.runModal())===1000?read():null;}
 // Recording indicator: a small capsule inside the recorded document's own window,
 // placed in the widest empty stretch of Sketch's toolbar row. Sketch draws its
 // toolbar in SwiftUI without an NSToolbar, so free space is found through the
@@ -207,4 +232,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};
+module.exports={offer,settingsWindow,buildSettings,recordingIndicator,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};
