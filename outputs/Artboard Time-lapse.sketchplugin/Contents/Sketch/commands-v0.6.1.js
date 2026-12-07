@@ -2188,6 +2188,71 @@ var TimeLapse = (() => {
         const answer = Number(alert.runModal());
         return answer === 1e3 ? "find" : allowNew && answer === 1001 ? "new" : null;
       }
+      var BANNER = { height: 36, lead: 16, gap: 8, item: 28, inset: 4, bottom: 24, margin: 16, minLabel: 80, font: 13, showMs: 1e4 };
+      function bannerLayout({ labelWidth, labelHeight, windowWidth }) {
+        const chrome = BANNER.lead + BANNER.gap + BANNER.item * 2 + BANNER.inset, room = windowWidth - BANNER.margin * 2 - chrome;
+        if (room < BANNER.minLabel) return null;
+        const w = Math.min(Math.ceil(labelWidth), room), width = chrome + w, reveal = BANNER.lead + w + BANNER.gap, y = BANNER.inset;
+        return {
+          x: Math.round((windowWidth - width) / 2),
+          y: BANNER.bottom,
+          width,
+          label: { x: BANNER.lead, y: Math.round((BANNER.height - labelHeight) / 2), w, h: labelHeight },
+          reveal: { x: reveal, y },
+          close: { x: reveal + BANNER.item, y }
+        };
+      }
+      var shownBanner = null;
+      function savedBanner({ window, text, onReveal, showFor = BANNER.showMs }) {
+        if (!window) return null;
+        if (shownBanner) shownBanner.close();
+        const font = NSFont.systemFontOfSize(BANNER.font), label2 = NSTextField.labelWithString(String(text));
+        label2.setFont(font);
+        label2.setTextColor(NSColor.labelColor());
+        label2.setLineBreakMode(4);
+        label2.sizeToFit();
+        const size = label2.frame().size, bounds = window.contentView().frame();
+        const layout = bannerLayout({ labelWidth: Number(size.width), labelHeight: Number(size.height), windowWidth: Number(bounds.size.width) });
+        if (!layout) return null;
+        const container = pillContainer(), box = container.view, content = container.content;
+        box.setIdentifier("timelapse-saved");
+        box.setAutoresizingMask(1 | 4 | 32);
+        const reveal = controlButton(), close = controlButton();
+        reveal.setImage(symbol("arrow.right.circle", "Show in Finder"));
+        reveal.setToolTip("Show in Finder");
+        reveal.setAccessibilityLabel("Show in Finder");
+        close.setImage(symbol("xmark.circle", "Close"));
+        close.setToolTip("Close");
+        close.setAccessibilityLabel("Close");
+        box.setFrame(NSMakeRect(layout.x, layout.y, layout.width, BANNER.height));
+        content.setFrame(NSMakeRect(0, 0, layout.width, BANNER.height));
+        label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
+        reveal.setFrame(NSMakeRect(layout.reveal.x, layout.reveal.y, BANNER.item, BANNER.item));
+        close.setFrame(NSMakeRect(layout.close.x, layout.close.y, BANNER.item, BANNER.item));
+        for (const view of [label2, reveal, close]) content.addSubview(view);
+        const fiber = asyncAPI.createFiber();
+        let closed = false, timer;
+        function dismiss() {
+          if (closed) return;
+          closed = true;
+          if (timer !== void 0) timers.clearTimeout(timer);
+          box.removeFromSuperview();
+          if (shownBanner === handle) shownBanner = null;
+          fiber.cleanup();
+        }
+        fiber.onCleanup(dismiss);
+        reveal.setCOSJSTargetFunction(() => {
+          if (closed) return;
+          onReveal();
+          dismiss();
+        });
+        close.setCOSJSTargetFunction(dismiss);
+        window.contentView().addSubview_positioned_relativeTo(box, 1, null);
+        timer = timers.setTimeout(dismiss, showFor);
+        const handle = { close: dismiss };
+        shownBanner = handle;
+        return handle;
+      }
       function reduceMotion() {
         try {
           return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();
@@ -2352,7 +2417,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
@@ -2452,8 +2517,20 @@ var TimeLapse = (() => {
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
         const cleared = finishing && flag("deleteFrames") && deleteFrames(session);
-        sketch.UI.message("Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames."));
+        const text = "Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames.");
+        if (!showSaved(session, text, result && result.path)) sketch.UI.message(text);
         return { ...result, framesDeleted: cleared };
+      }
+      function showSaved(session, text, file) {
+        try {
+          const doc = getDocument(session.manifest.documentId) || sketch.getSelectedDocument(), window = doc && documentWindow(doc.id);
+          if (!window) return false;
+          const target = file && fs.existsSync(file) ? file : recordingFolder(session);
+          return !!ui.savedBanner({ window, text, onReveal: () => reveal(target) });
+        } catch (e) {
+          console.error("Time-lapse saved banner: " + String(e.message || e));
+          return false;
+        }
       }
       function deleteFrames(session) {
         const m = session.manifest;

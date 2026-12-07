@@ -36,8 +36,19 @@ async function encode(session,{finishing=false}={}){
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
  const cleared=finishing&&flag('deleteFrames')&&deleteFrames(session);
- sketch.UI.message('Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.'));
+ const text='Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.');
+ if(!showSaved(session,text,result&&result.path))sketch.UI.message(text);
  return {...result,framesDeleted:cleared};
+}
+// The saved banner sits in the recorded document's window (or the front one); its arrow shows
+// the video in Finder. Falls back to Sketch's plain message when there is no window.
+function showSaved(session,text,file){
+ try{
+  const doc=getDocument(session.manifest.documentId)||sketch.getSelectedDocument(),window=doc&&documentWindow(doc.id);
+  if(!window)return false;
+  const target=file&&fs.existsSync(file)?file:recordingFolder(session);
+  return !!ui.savedBanner({window,text,onReveal:()=>reveal(target)});
+ }catch(e){console.error('Time-lapse saved banner: '+String(e.message||e));return false;}
 }
 // Only for finished recordings in their own folder, after the video exists: removes the Frames
 // folder (images and session.json) and remembers the recording as finished. If any image can't be

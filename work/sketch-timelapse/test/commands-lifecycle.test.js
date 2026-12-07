@@ -20,11 +20,11 @@ function fixture(t){
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
    capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
    documentIsOpen:documentId=>open&&documentId===doc.id},
-  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing)},
+  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
-  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x},
+  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
   NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
    runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
@@ -249,4 +249,12 @@ test('opening a document whose recording was moved asks to find it instead of re
  f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.folder,moved);assert.equal(f.values.recorder.state,'recording');
  f.close();await f.tick();
+});
+
+test('Finish shows the saved banner in the document window, and its arrow selects the video in Finder',async t=>{
+ const f=fixture(t);f.doc.sketchObject={windowForSheet:()=>'document window'};
+ const video=path.join(root(t),'Header.mp4');fs.writeFileSync(video,'mp4');
+ await f.start();f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.banners.length,1);assert.equal(f.ui.banners[0].window,'document window');assert.match(f.ui.banners[0].text,/^Time-lapse saved in “.+”, with its frames\.$/);
+ f.ui.banners[0].onReveal();assert.equal(f.ui.revealed,f.session.folder,'falls back to the folder when the video path is missing');
 });
