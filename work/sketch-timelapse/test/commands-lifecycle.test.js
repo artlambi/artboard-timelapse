@@ -258,3 +258,18 @@ test('Finish shows the saved banner in the document window, and its arrow select
  assert.equal(f.ui.banners.length,1);assert.equal(f.ui.banners[0].window,'document window');assert.match(f.ui.banners[0].text,/^Time-lapse saved in “.+”, with its frames\.$/);
  f.ui.banners[0].onReveal();assert.equal(f.ui.revealed,f.session.folder,'falls back to the folder when the video path is missing');
 });
+
+test('a moved recording is named by its recording folder, and choosing that folder (not Frames) relinks it',async t=>{
+ const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const recording=path.dirname(f.values.recorder.folder);f.close();await f.tick();
+ const moved=path.join(root(t),path.basename(recording));fs.renameSync(recording,moved);f.reopen();
+ f.ui.missing='find';f.picker.folder=moved;f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.asked.name,path.basename(recording),'names the recording, not “Frames”');
+ assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,path.join(moved,'Frames'));
+ f.close();await f.tick();
+});
+test('Find Folder explains when the chosen folder is not a recording',async t=>{
+ const {f}=await movedRecording(t);f.ui.missing='find';f.picker.folder=root(t);
+ f.commands.start();assert.match(f.alerts[0],/isn’t a time-lapse recording/);
+});

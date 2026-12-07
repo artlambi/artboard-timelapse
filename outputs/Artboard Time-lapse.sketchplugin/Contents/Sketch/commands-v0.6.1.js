@@ -2581,19 +2581,25 @@ var TimeLapse = (() => {
       function missingFolder(record) {
         return !!(record && record.folder && !record.finished && !fs.existsSync(path.join(record.folder, "session.json")));
       }
+      function folderLabel(folder) {
+        const base = path.basename(folder);
+        return base === "Frames" ? path.basename(path.dirname(folder)) : base;
+      }
       function recoverMoved(doc, target, { finishing = false } = {}) {
         const record = recordFor(doc);
         if (!missingFolder(record)) return false;
-        const choice = ui.missingRecording({ name: path.basename(record.folder), allowNew: !finishing });
+        const name = folderLabel(record.folder);
+        const choice = ui.missingRecording({ name, allowNew: !finishing });
         if (choice === "new") {
           forgetFolder(settings, record.folder);
           beginNew(doc, target);
           return true;
         }
         if (choice !== "find") return true;
-        const folder = pickFolder("Find \u201C" + path.basename(record.folder) + "\u201D: choose its Frames folder, or for recordings before 0.5.0 the folder that holds session.json.");
+        let folder = pickFolder("Find \u201C" + name + "\u201D: choose the recording\u2019s folder.");
         if (!folder) return true;
-        if (!fs.existsSync(path.join(folder, "session.json"))) throw Error("That folder has no session.json. Choose the recording\u2019s Frames folder, or for recordings before 0.5.0 the folder that holds session.json.");
+        if (!fs.existsSync(path.join(folder, "session.json")) && fs.existsSync(path.join(folder, "Frames", "session.json"))) folder = path.join(folder, "Frames");
+        if (!fs.existsSync(path.join(folder, "session.json"))) throw Error("That folder isn\u2019t a time-lapse recording. Choose the recording\u2019s folder, or the Frames folder inside it.");
         const found = loadSession(folder).manifest;
         if (found.documentKey !== documentKey(doc) && found.documentId !== doc.id) throw Error("That folder holds a recording of a different document.");
         moveFolder(settings, record.folder, folder);
