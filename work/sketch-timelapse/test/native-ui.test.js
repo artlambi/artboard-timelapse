@@ -109,7 +109,7 @@ test('the recording light\'s halo stays inside its box and clear of the label',(
 // The saved banner, exercised with a stand-in for Cocoa: every unknown call is a no-op.
 function bannerFixture(windowWidth=1200){
  const any=(overrides={})=>new Proxy(overrides,{get:(t,k)=>k in t?t[k]:k===Symbol.toPrimitive?undefined:()=>any()});
- const buttons=[],added=[],removed=[],timeouts=new Map();let next=1;
+ const buttons=[],added=[],removed=[],rings=[],arcs=[],timeouts=new Map();let next=1;
  const makeButton=()=>{const b=any({setCOSJSTargetFunction:fn=>b.click=fn,setToolTip:t=>b.tip=t});buttons.push(b);return b;};
  const makeBox=()=>{const box=any({contentView:()=>any(),removeFromSuperview:()=>removed.push(box)});return box;};
  const window=any({contentView:()=>any({frame:()=>({size:{width:windowWidth,height:800}}),addSubview_positioned_relativeTo:view=>added.push(view)})});
@@ -117,9 +117,14 @@ function bannerFixture(windowWidth=1200){
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/native-ui.js'),'utf8'),{
   module,require:id=>id==='timers'?{setTimeout:(fn,ms)=>{const id=next++;timeouts.set(id,{fn,ms});return id;},clearTimeout:id=>timeouts.delete(id)}:{createFiber:()=>{let cb;return {onCleanup:fn=>cb=fn,cleanup:()=>cb&&cb()};}},
   NSMakeRect:(x,y,w,h)=>({x,y,w,h}),NSMakeSize:()=>({}),NSClassFromString:()=>null,NSBox:{alloc:()=>({initWithFrame:makeBox})},NSButton:{alloc:()=>({initWithFrame:makeButton})},
-  NSTextField:{labelWithString:()=>any({frame:()=>({size:{width:380,height:16}})})},NSFont:{systemFontOfSize:()=>any()},NSColor:any(),NSImage:any(),NSImageSymbolConfiguration:any()
+  NSTextField:{labelWithString:()=>any({frame:()=>({size:{width:380,height:16}})})},NSFont:{systemFontOfSize:()=>any()},NSColor:any(),NSImage:any(),NSImageSymbolConfiguration:any(),
+  NSMakePoint:(x,y)=>({x,y}),NSView:{alloc:()=>({initWithFrame:frame=>{const view=any({layer:()=>layer,setFrame:f=>view.frame=f});const layer=any({addSublayer:l=>view.sublayer=l});rings.push(view);return view;}})},
+  NSBezierPath:{bezierPath:()=>any({appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise:(c,r,from,to,cw)=>arcs.push({c,r,from,to,cw})})},
+  CAShapeLayer:{layer:()=>{const l=any({setStrokeEnd:v=>l.strokeEnd=v,addAnimation_forKey:(a,k)=>l.animations[k]=a});l.animations={};return l;}},
+  CABasicAnimation:{animationWithKeyPath:key=>{const a=any({setFromValue:v=>a.from=v,setToValue:v=>a.to=v,setDuration:v=>a.duration=v});a.key=key;return a;}},
+  CAMediaTimingFunction:any()
  });
- return {ui:module.exports,buttons,added,removed,timeouts,window};
+ return {ui:module.exports,buttons,added,removed,timeouts,window,rings,arcs};
 }
 test('the saved banner lays out like Sketch\'s export banner: message, then Show in Finder, then close',()=>{
  const {bannerLayout,BANNER}=bannerFixture().ui;
@@ -133,6 +138,16 @@ test('the saved banner lays out like Sketch\'s export banner: message, then Show
  const narrow=bannerLayout({labelWidth:900,labelHeight:15,areaWidth:500});
  assert.equal(narrow.width,500-32,'a long message is truncated to fit the window');
  assert.equal(bannerLayout({labelWidth:300,labelHeight:15,areaWidth:150}),null,'no banner when the window is too narrow');
+});
+test('the close button counts down: a ring fills clockwise from 12 o\'clock until the banner closes',()=>{
+ const f=bannerFixture();
+ f.ui.savedBanner({window:f.window,text:'Saved',onReveal(){},showFor:10000});
+ assert.equal(f.rings.length,1);const ring=f.rings[0];
+ assert.deepEqual(JSON.parse(JSON.stringify(f.arcs)),[{c:{x:10.5,y:10.5},r:8.2,from:90,to:-270,cw:true}],'starts at 12 o\'clock and goes clockwise');
+ const fill=ring.sublayer.animations.countdown;
+ assert.equal(fill.key,'strokeEnd');assert.equal(fill.from,0);assert.equal(fill.to,1);assert.equal(fill.duration,10,'lasts as long as the banner');
+ assert.equal(ring.sublayer.strokeEnd,0);
+ const [,close]=f.buttons;close.click();assert.equal(f.removed.length,1,'the close button still works with the ring under it');
 });
 test('the saved banner shows the file in Finder, closes on click or after a few seconds, and replaces an earlier one',()=>{
  const f=bannerFixture();let revealed=0;

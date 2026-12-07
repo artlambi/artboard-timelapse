@@ -2188,7 +2188,22 @@ var TimeLapse = (() => {
         const answer = Number(alert.runModal());
         return answer === 1e3 ? "find" : allowNew && answer === 1001 ? "new" : null;
       }
-      var BANNER = { height: 33, radius: 16, lead: 13, gap: 8, icon: 17, symbol: 15, bottom: 12, margin: 16, minLabel: 80, font: 12, showMs: 1e4 };
+      var BANNER = {
+        height: 33,
+        radius: 16,
+        lead: 13,
+        gap: 8,
+        icon: 17,
+        symbol: 15,
+        bottom: 12,
+        margin: 16,
+        minLabel: 80,
+        font: 12,
+        showMs: 1e4,
+        // Countdown ring on the close button: an arc just outside the icon's circle, in the icon's grey, that
+        // fills clockwise from 12 o'clock until the banner closes, like Sketch's.
+        ring: { box: 21, radius: 8.2, width: 1.5 }
+      };
       function bannerLayout({ labelWidth, labelHeight, areaX = 0, areaWidth }) {
         const chrome = BANNER.lead * 2 + (BANNER.gap + BANNER.icon) * 2, room = areaWidth - BANNER.margin * 2 - chrome;
         if (room < BANNER.minLabel) return null;
@@ -2236,6 +2251,28 @@ var TimeLapse = (() => {
         button2.setAccessibilityLabel(description);
         return button2;
       }
+      function countdownRing(seconds) {
+        const { box, radius, width } = BANNER.ring, view = layerView(box, box), c = box / 2;
+        const path = NSBezierPath.bezierPath();
+        path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(NSMakePoint(c, c), radius, 90, -270, true);
+        const ring = CAShapeLayer.layer();
+        ring.setFrame(NSMakeRect(0, 0, box, box));
+        ring.setPath(path.CGPath());
+        ring.setFillColor(null);
+        ring.setStrokeColor(NSColor.secondaryLabelColor().CGColor());
+        ring.setLineWidth(width);
+        ring.setStrokeEnd(0);
+        const fill = CABasicAnimation.animationWithKeyPath("strokeEnd");
+        fill.setFromValue(0);
+        fill.setToValue(1);
+        fill.setDuration(seconds);
+        fill.setTimingFunction(CAMediaTimingFunction.functionWithName("linear"));
+        fill.setFillMode("forwards");
+        fill.setRemovedOnCompletion(false);
+        view.layer().addSublayer(ring);
+        ring.addAnimation_forKey(fill, "countdown");
+        return view;
+      }
       var shownBanner = null;
       function savedBanner({ window, text, onReveal, showFor = BANNER.showMs }) {
         if (!window) return null;
@@ -2257,7 +2294,17 @@ var TimeLapse = (() => {
         label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
         reveal.setFrame(NSMakeRect(layout.reveal.x, layout.reveal.y, BANNER.icon, BANNER.icon));
         close.setFrame(NSMakeRect(layout.close.x, layout.close.y, BANNER.icon, BANNER.icon));
-        for (const view of [label2, reveal, close]) content.addSubview(view);
+        let ring = null;
+        try {
+          ring = countdownRing(showFor / 1e3);
+        } catch (_) {
+          ring = null;
+        }
+        if (ring) {
+          const off = (BANNER.ring.box - BANNER.icon) / 2;
+          ring.setFrame(NSMakeRect(layout.close.x - off, layout.close.y - off, BANNER.ring.box, BANNER.ring.box));
+        }
+        for (const view of [label2, reveal, ring, close]) if (view) content.addSubview(view);
         const fiber = asyncAPI.createFiber();
         let closed = false, timer;
         function dismiss() {
@@ -2445,7 +2492,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
     }
   });
 
