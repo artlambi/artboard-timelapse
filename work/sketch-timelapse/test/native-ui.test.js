@@ -123,13 +123,16 @@ function bannerFixture(windowWidth=1200){
 }
 test('the saved banner lays out like Sketch\'s export banner: message, then Show in Finder, then close',()=>{
  const {bannerLayout,BANNER}=bannerFixture().ui;
- const layout=JSON.parse(JSON.stringify(bannerLayout({labelWidth:380.4,labelHeight:16,windowWidth:1200})));
- assert.equal(layout.width,16+381+8+28+28+4);assert.equal(layout.x,Math.round((1200-layout.width)/2));assert.equal(layout.y,BANNER.bottom);
- assert.deepEqual(layout.label,{x:16,y:10,w:381,h:16});
- assert.deepEqual(layout.reveal,{x:16+381+8,y:4});assert.deepEqual(layout.close,{x:16+381+8+28,y:4});
- const narrow=bannerLayout({labelWidth:900,labelHeight:16,windowWidth:500});
+ assert.equal(BANNER.height,33);assert.equal(BANNER.radius,16);assert.equal(BANNER.font,12);assert.equal(BANNER.bottom,12);
+ const layout=JSON.parse(JSON.stringify(bannerLayout({labelWidth:380.4,labelHeight:15,areaWidth:1200})));
+ assert.equal(layout.width,13+381+8+17+8+17+13);assert.equal(layout.x,Math.round((1200-layout.width)/2));assert.equal(layout.y,BANNER.bottom);
+ assert.deepEqual(layout.label,{x:13,y:9,w:381,h:15});
+ assert.deepEqual(layout.reveal,{x:13+381+8,y:8});assert.deepEqual(layout.close,{x:13+381+8+17+8,y:8});
+ const canvas=bannerLayout({labelWidth:380,labelHeight:15,areaX:231,areaWidth:1426});
+ assert.equal(canvas.x,Math.round(231+(1426-canvas.width)/2),'centred on the canvas, between the sidebars');
+ const narrow=bannerLayout({labelWidth:900,labelHeight:15,areaWidth:500});
  assert.equal(narrow.width,500-32,'a long message is truncated to fit the window');
- assert.equal(bannerLayout({labelWidth:300,labelHeight:16,windowWidth:150}),null,'no banner when the window is too narrow');
+ assert.equal(bannerLayout({labelWidth:300,labelHeight:15,areaWidth:150}),null,'no banner when the window is too narrow');
 });
 test('the saved banner shows the file in Finder, closes on click or after a few seconds, and replaces an earlier one',()=>{
  const f=bannerFixture();let revealed=0;
