@@ -105,3 +105,9 @@ test('the recording light\'s halo stays inside its box and clear of the label',(
  for(const track of [LIGHT.beat,LIGHT.halo.fade]){assert.equal(track.values.length,track.keyTimes.length);assert.equal(track.keyTimes.at(-1),1);}
  assert.equal(LIGHT.halo.fade.values.at(-1),0,'the halo fully fades before the next beat');
 });
+test('paused shows a grey dot beside the Resume button, but pause bars when the dot stands alone',()=>{
+ const {pillLayout,pillGlyph}=fixture().ui,metrics={labelWidth:80,labelHeight:16,ascender:12,capHeight:9};
+ for(const mode of ['full','compact'])assert.equal(pillGlyph('paused',pillLayout({...metrics,mode})),'grey-dot',mode);
+ assert.equal(pillGlyph('paused',pillLayout({...metrics,mode:'dot'})),'pause-bars');
+ for(const mode of ['full','compact','dot'])assert.equal(pillGlyph('recording',pillLayout({...metrics,mode})),'red-dot',mode);
+});

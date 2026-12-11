@@ -154,10 +154,17 @@ function recordingGlyphs(){
  // Plain sublayers scale about their centre (a view's own layer scales from its corner).
  const light=layerView(LIGHT.box,LIGHT.box),halo=circle(g,inset,red,0),core=circle(g,inset,red,1);
  light.layer().setMasksToBounds(false);light.layer().addSublayer(halo);light.layer().addSublayer(core);
- return {light,halo,core};
+ const pause=layerView(g,g+1);
+ for(const x of [0,5]){const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());pause.layer().addSublayer(bar);}
+ return {light,halo,core,pause};
 }
-// While paused the light stays put but goes still and grey, like a recording light switched off:
-// the Pause/Resume button already says what state it is in.
+// While paused the light stays put but goes still and grey, like a recording light switched off,
+// because the Resume button beside it already says it is paused. When the pill shrinks to the dot
+// alone there is no button, so pause bars show instead: colour alone is too weak a cue.
+function pillGlyph(state,layout){
+ if(state!=='paused')return 'red-dot';
+ return layout.toggle?'grey-dot':'pause-bars';
+}
 function setLightColor(glyphs,paused){
  const color=(paused?NSColor.secondaryLabelColor():NSColor.systemRedColor()).CGColor();
  glyphs.core.setBackgroundColor(color);glyphs.halo.setBackgroundColor(color);
@@ -213,7 +220,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
  const toggleButton=controlButton(),stopButton=controlButton();
  stopButton.setImage(symbol('stop.fill','Finish'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
- for(const view of [glyphs.light,label,button,toggleButton,stopButton])content.addSubview(view);
+ for(const view of [glyphs.light,glyphs.pause,label,button,toggleButton,stopButton])content.addSubview(view);
  let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
@@ -252,6 +259,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
   content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));
   const spill=(LIGHT.box-g)/2;glyphs.light.setFrame(NSMakeRect(layout.glyph.x-spill,layout.glyph.y-spill,LIGHT.box,LIGHT.box));
+  glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
+  const bars=pillGlyph(status.state,layout)==='pause-bars';glyphs.light.setHidden(bars);glyphs.pause.setHidden(!bars);
   label.setHidden(!layout.label);
   if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
   button.setFrame(NSMakeRect(layout.menu.x,0,layout.menu.w,PILL_HEIGHT));
@@ -274,4 +283,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,PILL,LIGHT};
+module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,PILL,LIGHT};

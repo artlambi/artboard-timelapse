@@ -2131,7 +2131,19 @@ var TimeLapse = (() => {
         light.layer().setMasksToBounds(false);
         light.layer().addSublayer(halo);
         light.layer().addSublayer(core);
-        return { light, halo, core };
+        const pause = layerView(g, g + 1);
+        for (const x of [0, 5]) {
+          const bar = CALayer.layer();
+          bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
+          bar.setCornerRadius(1);
+          bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());
+          pause.layer().addSublayer(bar);
+        }
+        return { light, halo, core, pause };
+      }
+      function pillGlyph(state, layout) {
+        if (state !== "paused") return "red-dot";
+        return layout.toggle ? "grey-dot" : "pause-bars";
       }
       function setLightColor(glyphs, paused) {
         const color = (paused ? NSColor.secondaryLabelColor() : NSColor.systemRedColor()).CGColor();
@@ -2224,7 +2236,7 @@ var TimeLapse = (() => {
         stopButton.setImage(symbol("stop.fill", "Finish"));
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
-        for (const view of [glyphs.light, label2, button2, toggleButton, stopButton]) content.addSubview(view);
+        for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
         let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
@@ -2285,6 +2297,10 @@ var TimeLapse = (() => {
           content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
           const spill = (LIGHT.box - g) / 2;
           glyphs.light.setFrame(NSMakeRect(layout.glyph.x - spill, layout.glyph.y - spill, LIGHT.box, LIGHT.box));
+          glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
+          const bars = pillGlyph(status.state, layout) === "pause-bars";
+          glyphs.light.setHidden(bars);
+          glyphs.pause.setHidden(!bars);
           label2.setHidden(!layout.label);
           if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
           button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
@@ -2329,7 +2345,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, PILL, LIGHT };
     }
   });
 
