@@ -2131,15 +2131,12 @@ var TimeLapse = (() => {
         light.layer().setMasksToBounds(false);
         light.layer().addSublayer(halo);
         light.layer().addSublayer(core);
-        const pause = layerView(g, g + 1);
-        for (const x of [0, 5]) {
-          const bar = CALayer.layer();
-          bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
-          bar.setCornerRadius(1);
-          bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());
-          pause.layer().addSublayer(bar);
-        }
-        return { light, halo, core, pause };
+        return { light, halo, core };
+      }
+      function setLightColor(glyphs, paused) {
+        const color = (paused ? NSColor.secondaryLabelColor() : NSColor.systemRedColor()).CGColor();
+        glyphs.core.setBackgroundColor(color);
+        glyphs.halo.setBackgroundColor(color);
       }
       function controlButton() {
         const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
@@ -2227,7 +2224,7 @@ var TimeLapse = (() => {
         stopButton.setImage(symbol("stop.fill", "Finish"));
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
-        for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
+        for (const view of [glyphs.light, label2, button2, toggleButton, stopButton]) content.addSubview(view);
         let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
@@ -2263,8 +2260,7 @@ var TimeLapse = (() => {
           const paused = status.state === "paused";
           label2.setStringValue(pillTitle(status));
           label2.sizeToFit();
-          glyphs.light.setHidden(paused);
-          glyphs.pause.setHidden(!paused);
+          setLightColor(glyphs, paused);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           toggleButton.setImage(symbol(paused ? "play.fill" : "pause.fill", paused ? "Resume" : "Pause"));
@@ -2289,7 +2285,6 @@ var TimeLapse = (() => {
           content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
           const spill = (LIGHT.box - g) / 2;
           glyphs.light.setFrame(NSMakeRect(layout.glyph.x - spill, layout.glyph.y - spill, LIGHT.box, LIGHT.box));
-          glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
           label2.setHidden(!layout.label);
           if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
           button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
