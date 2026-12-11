@@ -2043,7 +2043,7 @@ var TimeLapse = (() => {
         return count === 1 ? "1 frame" : count + " frames";
       }
       function pillTitleParts(status) {
-        return { state: status.state === "paused" ? "Paused" : "Recording", count: " \xB7 " + status.count };
+        return { state: status.state === "paused" ? "Paused" : "Recording", count: " \u2013 " + status.count };
       }
       function pillTitle(status) {
         const parts = pillTitleParts(status);

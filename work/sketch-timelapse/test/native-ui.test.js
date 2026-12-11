@@ -42,7 +42,7 @@ test('the pill stays put when Sketch\'s contextual toolbar grows or shrinks, and
  const idle=measured.filter(i=>i.x<480||i.x>1400),selected=measured;
  const first=placePill({items:idle,width:1920,full:120});
  for(const items of [selected,idle,selected])assert.equal(placePill({items,width:1920,full:120,prefer:first}).x,first.x);
- assert.equal(placePill({items:selected,width:1920,full:128,prefer:first}).x,first.x,'the left edge holds as "Recording · 9" becomes "Recording · 10"');
+ assert.equal(placePill({items:selected,width:1920,full:128,prefer:first}).x,first.x,'the left edge holds as "Recording – 9" becomes "Recording – 10"');
  // A spot that was moved off-centre stays there too, instead of drifting back.
  assert.equal(placePill({items:selected,width:1920,full:120,prefer:{x:700}}).x,700);
 });
@@ -72,7 +72,7 @@ test('the pill menu offers the right controls for recording and paused states',(
  assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder']]);
  const paused=menuModel({state:'paused',name:'A',count:1});
  assert.equal(paused[0].title,'A · 1 frame · paused');assert.equal(paused[2].title,'Resume Recording');
- assert.equal(pillTitle({state:'recording',count:3}),'Recording · 3');assert.equal(pillTitle({state:'paused',count:3}),'Paused · 3');
+ assert.equal(pillTitle({state:'recording',count:3}),'Recording – 3');assert.equal(pillTitle({state:'paused',count:3}),'Paused – 3');
 });
 test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',()=>{
  const {PILL,pillWidth,pillLayout}=fixture().ui;
@@ -187,13 +187,13 @@ test('the pill\'s play, pause and stop icons come from Central Icon System as cl
 });
 test('the pill reserves room for both Recording and Paused, so toggling never moves its buttons',()=>{
  const {pillLabelVariants}=fixture().ui;
- for(const state of ['recording','paused'])assert.deepEqual(Array.from(pillLabelVariants({state,count:118})),['Recording · 118','Paused · 118'],state);
+ for(const state of ['recording','paused'])assert.deepEqual(Array.from(pillLabelVariants({state,count:118})),['Recording – 118','Paused – 118'],state);
 });
 test('the pill splits its title so the frame count can be dimmed',()=>{
  const {pillTitleParts,pillTitle}=fixture().ui;
  for(const state of ['recording','paused']){
   const status={state,count:118},parts=pillTitleParts(status);
   assert.equal(parts.state+parts.count,pillTitle(status),'the parts make up the same title');
-  assert.equal(parts.count,' · 118');
+  assert.equal(parts.count,' – 118');
  }
 });

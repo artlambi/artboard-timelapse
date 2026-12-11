@@ -88,7 +88,7 @@ function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LE
  return {mode:'hidden'};
 }
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
-function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'Recording',count:' · '+status.count};}
+function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'Recording',count:' – '+status.count};}
 function pillTitle(status){const parts=pillTitleParts(status);return parts.state+parts.count;}
 // Every title the pill may show for this frame count. Its width fits the widest, so Pause and Resume
 // don't resize the pill and move the button under the pointer.
