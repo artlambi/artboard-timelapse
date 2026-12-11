@@ -2045,6 +2045,9 @@ var TimeLapse = (() => {
       function pillTitle(status) {
         return (status.state === "paused" ? "Paused" : "Recording") + " \xB7 " + status.count;
       }
+      function pillLabelVariants(status) {
+        return ["recording", "paused"].map((state) => pillTitle({ ...status, state }));
+      }
       function menuModel(status) {
         const paused = status.state === "paused";
         return [
@@ -2416,7 +2419,13 @@ var TimeLapse = (() => {
         const container = pillContainer(), box = container.view, content = container.content;
         box.setIdentifier("timelapse-indicator");
         box.setAutoresizingMask(1 | 4 | 8);
-        const font = NSFont.systemFontOfSize(PILL.font), label2 = NSTextField.labelWithString("");
+        let font;
+        try {
+          font = NSFont.monospacedDigitSystemFontOfSize_weight(PILL.font, 0);
+        } catch (_) {
+        }
+        if (!font) font = NSFont.systemFontOfSize(PILL.font);
+        const label2 = NSTextField.labelWithString("");
         label2.setFont(font);
         label2.setTextColor(NSColor.labelColor());
         label2.setLineBreakMode(4);
@@ -2463,6 +2472,12 @@ var TimeLapse = (() => {
         });
         function render() {
           const paused = status.state === "paused";
+          let widest = 0;
+          for (const title of pillLabelVariants(status)) {
+            label2.setStringValue(title);
+            label2.sizeToFit();
+            widest = Math.max(widest, Number(label2.frame().size.width));
+          }
           label2.setStringValue(pillTitle(status));
           label2.sizeToFit();
           dark = isDark(box);
@@ -2474,7 +2489,7 @@ var TimeLapse = (() => {
           toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
           const size = label2.frame().size;
-          metrics = { labelWidth: Number(size.width), labelHeight: Number(size.height), ascender: Number(font.ascender()), capHeight: Number(font.capHeight()) };
+          metrics = { labelWidth: widest, labelHeight: Number(size.height), ascender: Number(font.ascender()), capHeight: Number(font.capHeight()) };
           fullWidth = pillWidth(metrics.labelWidth);
         }
         function place(window) {
@@ -2542,7 +2557,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillLabelVariants, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
     }
   });
 

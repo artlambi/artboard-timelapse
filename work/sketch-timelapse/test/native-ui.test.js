@@ -185,3 +185,7 @@ test('the pill\'s play, pause and stop icons come from Central Icon System as cl
  }
  assert.equal(pillIconSVG('missing'),null);
 });
+test('the pill reserves room for both Recording and Paused, so toggling never moves its buttons',()=>{
+ const {pillLabelVariants}=fixture().ui;
+ for(const state of ['recording','paused'])assert.deepEqual(Array.from(pillLabelVariants({state,count:118})),['Recording · 118','Paused · 118'],state);
+});

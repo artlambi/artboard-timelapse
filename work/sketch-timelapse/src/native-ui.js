@@ -89,6 +89,9 @@ function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LE
 }
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
 function pillTitle(status){return (status.state==='paused'?'Paused':'Recording')+' · '+status.count;}
+// Every title the pill may show for this frame count. Its width fits the widest, so Pause and Resume
+// don't resize the pill and move the button under the pointer.
+function pillLabelVariants(status){return ['recording','paused'].map(state=>pillTitle({...status,state}));}
 function menuModel(status){
  const paused=status.state==='paused';
  return [
@@ -332,7 +335,10 @@ function setPulse(glyphs,on){
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
  const container=pillContainer(),box=container.view,content=container.content;
  box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
- const font=NSFont.systemFontOfSize(PILL.font),label=NSTextField.labelWithString('');
+ // Digits of equal width, so the count ticking up doesn't nudge the width either.
+ let font;try{font=NSFont.monospacedDigitSystemFontOfSize_weight(PILL.font,0);}catch(_){}
+ if(!font)font=NSFont.systemFontOfSize(PILL.font);
+ const label=NSTextField.labelWithString('');
  label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);
  const glyphs=recordingGlyphs();
  // A transparent button over the status opens the menu.
@@ -358,6 +364,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  });
  function render(){
   const paused=status.state==='paused';
+  let widest=0;
+  for(const title of pillLabelVariants(status)){label.setStringValue(title);label.sizeToFit();widest=Math.max(widest,Number(label.frame().size.width));}
   label.setStringValue(pillTitle(status));label.sizeToFit();
   dark=isDark(box);setGlyphColors(glyphs,paused,dark);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
@@ -365,7 +373,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
   const size=label.frame().size;
-  metrics={labelWidth:Number(size.width),labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
+  metrics={labelWidth:widest,labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
   fullWidth=pillWidth(metrics.labelWidth);
  }
  function place(window){
@@ -404,4 +412,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillLabelVariants,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};
