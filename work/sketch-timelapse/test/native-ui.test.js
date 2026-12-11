@@ -72,7 +72,7 @@ test('the pill menu offers the right controls for recording and paused states',(
  assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder']]);
  const paused=menuModel({state:'paused',name:'A',count:1});
  assert.equal(paused[0].title,'A · 1 frame · paused');assert.equal(paused[2].title,'Resume Recording');
- assert.deepEqual({...pillTitleParts({state:'recording',count:3})},{state:'Recording',count:'3'});assert.deepEqual({...pillTitleParts({state:'paused',count:3})},{state:'Paused',count:'3'});
+ for(const state of ['recording','paused'])assert.deepEqual({...pillTitleParts({state,count:3})},{count:'3',unit:'frames'},state);assert.deepEqual({...pillTitleParts({state:'recording',count:1})},{count:'1',unit:'frame'});
 });
 test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',()=>{
  const {PILL,pillWidth,pillLayout}=fixture().ui;
@@ -185,19 +185,13 @@ test('the pill\'s play, pause and stop icons come from Central Icon System as cl
  }
  assert.equal(pillIconSVG('missing'),null);
 });
-test('the status row reserves room for "Recording", so toggling never moves the buttons, and the divider follows the state',()=>{
- const {pillStatusRow,DIVIDER}=fixture().ui,widestState=70,countWidth=26;
- const recording=pillStatusRow({stateWidth:70,widestState,countWidth}),paused=pillStatusRow({stateWidth:52.3,widestState,countWidth});
- assert.equal(recording.width,paused.width,'same width paused or recording');
- assert.equal(recording.width,70+DIVIDER.gap*2+DIVIDER.width+26);
- assert.equal(paused.divider.x,53+DIVIDER.gap,'the divider sits just after "Paused"');
- assert.equal(paused.count.x,paused.divider.x+DIVIDER.width+DIVIDER.gap);
- assert.ok(paused.count.x+paused.count.w<=paused.width,'the count stays inside the reserved width');
-});
-test('the divider is a faint hairline in light and dark mode',()=>{
- const {dividerGrey,pausedGrey,DIVIDER}=fixture().ui;
- assert.equal(DIVIDER.width,1);
- for(const dark of [false,true])assert.ok(dividerGrey(dark).alpha<pausedGrey(dark).alpha,'fainter than the dimmed grey');
+test('the status row is "118 frames", with room kept for "frames" so only a new digit changes the width',()=>{
+ const {pillStatusRow,ROW}=fixture().ui,widestUnit=42;
+ const one=pillStatusRow({countWidth:9.2,unitWidth:37,widestUnit}),many=pillStatusRow({countWidth:9.2,unitWidth:42,widestUnit});
+ assert.equal(one.width,many.width,'"1 frame" and "2 frames" are the same width');
+ assert.equal(many.width,10+ROW.space+42);
+ assert.equal(many.unit.x,many.count.x+many.count.w+ROW.space,'the unit follows the count');
+ assert.ok(pillStatusRow({countWidth:30,unitWidth:42,widestUnit}).width>many.width,'a longer count is wider');
 });
 test('the pill buttons hover like Sketch\'s toolbar items: a faint circle, black in light mode and white in dark',()=>{
  const {hoverFill}=fixture().ui;

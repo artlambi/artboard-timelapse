@@ -2043,15 +2043,15 @@ var TimeLapse = (() => {
         return count === 1 ? "1 frame" : count + " frames";
       }
       function pillTitleParts(status) {
-        return { state: status.state === "paused" ? "Paused" : "Recording", count: String(status.count) };
+        return { count: String(status.count), unit: status.count === 1 ? "frame" : "frames" };
       }
-      var DIVIDER = { gap: 4, width: 1, height: 12 };
+      var ROW = { space: -1 };
       function baselineShift(reference, other) {
         return reference.height - reference.ascender - (other.height - other.ascender);
       }
-      function pillStatusRow({ stateWidth, widestState, countWidth }) {
-        const state = Math.ceil(stateWidth), count = Math.ceil(countWidth), divider = state + DIVIDER.gap;
-        return { width: Math.ceil(widestState) + DIVIDER.gap * 2 + DIVIDER.width + count, state: { x: 0, w: state }, divider: { x: divider }, count: { x: divider + DIVIDER.width + DIVIDER.gap, w: count } };
+      function pillStatusRow({ countWidth, unitWidth, widestUnit }) {
+        const count = Math.ceil(countWidth), unit = Math.ceil(unitWidth);
+        return { width: count + ROW.space + Math.ceil(widestUnit), count: { x: 0, w: count }, unit: { x: count + ROW.space, w: unit } };
       }
       function menuModel(status) {
         const paused = status.state === "paused";
@@ -2170,13 +2170,6 @@ var TimeLapse = (() => {
         } catch (_) {
           return false;
         }
-      }
-      function dividerGrey(dark) {
-        return dark ? { white: 1, alpha: 0.25 } : { white: 0, alpha: 0.2 };
-      }
-      function setDividerColor(view, dark) {
-        const c = dividerGrey(dark);
-        view.layer().setBackgroundColor(NSColor.colorWithWhite_alpha(c.white, c.alpha).CGColor());
       }
       function setGlyphColors(glyphs, paused, dark) {
         const grey = pausedGrey(dark), greyColor = NSColor.colorWithWhite_alpha(grey.white, grey.alpha).CGColor();
@@ -2490,10 +2483,10 @@ var TimeLapse = (() => {
         } catch (_) {
         }
         if (!mono) mono = font;
-        const label2 = NSTextField.labelWithString(""), countLabel = NSTextField.labelWithString(""), divider = layerView(DIVIDER.width, DIVIDER.height);
-        for (const [field, f, color] of [[label2, font, NSColor.labelColor()], [countLabel, mono, NSColor.secondaryLabelColor()]]) {
+        const label2 = NSTextField.labelWithString(""), countLabel = NSTextField.labelWithString("");
+        for (const [field, f] of [[label2, font], [countLabel, mono]]) {
           field.setFont(f);
-          field.setTextColor(color);
+          field.setTextColor(NSColor.labelColor());
           field.setLineBreakMode(4);
         }
         const glyphs = recordingGlyphs();
@@ -2505,7 +2498,7 @@ var TimeLapse = (() => {
         stopButton.setImage(pillIcon("stop", "Finish", "stop.fill"));
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
-        for (const view of [glyphs.light, glyphs.pause, label2, divider, countLabel, button2, toggleButton, stopButton]) content.addSubview(view);
+        for (const view of [glyphs.light, glyphs.pause, countLabel, label2, button2, toggleButton, stopButton]) content.addSubview(view);
         let status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null, row = null;
         function run(action) {
           if (action === "toggle") onToggle();
@@ -2540,20 +2533,19 @@ var TimeLapse = (() => {
         function render() {
           const paused = status.state === "paused";
           const parts = pillTitleParts(status);
-          let widestState = 0;
-          for (const state of ["Paused", "Recording"]) {
-            label2.setStringValue(state);
+          let widestUnit = 0;
+          for (const unit of ["frame", "frames"]) {
+            label2.setStringValue(unit);
             label2.sizeToFit();
-            widestState = Math.max(widestState, Number(label2.frame().size.width));
+            widestUnit = Math.max(widestUnit, Number(label2.frame().size.width));
           }
-          label2.setStringValue(parts.state);
+          label2.setStringValue(parts.unit);
           label2.sizeToFit();
           countLabel.setStringValue(parts.count);
           countLabel.sizeToFit();
-          row = pillStatusRow({ stateWidth: Number(label2.frame().size.width), widestState, countWidth: Number(countLabel.frame().size.width) });
+          row = pillStatusRow({ countWidth: Number(countLabel.frame().size.width), unitWidth: Number(label2.frame().size.width), widestUnit });
           dark = isDark(box);
           setGlyphColors(glyphs, paused, dark);
-          setDividerColor(divider, dark);
           for (const c of [toggleControl, stopControl]) setHoverColor(c, dark);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
@@ -2583,13 +2575,12 @@ var TimeLapse = (() => {
           const bars = pillGlyph(status.state, layout) === "pause-bars";
           glyphs.light.setHidden(bars);
           glyphs.pause.setHidden(!bars);
-          for (const view of [label2, divider, countLabel]) view.setHidden(!layout.label);
+          for (const view of [label2, countLabel]) view.setHidden(!layout.label);
           if (layout.label) {
             const { x, y, h: lh } = layout.label;
-            label2.setFrame(NSMakeRect(x + row.state.x, y, row.state.w, lh));
+            label2.setFrame(NSMakeRect(x + row.unit.x, y, row.unit.w, lh));
             const ch = Number(countLabel.frame().size.height);
             countLabel.setFrame(NSMakeRect(x + row.count.x, y + baselineShift({ height: lh, ascender: Number(font.ascender()) }, { height: ch, ascender: Number(mono.ascender()) }), row.count.w, ch));
-            divider.setFrame(NSMakeRect(x + row.divider.x, layout.glyph.y + g / 2 - DIVIDER.height / 2, DIVIDER.width, DIVIDER.height));
           }
           button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
           for (const [view, spot2, control] of [[toggleButton, layout.toggle, toggleControl], [stopButton, layout.stop, stopControl]]) {
@@ -2620,7 +2611,6 @@ var TimeLapse = (() => {
             } else if (isDark(box) !== dark) {
               dark = !dark;
               setGlyphColors(glyphs, status.state === "paused", dark);
-              setDividerColor(divider, dark);
               for (const c of [toggleControl, stopControl]) setHoverColor(c, dark);
             }
             const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
@@ -2641,7 +2631,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitleParts, pillStatusRow, hoverFill, baselineShift, DIVIDER, dividerGrey, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitleParts, pillStatusRow, hoverFill, baselineShift, ROW, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
     }
   });
 
