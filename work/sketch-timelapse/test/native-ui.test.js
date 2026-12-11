@@ -163,3 +163,14 @@ test('the saved banner shows the file in Finder, closes on click or after a few 
  f.buttons.at(-1).click();assert.equal(f.removed.length,4);assert.equal(f.timeouts.size,0);
  assert.equal(f.ui.savedBanner({window:null,text:'x',onReveal(){}}),null);
 });
+test('paused shows a grey dot beside the Resume button, but pause bars when the dot stands alone',()=>{
+ const {pillLayout,pillGlyph}=fixture().ui,metrics={labelWidth:80,labelHeight:16,ascender:12,capHeight:9};
+ for(const mode of ['full','compact'])assert.equal(pillGlyph('paused',pillLayout({...metrics,mode})),'grey-dot',mode);
+ assert.equal(pillGlyph('paused',pillLayout({...metrics,mode:'dot'})),'pause-bars');
+ for(const mode of ['full','compact','dot'])assert.equal(pillGlyph('recording',pillLayout({...metrics,mode})),'red-dot',mode);
+});
+test('the paused grey is dark on a light pill and light on a dark pill',()=>{
+ const {pausedGrey}=fixture().ui,light=pausedGrey(false),dark=pausedGrey(true);
+ assert.ok(light.white<0.5,'dark grey in light mode');assert.ok(dark.white>0.5,'light grey in dark mode');
+ for(const c of [light,dark])assert.ok(c.alpha>0.4&&c.alpha<=1);
+});
