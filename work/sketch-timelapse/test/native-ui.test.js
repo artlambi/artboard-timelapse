@@ -111,3 +111,8 @@ test('paused shows a grey dot beside the Resume button, but pause bars when the 
  assert.equal(pillGlyph('paused',pillLayout({...metrics,mode:'dot'})),'pause-bars');
  for(const mode of ['full','compact','dot'])assert.equal(pillGlyph('recording',pillLayout({...metrics,mode})),'red-dot',mode);
 });
+test('the paused grey is dark on a light pill and light on a dark pill',()=>{
+ const {pausedGrey}=fixture().ui,light=pausedGrey(false),dark=pausedGrey(true);
+ assert.ok(light.white<0.5,'dark grey in light mode');assert.ok(dark.white>0.5,'light grey in dark mode');
+ for(const c of [light,dark])assert.ok(c.alpha>0.4&&c.alpha<=1);
+});

@@ -155,8 +155,8 @@ function recordingGlyphs(){
  const light=layerView(LIGHT.box,LIGHT.box),halo=circle(g,inset,red,0),core=circle(g,inset,red,1);
  light.layer().setMasksToBounds(false);light.layer().addSublayer(halo);light.layer().addSublayer(core);
  const pause=layerView(g,g+1);
- for(const x of [0,5]){const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());pause.layer().addSublayer(bar);}
- return {light,halo,core,pause};
+ const bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);pause.layer().addSublayer(bar);return bar;});
+ return {light,halo,core,pause,bars};
 }
 // While paused the light stays put but goes still and grey, like a recording light switched off,
 // because the Resume button beside it already says it is paused. When the pill shrinks to the dot
@@ -165,9 +165,19 @@ function pillGlyph(state,layout){
  if(state!=='paused')return 'red-dot';
  return layout.toggle?'grey-dot':'pause-bars';
 }
-function setLightColor(glyphs,paused){
- const color=(paused?NSColor.secondaryLabelColor():NSColor.systemRedColor()).CGColor();
- glyphs.core.setBackgroundColor(color);glyphs.halo.setBackgroundColor(color);
+// The grey matches macOS's secondary label colour. Layers hold a fixed CGColor, so a dynamic
+// NSColor would stay in whichever mode was current when it was set: pick the shade per appearance
+// and set it again whenever the pill's appearance changes.
+function pausedGrey(dark){return dark?{white:1,alpha:0.55}:{white:0,alpha:0.5};}
+function isDark(view){
+ try{return String(view.effectiveAppearance().bestMatchFromAppearancesWithNames(['NSAppearanceNameAqua','NSAppearanceNameDarkAqua']))==='NSAppearanceNameDarkAqua';}
+ catch(_){return false;}
+}
+function setGlyphColors(glyphs,paused,dark){
+ const grey=pausedGrey(dark),greyColor=NSColor.colorWithWhite_alpha(grey.white,grey.alpha).CGColor();
+ const light=paused?greyColor:NSColor.systemRedColor().CGColor();
+ glyphs.core.setBackgroundColor(light);glyphs.halo.setBackgroundColor(light);
+ for(const bar of glyphs.bars)bar.setBackgroundColor(greyColor);
 }
 // Toolbar-style icon button (SF Symbols), highlighted on hover like Sketch's own tool buttons.
 function controlButton(){
@@ -221,7 +231,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const toggleButton=controlButton(),stopButton=controlButton();
  stopButton.setImage(symbol('stop.fill','Finish'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
  for(const view of [glyphs.light,glyphs.pause,label,button,toggleButton,stopButton])content.addSubview(view);
- let status=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
+ let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
  stopButton.setCOSJSTargetFunction(()=>{if(status&&!closed&&confirm(status)&&!closed)onFinish();});
@@ -239,7 +249,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  function render(){
   const paused=status.state==='paused';
   label.setStringValue(pillTitle(status));label.sizeToFit();
-  setLightColor(glyphs,paused);setPulse(glyphs,!paused);
+  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   toggleButton.setImage(symbol(paused?'play.fill':'pause.fill',paused?'Resume':'Pause'));
   toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
@@ -273,6 +283,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
    if(textKey!==key){render();key=textKey;resized=true;}
+   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);}
    if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs,status.state!=='paused');}
    const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
@@ -283,4 +294,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,PILL,LIGHT};
+module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,pausedGrey,PILL,LIGHT};

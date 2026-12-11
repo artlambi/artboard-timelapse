@@ -2132,23 +2132,35 @@ var TimeLapse = (() => {
         light.layer().addSublayer(halo);
         light.layer().addSublayer(core);
         const pause = layerView(g, g + 1);
-        for (const x of [0, 5]) {
+        const bars = [0, 5].map((x) => {
           const bar = CALayer.layer();
           bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
           bar.setCornerRadius(1);
-          bar.setBackgroundColor(NSColor.secondaryLabelColor().CGColor());
           pause.layer().addSublayer(bar);
-        }
-        return { light, halo, core, pause };
+          return bar;
+        });
+        return { light, halo, core, pause, bars };
       }
       function pillGlyph(state, layout) {
         if (state !== "paused") return "red-dot";
         return layout.toggle ? "grey-dot" : "pause-bars";
       }
-      function setLightColor(glyphs, paused) {
-        const color = (paused ? NSColor.secondaryLabelColor() : NSColor.systemRedColor()).CGColor();
-        glyphs.core.setBackgroundColor(color);
-        glyphs.halo.setBackgroundColor(color);
+      function pausedGrey(dark) {
+        return dark ? { white: 1, alpha: 0.55 } : { white: 0, alpha: 0.5 };
+      }
+      function isDark(view) {
+        try {
+          return String(view.effectiveAppearance().bestMatchFromAppearancesWithNames(["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua"])) === "NSAppearanceNameDarkAqua";
+        } catch (_) {
+          return false;
+        }
+      }
+      function setGlyphColors(glyphs, paused, dark) {
+        const grey = pausedGrey(dark), greyColor = NSColor.colorWithWhite_alpha(grey.white, grey.alpha).CGColor();
+        const light = paused ? greyColor : NSColor.systemRedColor().CGColor();
+        glyphs.core.setBackgroundColor(light);
+        glyphs.halo.setBackgroundColor(light);
+        for (const bar of glyphs.bars) bar.setBackgroundColor(greyColor);
       }
       function controlButton() {
         const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
@@ -2237,7 +2249,7 @@ var TimeLapse = (() => {
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
         for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
-        let status = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
+        let status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
         function run(action) {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
@@ -2272,7 +2284,8 @@ var TimeLapse = (() => {
           const paused = status.state === "paused";
           label2.setStringValue(pillTitle(status));
           label2.sizeToFit();
-          setLightColor(glyphs, paused);
+          dark = isDark(box);
+          setGlyphColors(glyphs, paused, dark);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           toggleButton.setImage(symbol(paused ? "play.fill" : "pause.fill", paused ? "Resume" : "Pause"));
@@ -2322,6 +2335,9 @@ var TimeLapse = (() => {
               render();
               key = textKey;
               resized = true;
+            } else if (isDark(box) !== dark) {
+              dark = !dark;
+              setGlyphColors(glyphs, status.state === "paused", dark);
             }
             if (!box.superview() || !box.window() || !window.isEqual(box.window())) {
               box.removeFromSuperview();
@@ -2345,7 +2361,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, PILL, LIGHT };
+      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, PILL, LIGHT };
     }
   });
 
