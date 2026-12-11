@@ -88,22 +88,15 @@ function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LE
  return {mode:'hidden'};
 }
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
-function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'Recording',count:' – '+status.count};}
-function pillTitle(status){const parts=pillTitleParts(status);return parts.state+parts.count;}
-// Every title the pill may show for this frame count. Its width fits the widest, so Pause and Resume
-// don't resize the pill and move the button under the pointer.
-// The state reads at full strength; the frame count is secondary, so it is dimmed. Dynamic NSColors
-// in text resolve when drawn, so both follow light and dark mode.
-function pillAttributedTitle(status,font){
- // Built by editing a mutable string: Sketch's bridge can't call NSAttributedString's initWithString:attributes:.
- const parts=pillTitleParts(status),text=parts.state+parts.count,title=NSMutableAttributedString.alloc().init();
- title.replaceCharactersInRange_withString(NSMakeRange(0,0),text);
- title.addAttribute_value_range('NSFont',font,NSMakeRange(0,text.length));
- title.addAttribute_value_range('NSColor',NSColor.labelColor(),NSMakeRange(0,parts.state.length));
- title.addAttribute_value_range('NSColor',NSColor.secondaryLabelColor(),NSMakeRange(parts.state.length,parts.count.length));
- return title;
+function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'Recording',count:String(status.count)};}
+// The status row: the state at full strength, a hairline divider, then the dimmed frame count. Its
+// width is reserved for the wider state ("Recording"), so Pause and Resume never resize the pill and
+// move the button under the pointer; the divider and count follow the state's own text.
+const DIVIDER={gap:4,width:1,height:12};
+function pillStatusRow({stateWidth,widestState,countWidth}){
+ const state=Math.ceil(stateWidth),count=Math.ceil(countWidth),divider=state+DIVIDER.gap;
+ return {width:Math.ceil(widestState)+DIVIDER.gap*2+DIVIDER.width+count,state:{x:0,w:state},divider:{x:divider},count:{x:divider+DIVIDER.width+DIVIDER.gap,w:count}};
 }
-function pillLabelVariants(status){return ['recording','paused'].map(state=>pillTitle({...status,state}));}
 function menuModel(status){
  const paused=status.state==='paused';
  return [
@@ -188,6 +181,9 @@ function isDark(view){
  try{return String(view.effectiveAppearance().bestMatchFromAppearancesWithNames(['NSAppearanceNameAqua','NSAppearanceNameDarkAqua']))==='NSAppearanceNameDarkAqua';}
  catch(_){return false;}
 }
+// A hairline like the separators in Sketch's toolbar: fainter than the dimmed count.
+function dividerGrey(dark){return dark?{white:1,alpha:0.25}:{white:0,alpha:0.2};}
+function setDividerColor(view,dark){const c=dividerGrey(dark);view.layer().setBackgroundColor(NSColor.colorWithWhite_alpha(c.white,c.alpha).CGColor());}
 function setGlyphColors(glyphs,paused,dark){
  const grey=pausedGrey(dark),greyColor=NSColor.colorWithWhite_alpha(grey.white,grey.alpha).CGColor();
  const light=paused?greyColor:NSColor.systemRedColor().CGColor();
@@ -350,16 +346,16 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  // Digits of equal width, so the count ticking up doesn't nudge the width either.
  let font;try{font=NSFont.monospacedDigitSystemFontOfSize_weight(PILL.font,0);}catch(_){}
  if(!font)font=NSFont.systemFontOfSize(PILL.font);
- const label=NSTextField.labelWithString('');
- label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);
+ const label=NSTextField.labelWithString(''),countLabel=NSTextField.labelWithString(''),divider=layerView(DIVIDER.width,DIVIDER.height);
+ for(const [field,color] of [[label,NSColor.labelColor()],[countLabel,NSColor.secondaryLabelColor()]]){field.setFont(font);field.setTextColor(color);field.setLineBreakMode(4);}
  const glyphs=recordingGlyphs();
  // A transparent button over the status opens the menu.
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,DOT_WIDTH,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
  const toggleButton=controlButton(),stopButton=controlButton();
  stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
- for(const view of [glyphs.light,glyphs.pause,label,button,toggleButton,stopButton])content.addSubview(view);
- let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
+ for(const view of [glyphs.light,glyphs.pause,label,divider,countLabel,button,toggleButton,stopButton])content.addSubview(view);
+ let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null,row=null;
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
  stopButton.setCOSJSTargetFunction(()=>{if(status&&!closed&&confirm(status)&&!closed)onFinish();});
@@ -376,16 +372,17 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  });
  function render(){
   const paused=status.state==='paused';
-  let widest=0;
-  for(const title of pillLabelVariants(status)){label.setStringValue(title);label.sizeToFit();widest=Math.max(widest,Number(label.frame().size.width));}
-  label.setAttributedStringValue(pillAttributedTitle(status,font));label.sizeToFit();
-  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setPulse(glyphs,!paused);
+  const parts=pillTitleParts(status);let widestState=0;
+  for(const state of ['Paused','Recording']){label.setStringValue(state);label.sizeToFit();widestState=Math.max(widestState,Number(label.frame().size.width));}
+  label.setStringValue(parts.state);label.sizeToFit();countLabel.setStringValue(parts.count);countLabel.sizeToFit();
+  row=pillStatusRow({stateWidth:Number(label.frame().size.width),widestState,countWidth:Number(countLabel.frame().size.width)});
+  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setDividerColor(divider,dark);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
   toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
   const size=label.frame().size;
-  metrics={labelWidth:widest,labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
+  metrics={labelWidth:row.width,labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
   fullWidth=pillWidth(metrics.labelWidth);
  }
  function place(window){
@@ -401,8 +398,13 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   const spill=(LIGHT.box-g)/2;glyphs.light.setFrame(NSMakeRect(layout.glyph.x-spill,layout.glyph.y-spill,LIGHT.box,LIGHT.box));
   glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
   const bars=pillGlyph(status.state,layout)==='pause-bars';glyphs.light.setHidden(bars);glyphs.pause.setHidden(!bars);
-  label.setHidden(!layout.label);
-  if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
+  for(const view of [label,divider,countLabel])view.setHidden(!layout.label);
+  if(layout.label){
+   const {x,y,h:lh}=layout.label;
+   label.setFrame(NSMakeRect(x+row.state.x,y,row.state.w,lh));countLabel.setFrame(NSMakeRect(x+row.count.x,y,row.count.w,lh));
+   // Centred on the same line as the dot: the middle of the state's capital letters.
+   divider.setFrame(NSMakeRect(x+row.divider.x,layout.glyph.y+g/2-DIVIDER.height/2,DIVIDER.width,DIVIDER.height));
+  }
   button.setFrame(NSMakeRect(layout.menu.x,0,layout.menu.w,PILL_HEIGHT));
   for(const [view,spot] of [[toggleButton,layout.toggle],[stopButton,layout.stop]]){view.setHidden(!spot);if(spot)view.setFrame(NSMakeRect(spot.x,spot.y,PILL.item,PILL.item));}
   box.setHidden(false);
@@ -412,9 +414,11 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(closed)return;
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
-   if(textKey!==key){render();key=textKey;resized=true;}
-   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);}
+   // Attach before colouring: until the pill is in the window it reports the app's appearance, not
+   // the window's, and the first frame would be drawn in the wrong mode.
    if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs,status.state!=='paused');}
+   if(textKey!==key){render();key=textKey;resized=true;}
+   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);setDividerColor(divider,dark);}
    const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
     const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
@@ -424,4 +428,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillTitleParts,pillLabelVariants,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitleParts,pillStatusRow,DIVIDER,dividerGrey,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};

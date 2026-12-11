@@ -42,7 +42,7 @@ test('the pill stays put when Sketch\'s contextual toolbar grows or shrinks, and
  const idle=measured.filter(i=>i.x<480||i.x>1400),selected=measured;
  const first=placePill({items:idle,width:1920,full:120});
  for(const items of [selected,idle,selected])assert.equal(placePill({items,width:1920,full:120,prefer:first}).x,first.x);
- assert.equal(placePill({items:selected,width:1920,full:128,prefer:first}).x,first.x,'the left edge holds as "Recording – 9" becomes "Recording – 10"');
+ assert.equal(placePill({items:selected,width:1920,full:128,prefer:first}).x,first.x,'the left edge holds as the count goes from 9 to 10');
  // A spot that was moved off-centre stays there too, instead of drifting back.
  assert.equal(placePill({items:selected,width:1920,full:120,prefer:{x:700}}).x,700);
 });
@@ -66,13 +66,13 @@ test('without accessibility data the pill falls back to the window centre',()=>{
  assert.deepEqual(JSON.parse(JSON.stringify(placePill({items:[],width:1000,full:100}))),{mode:'full',x:450});
 });
 test('the pill menu offers the right controls for recording and paused states',()=>{
- const {menuModel,pillTitle}=fixture().ui;
+ const {menuModel,pillTitleParts}=fixture().ui;
  const recording=menuModel({state:'recording',name:'signal visual',count:12});
  assert.equal(recording[0].title,'signal visual · 12 frames');assert.equal(recording[0].enabled,false);
  assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder']]);
  const paused=menuModel({state:'paused',name:'A',count:1});
  assert.equal(paused[0].title,'A · 1 frame · paused');assert.equal(paused[2].title,'Resume Recording');
- assert.equal(pillTitle({state:'recording',count:3}),'Recording – 3');assert.equal(pillTitle({state:'paused',count:3}),'Paused – 3');
+ assert.deepEqual({...pillTitleParts({state:'recording',count:3})},{state:'Recording',count:'3'});assert.deepEqual({...pillTitleParts({state:'paused',count:3})},{state:'Paused',count:'3'});
 });
 test('the pill uses the same glass group geometry as Sketch 2026.4\'s toolbar',()=>{
  const {PILL,pillWidth,pillLayout}=fixture().ui;
@@ -185,15 +185,17 @@ test('the pill\'s play, pause and stop icons come from Central Icon System as cl
  }
  assert.equal(pillIconSVG('missing'),null);
 });
-test('the pill reserves room for both Recording and Paused, so toggling never moves its buttons',()=>{
- const {pillLabelVariants}=fixture().ui;
- for(const state of ['recording','paused'])assert.deepEqual(Array.from(pillLabelVariants({state,count:118})),['Recording – 118','Paused – 118'],state);
+test('the status row reserves room for "Recording", so toggling never moves the buttons, and the divider follows the state',()=>{
+ const {pillStatusRow,DIVIDER}=fixture().ui,widestState=70,countWidth=26;
+ const recording=pillStatusRow({stateWidth:70,widestState,countWidth}),paused=pillStatusRow({stateWidth:52.3,widestState,countWidth});
+ assert.equal(recording.width,paused.width,'same width paused or recording');
+ assert.equal(recording.width,70+DIVIDER.gap*2+DIVIDER.width+26);
+ assert.equal(paused.divider.x,53+DIVIDER.gap,'the divider sits just after "Paused"');
+ assert.equal(paused.count.x,paused.divider.x+DIVIDER.width+DIVIDER.gap);
+ assert.ok(paused.count.x+paused.count.w<=paused.width,'the count stays inside the reserved width');
 });
-test('the pill splits its title so the frame count can be dimmed',()=>{
- const {pillTitleParts,pillTitle}=fixture().ui;
- for(const state of ['recording','paused']){
-  const status={state,count:118},parts=pillTitleParts(status);
-  assert.equal(parts.state+parts.count,pillTitle(status),'the parts make up the same title');
-  assert.equal(parts.count,' – 118');
- }
+test('the divider is a faint hairline in light and dark mode',()=>{
+ const {dividerGrey,pausedGrey,DIVIDER}=fixture().ui;
+ assert.equal(DIVIDER.width,1);
+ for(const dark of [false,true])assert.ok(dividerGrey(dark).alpha<pausedGrey(dark).alpha,'fainter than the dimmed grey');
 });
