@@ -95,9 +95,12 @@ function pillTitle(status){const parts=pillTitleParts(status);return parts.state
 // The state reads at full strength; the frame count is secondary, so it is dimmed. Dynamic NSColors
 // in text resolve when drawn, so both follow light and dark mode.
 function pillAttributedTitle(status,font){
- const parts=pillTitleParts(status),title=NSMutableAttributedString.alloc().init();
- for(const [text,color] of [[parts.state,NSColor.labelColor()],[parts.count,NSColor.secondaryLabelColor()]])
-  title.appendAttributedString(NSAttributedString.alloc().initWithString_attributes(text,{NSFont:font,NSColor:color}));
+ // Built by editing a mutable string: Sketch's bridge can't call NSAttributedString's initWithString:attributes:.
+ const parts=pillTitleParts(status),text=parts.state+parts.count,title=NSMutableAttributedString.alloc().init();
+ title.replaceCharactersInRange_withString(NSMakeRange(0,0),text);
+ title.addAttribute_value_range('NSFont',font,NSMakeRange(0,text.length));
+ title.addAttribute_value_range('NSColor',NSColor.labelColor(),NSMakeRange(0,parts.state.length));
+ title.addAttribute_value_range('NSColor',NSColor.secondaryLabelColor(),NSMakeRange(parts.state.length,parts.count.length));
  return title;
 }
 function pillLabelVariants(status){return ['recording','paused'].map(state=>pillTitle({...status,state}));}

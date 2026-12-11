@@ -2050,9 +2050,11 @@ var TimeLapse = (() => {
         return parts.state + parts.count;
       }
       function pillAttributedTitle(status, font) {
-        const parts = pillTitleParts(status), title = NSMutableAttributedString.alloc().init();
-        for (const [text, color] of [[parts.state, NSColor.labelColor()], [parts.count, NSColor.secondaryLabelColor()]])
-          title.appendAttributedString(NSAttributedString.alloc().initWithString_attributes(text, { NSFont: font, NSColor: color }));
+        const parts = pillTitleParts(status), text = parts.state + parts.count, title = NSMutableAttributedString.alloc().init();
+        title.replaceCharactersInRange_withString(NSMakeRange(0, 0), text);
+        title.addAttribute_value_range("NSFont", font, NSMakeRange(0, text.length));
+        title.addAttribute_value_range("NSColor", NSColor.labelColor(), NSMakeRange(0, parts.state.length));
+        title.addAttribute_value_range("NSColor", NSColor.secondaryLabelColor(), NSMakeRange(parts.state.length, parts.count.length));
         return title;
       }
       function pillLabelVariants(status) {
