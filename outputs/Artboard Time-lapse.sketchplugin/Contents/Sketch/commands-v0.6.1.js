@@ -2005,7 +2005,7 @@ var TimeLapse = (() => {
         const { alert, read } = buildSettings(options);
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12 };
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12, icon: 15 };
       var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var COMPACT_WIDTH = PILL.inset * 2 + PILL.item * 2;
       var DOT_WIDTH = PILL.height;
@@ -2190,6 +2190,29 @@ var TimeLapse = (() => {
         } catch (_) {
           return null;
         }
+      }
+      var PILL_ICONS = {
+        play: ["M9.24394 2.36758C7.41419 1.18362 5 2.49701 5 4.67639V19.3238C5 21.5032 7.41419 22.8166 9.24394 21.6326L20.5624 14.3089C22.2371 13.2253 22.2372 10.775 20.5624 9.69129L9.24394 2.36758Z"],
+        pause: ["M6.75 3C5.23122 3 4 4.23122 4 5.75V18.25C4 19.7688 5.23122 21 6.75 21H7.25C8.76878 21 10 19.7688 10 18.25V5.75C10 4.23122 8.76878 3 7.25 3H6.75Z", "M16.75 3C15.2312 3 14 4.23122 14 5.75V18.25C14 19.7688 15.2312 21 16.75 21H17.25C18.7688 21 20 19.7688 20 18.25V5.75C20 4.23122 18.7688 3 17.25 3H16.75Z"],
+        stop: ["M17.0804 3H6.91957C6.38542 2.99999 5.93956 2.99998 5.57533 3.02974C5.19545 3.06078 4.83879 3.12789 4.50153 3.29973C3.98408 3.56338 3.56338 3.98408 3.29973 4.50153C3.12789 4.83879 3.06078 5.19545 3.02974 5.57533C2.99998 5.93956 2.99999 6.38541 3 6.91956V17.0804C2.99999 17.6146 2.99998 18.0604 3.02974 18.4247C3.06078 18.8046 3.12789 19.1612 3.29973 19.4985C3.56338 20.0159 3.98408 20.4366 4.50153 20.7003C4.83879 20.8721 5.19545 20.9392 5.57533 20.9703C5.93956 21 6.3854 21 6.91955 21H17.0805C17.6146 21 18.0604 21 18.4247 20.9703C18.8046 20.9392 19.1612 20.8721 19.4985 20.7003C20.0159 20.4366 20.4366 20.0159 20.7003 19.4985C20.8721 19.1612 20.9392 18.8046 20.9703 18.4247C21 18.0604 21 17.6146 21 17.0805V6.91955C21 6.3854 21 5.93956 20.9703 5.57533C20.9392 5.19545 20.8721 4.83879 20.7003 4.50153C20.4366 3.98408 20.0159 3.56338 19.4985 3.29973C19.1612 3.12789 18.8046 3.06078 18.4247 3.02974C18.0604 2.99998 17.6146 2.99999 17.0804 3Z"]
+      };
+      function pillIconSVG(name) {
+        const paths = PILL_ICONS[name];
+        if (!paths) return null;
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' + paths.map((d) => '<path d="' + d + '" fill="black"/>').join("") + "</svg>";
+      }
+      function pillIcon(name, description, fallback) {
+        try {
+          const data = NSString.stringWithString(pillIconSVG(name)).dataUsingEncoding(4), image = NSImage.alloc().initWithData(data);
+          if (image) {
+            image.setSize(NSMakeSize(PILL.icon, PILL.icon));
+            image.setTemplate(true);
+            image.setAccessibilityDescription(description);
+            return image;
+          }
+        } catch (_) {
+        }
+        return symbol(fallback, description);
       }
       function confirmFinish(status) {
         const alert = NSAlert.alloc().init();
@@ -2403,7 +2426,7 @@ var TimeLapse = (() => {
         button2.setTitle("");
         button2.setTransparent(true);
         const toggleButton = controlButton(), stopButton = controlButton();
-        stopButton.setImage(symbol("stop.fill", "Finish"));
+        stopButton.setImage(pillIcon("stop", "Finish", "stop.fill"));
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
         for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
@@ -2446,7 +2469,7 @@ var TimeLapse = (() => {
           setGlyphColors(glyphs, paused, dark);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
-          toggleButton.setImage(symbol(paused ? "play.fill" : "pause.fill", paused ? "Resume" : "Pause"));
+          toggleButton.setImage(paused ? pillIcon("play", "Resume", "play.fill") : pillIcon("pause", "Pause", "pause.fill"));
           toggleButton.setToolTip(paused ? "Resume recording" : "Pause recording");
           toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
@@ -2519,7 +2542,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
     }
   });
 

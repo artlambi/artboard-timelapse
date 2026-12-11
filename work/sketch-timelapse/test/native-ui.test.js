@@ -174,3 +174,14 @@ test('the paused grey is dark on a light pill and light on a dark pill',()=>{
  assert.ok(light.white<0.5,'dark grey in light mode');assert.ok(dark.white>0.5,'light grey in dark mode');
  for(const c of [light,dark])assert.ok(c.alpha>0.4&&c.alpha<=1);
 });
+test('the pill\'s play, pause and stop icons come from Central Icon System as clean 24-pt SVGs',()=>{
+ const {pillIconSVG,PILL_ICONS}=fixture().ui;
+ assert.deepEqual(Object.keys(PILL_ICONS).sort(),['pause','play','stop']);
+ for(const name of Object.keys(PILL_ICONS)){
+  const svg=pillIconSVG(name);
+  assert.match(svg,/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="24" height="24" viewBox="0 0 24 24">/);
+  assert.ok(!/<rect/.test(svg),'no Figma background rects');
+  assert.equal((svg.match(/<path /g)||[]).length,name==='pause'?2:1);
+ }
+ assert.equal(pillIconSVG('missing'),null);
+});
