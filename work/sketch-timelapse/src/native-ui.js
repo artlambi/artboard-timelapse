@@ -131,16 +131,16 @@ function pillLayout({mode='full',labelWidth,labelHeight,ascender,capHeight}){
  return {width,glyph:{x:PILL.lead,y:glyphY},label:{x:labelX,y:labelY,w:Math.ceil(labelWidth),h:labelHeight},
   menu:{x:0,w:controls},toggle:{x:controls,y:i},stop:{x:controls+item,y:i}};
 }
-function pillContainer(){
- const rect=NSMakeRect(0,0,COMPACT_WIDTH,PILL_HEIGHT),Glass=NSClassFromString('NSGlassEffectView');
+function pillContainer({width=COMPACT_WIDTH,height=PILL_HEIGHT,radius=PILL.radius}={}){
+ const rect=NSMakeRect(0,0,width,height),Glass=NSClassFromString('NSGlassEffectView');
  if(Glass){
-  // Same liquid glass Sketch uses for its tool groups (macOS 26 and later).
+  // Same liquid glass Sketch uses for its tool groups and banners (macOS 26 and later).
   const glass=Glass.alloc().initWithFrame(rect),content=NSView.alloc().initWithFrame(rect);
-  glass.setCornerRadius(PILL.radius);glass.setContentView(content);
+  glass.setCornerRadius(radius);glass.setContentView(content);
   return {view:glass,content,glass:true};
  }
  const box=NSBox.alloc().initWithFrame(rect);
- box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(1);box.setCornerRadius(PILL.radius);
+ box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(1);box.setCornerRadius(radius);
  box.setBorderColor(NSColor.separatorColor());box.setFillColor(NSColor.controlBackgroundColor());box.setContentViewMargins(NSMakeSize(0,0));
  return {view:box,content:box.contentView(),glass:false};
 }
@@ -186,10 +186,10 @@ function controlButton(){
  try{button.setContentTintColor(NSColor.labelColor());}catch(_){}
  return button;
 }
-function symbol(name,description){
+function symbol(name,description,{size=PILL.symbol,weight=0.23}={}){
  try{
   const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,description);
-  const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(PILL.symbol,0.23);
+  const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(size,weight);
   return image.imageWithSymbolConfiguration(config)||image;
  }catch(_){return null;}
 }
@@ -200,6 +200,96 @@ function confirmFinish(status){
  alert.setInformativeText('Recording “'+(status.name||'Artboard')+'” stops and the video is made from its '+frameLabel(status.count||0)+'. You can’t add to this recording afterwards.');
  alert.addButtonWithTitle('Finish & Create Video');alert.addButtonWithTitle('Cancel');
  return Number(alert.runModal())===1000;
+}
+// A recording's folder was moved or deleted. Returns 'find', 'new' or null (Cancel).
+function missingRecording({name,allowNew=true}){
+ const alert=NSAlert.alloc().init();
+ alert.setMessageText('Can’t find this document’s recording');
+ alert.setInformativeText('The folder “'+name+'” was moved or deleted. If you moved it, find it to carry on where you left off.'+(allowNew?' Or start a new recording; the old one stays wherever it is now.':''));
+ alert.addButtonWithTitle('Find Folder…');if(allowNew)alert.addButtonWithTitle('Start New Recording');alert.addButtonWithTitle('Cancel');
+ const answer=Number(alert.runModal());
+ return answer===1000?'find':allowNew&&answer===1001?'new':null;
+}
+// "Time-lapse saved" banner, matching Sketch's own export banner (its SnackBar): a 33 pt regular
+// liquid-glass capsule, 12 pt above the bottom of the canvas and centred on it, with the message in
+// the 12 pt system font, then Show in Finder and Close as 17 pt borderless icons, 13 pt from the ends
+// and 8 pt apart. It closes by itself after a few seconds. Buttons use target/action (never
+// Objective-C blocks).
+const BANNER={height:33,radius:16,lead:13,gap:8,icon:17,symbol:15,bottom:12,margin:16,minLabel:80,font:12,showMs:10000,
+ // Countdown ring on the close button: an arc just outside the icon's circle, in the icon's grey, that
+ // fills clockwise from 12 o'clock until the banner closes, like Sketch's.
+ ring:{box:21,radius:8.2,width:1.5}};
+function bannerLayout({labelWidth,labelHeight,areaX=0,areaWidth}){
+ const chrome=BANNER.lead*2+(BANNER.gap+BANNER.icon)*2,room=areaWidth-BANNER.margin*2-chrome;
+ if(room<BANNER.minLabel)return null;
+ const w=Math.min(Math.ceil(labelWidth),room),width=chrome+w,reveal=BANNER.lead+w+BANNER.gap,y=(BANNER.height-BANNER.icon)/2;
+ return {x:Math.round(areaX+(areaWidth-width)/2),y:BANNER.bottom,width,label:{x:BANNER.lead,y:Math.round((BANNER.height-labelHeight)/2),w,h:labelHeight},
+  reveal:{x:reveal,y},close:{x:reveal+BANNER.icon+BANNER.gap,y}};
+}
+// The canvas's span in the content view (Sketch centres its banners on the canvas, between the
+// sidebars). Falls back to the whole window.
+function canvasArea(window){
+ const content=window.contentView(),full={x:0,width:Number(content.frame().size.width)};
+ try{
+  let found=null,visited=0;
+  (function walk(view,depth){
+   if(found||++visited>800||depth>14)return;
+   if(String(view.className())==='MSCanvasGlassOverlayView'){found=view;return;}
+   const subs=view.subviews();for(let i=0;i<Number(subs.count());i++)walk(subs.objectAtIndex(i),depth+1);
+  })(content,0);
+  if(!found)return full;
+  const rect=found.convertRect_toView(found.bounds(),content),x=Number(rect.origin.x),width=Number(rect.size.width);
+  return width>0&&x>=0&&x+width<=full.width+1?{x,width}:full;
+ }catch(_){return full;}
+}
+function iconButton(name,description){
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,BANNER.icon,BANNER.icon));
+ button.setBordered(false);button.setTitle('');button.setImagePosition(1);
+ button.setImage(symbol(name,description,{size:BANNER.symbol,weight:0}));
+ try{button.setContentTintColor(NSColor.secondaryLabelColor());}catch(_){}
+ button.setToolTip(description);button.setAccessibilityLabel(description);
+ return button;
+}
+// A layer-backed view holding the ring; it sits under the (borderless) close button so clicks reach
+// the button. Core Animation runs the fill, so it costs Sketch's main thread nothing.
+function countdownRing(seconds){
+ const {box,radius,width}=BANNER.ring,view=layerView(box,box),c=box/2;
+ const path=NSBezierPath.bezierPath();
+ path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(NSMakePoint(c,c),radius,90,-270,true);
+ const ring=CAShapeLayer.layer();ring.setFrame(NSMakeRect(0,0,box,box));ring.setPath(path.CGPath());
+ ring.setFillColor(null);ring.setStrokeColor(NSColor.secondaryLabelColor().CGColor());
+ ring.setLineWidth(width);ring.setStrokeEnd(0);
+ const fill=CABasicAnimation.animationWithKeyPath('strokeEnd');fill.setFromValue(0);fill.setToValue(1);fill.setDuration(seconds);
+ fill.setTimingFunction(CAMediaTimingFunction.functionWithName('linear'));fill.setFillMode('forwards');fill.setRemovedOnCompletion(false);
+ view.layer().addSublayer(ring);ring.addAnimation_forKey(fill,'countdown');
+ return view;
+}
+let shownBanner=null;
+function savedBanner({window,text,onReveal,showFor=BANNER.showMs}){
+ if(!window)return null;
+ if(shownBanner)shownBanner.close();
+ const font=NSFont.systemFontOfSize(BANNER.font),label=NSTextField.labelWithString(String(text));
+ label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);label.sizeToFit();
+ const size=label.frame().size,area=canvasArea(window);
+ const layout=bannerLayout({labelWidth:Number(size.width),labelHeight:Number(size.height),areaX:area.x,areaWidth:area.width});
+ if(!layout)return null;
+ const container=pillContainer({width:layout.width,height:BANNER.height,radius:BANNER.radius}),box=container.view,content=container.content;
+ box.setIdentifier('timelapse-saved');box.setAutoresizingMask(1|4|32);
+ const reveal=iconButton('arrow.up.right.circle','Show in Finder'),close=iconButton('xmark.circle','Close');
+ box.setFrame(NSMakeRect(layout.x,layout.y,layout.width,BANNER.height));content.setFrame(NSMakeRect(0,0,layout.width,BANNER.height));
+ label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
+ reveal.setFrame(NSMakeRect(layout.reveal.x,layout.reveal.y,BANNER.icon,BANNER.icon));close.setFrame(NSMakeRect(layout.close.x,layout.close.y,BANNER.icon,BANNER.icon));
+ let ring=null;try{ring=countdownRing(showFor/1000);}catch(_){ring=null;}
+ if(ring){const off=(BANNER.ring.box-BANNER.icon)/2;ring.setFrame(NSMakeRect(layout.close.x-off,layout.close.y-off,BANNER.ring.box,BANNER.ring.box));}
+ for(const view of [label,reveal,ring,close])if(view)content.addSubview(view);
+ const fiber=asyncAPI.createFiber();let closed=false,timer;
+ function dismiss(){if(closed)return;closed=true;if(timer!==undefined)timers.clearTimeout(timer);box.removeFromSuperview();if(shownBanner===handle)shownBanner=null;fiber.cleanup();}
+ fiber.onCleanup(dismiss);
+ reveal.setCOSJSTargetFunction(()=>{if(closed)return;onReveal();dismiss();});
+ close.setCOSJSTargetFunction(dismiss);
+ window.contentView().addSubview_positioned_relativeTo(box,1,null);
+ timer=timers.setTimeout(dismiss,showFor);
+ const handle={close:dismiss};shownBanner=handle;return handle;
 }
 function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
 // Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
@@ -294,4 +384,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,pausedGrey,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,pausedGrey,PILL,LIGHT};

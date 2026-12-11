@@ -20,11 +20,11 @@ function fixture(t){
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
    capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
    documentIsOpen:documentId=>open&&documentId===doc.id},
-  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings},
+  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
-  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs(){}})},NSURL:{fileURLWithPath:x=>x},
+  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
   NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
    runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
@@ -211,4 +211,65 @@ test('if a frame cannot be removed, session.json is kept and lists the frames th
  const saved=JSON.parse(fs.readFileSync(path.join(frames,'session.json'),'utf8'));
  assert.deepEqual(saved.frames.map(frame=>frame.file),['frame-000001.jpg']);
  assert.notEqual(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
+});
+
+async function movedRecording(t){
+ const f=fixture(t);oneArtboard(f);await f.start();f.close();await f.tick();
+ const moved=path.join(root(t),'iCloud copy');fs.renameSync(f.session.folder,moved);f.reopen();
+ return {f,moved};
+}
+test('Start / Continue finds a moved recording folder and carries on with it',async t=>{
+ const {f,moved}=await movedRecording(t);f.ui.missing='find';f.picker.folder=moved;
+ f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.ui.asked.allowNew,true);
+ assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,moved);
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].folder,moved);
+ f.close();await f.tick();
+});
+test('a moved recording can be left behind to start a new one, and is not asked about again',async t=>{
+ const {f}=await movedRecording(t);f.ui.missing='new';f.values.captureRoot=root(t);
+ f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');assert.equal(path.basename(f.values.recorder.folder),'Frames');
+ f.close();await f.tick();
+ assert.notEqual(f.values.documentRecordingsV1['path:/design.sketch'].folder,undefined);
+});
+test('cancelling the missing-folder question shows no raw file error',async t=>{
+ const {f}=await movedRecording(t);f.ui.missing=null;
+ f.commands.start();f.commands.finish();
+ assert.deepEqual(f.alerts,[]);assert.equal(f.ui.asked.allowNew,false,'Finish only offers to find the folder');
+});
+test('choosing a folder from another document is refused with a clear message',async t=>{
+ const {f}=await movedRecording(t),other=createSession(root(t),{...target,documentId:'someone-else'});
+ f.ui.missing='find';f.picker.folder=other.folder;f.commands.start();
+ assert.match(f.alerts[0],/different document/);
+});
+test('opening a document whose recording was moved asks to find it instead of reporting an error',async t=>{
+ const {f,moved}=await movedRecording(t);f.ui.missing='find';f.picker.folder=moved;
+ f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
+ f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.folder,moved);assert.equal(f.values.recorder.state,'recording');
+ f.close();await f.tick();
+});
+
+test('Finish shows the saved banner in the document window, and its arrow selects the video in Finder',async t=>{
+ const f=fixture(t);f.doc.sketchObject={windowForSheet:()=>'document window'};
+ const video=path.join(root(t),'Header.mp4');fs.writeFileSync(video,'mp4');
+ await f.start();f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.banners.length,1);assert.equal(f.ui.banners[0].window,'document window');assert.match(f.ui.banners[0].text,/^Time-lapse saved in “.+”, with its frames\.$/);
+ f.ui.banners[0].onReveal();assert.equal(f.ui.revealed,f.session.folder,'falls back to the folder when the video path is missing');
+});
+
+test('a moved recording is named by its recording folder, and choosing that folder (not Frames) relinks it',async t=>{
+ const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
+ f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ const recording=path.dirname(f.values.recorder.folder);f.close();await f.tick();
+ const moved=path.join(root(t),path.basename(recording));fs.renameSync(recording,moved);f.reopen();
+ f.ui.missing='find';f.picker.folder=moved;f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.asked.name,path.basename(recording),'names the recording, not “Frames”');
+ assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,path.join(moved,'Frames'));
+ f.close();await f.tick();
+});
+test('Find Folder explains when the chosen folder is not a recording',async t=>{
+ const {f}=await movedRecording(t);f.ui.missing='find';f.picker.folder=root(t);
+ f.commands.start();assert.match(f.alerts[0],/isn’t a time-lapse recording/);
 });

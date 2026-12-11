@@ -1726,6 +1726,14 @@ var TimeLapse = (() => {
         const index = settings.settingForKey(INDEX) || {};
         for (const [key, record] of Object.entries(index)) if (record && record.folder === session.folder) write(settings, key, { ...record, finished: true });
       }
+      function moveFolder(settings, from, to) {
+        const index = settings.settingForKey(INDEX) || {};
+        for (const [key, record] of Object.entries(index)) if (record && record.folder === from) write(settings, key, { ...record, folder: to, finished: false });
+      }
+      function forgetFolder(settings, folder) {
+        const index = settings.settingForKey(INDEX) || {};
+        for (const [key, record] of Object.entries(index)) if (record && record.folder === folder) write(settings, key, { ...record, finished: true });
+      }
       function rememberDismissal(settings, documentId, documentPath) {
         const record = { dismissed: true, path: documentPath || null };
         write(settings, documentId, record);
@@ -1744,7 +1752,7 @@ var TimeLapse = (() => {
         if (record && record.dismissed || event !== "edit" || !hasTarget) return "none";
         return mode === "auto" ? "start-new" : "prompt-new";
       }
-      module.exports = { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished };
+      module.exports = { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder };
     }
   });
 
@@ -2094,11 +2102,11 @@ var TimeLapse = (() => {
           stop: { x: controls + item, y: i }
         };
       }
-      function pillContainer() {
-        const rect = NSMakeRect(0, 0, COMPACT_WIDTH, PILL_HEIGHT), Glass = NSClassFromString("NSGlassEffectView");
+      function pillContainer({ width = COMPACT_WIDTH, height = PILL_HEIGHT, radius = PILL.radius } = {}) {
+        const rect = NSMakeRect(0, 0, width, height), Glass = NSClassFromString("NSGlassEffectView");
         if (Glass) {
           const glass = Glass.alloc().initWithFrame(rect), content = NSView.alloc().initWithFrame(rect);
-          glass.setCornerRadius(PILL.radius);
+          glass.setCornerRadius(radius);
           glass.setContentView(content);
           return { view: glass, content, glass: true };
         }
@@ -2106,7 +2114,7 @@ var TimeLapse = (() => {
         box.setBoxType(4);
         box.setTitlePosition(0);
         box.setBorderWidth(1);
-        box.setCornerRadius(PILL.radius);
+        box.setCornerRadius(radius);
         box.setBorderColor(NSColor.separatorColor());
         box.setFillColor(NSColor.controlBackgroundColor());
         box.setContentViewMargins(NSMakeSize(0, 0));
@@ -2174,10 +2182,10 @@ var TimeLapse = (() => {
         }
         return button2;
       }
-      function symbol(name, description) {
+      function symbol(name, description, { size = PILL.symbol, weight = 0.23 } = {}) {
         try {
           const image = NSImage.imageWithSystemSymbolName_accessibilityDescription(name, description);
-          const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(PILL.symbol, 0.23);
+          const config = NSImageSymbolConfiguration.configurationWithPointSize_weight(size, weight);
           return image.imageWithSymbolConfiguration(config) || image;
         } catch (_) {
           return null;
@@ -2190,6 +2198,156 @@ var TimeLapse = (() => {
         alert.addButtonWithTitle("Finish & Create Video");
         alert.addButtonWithTitle("Cancel");
         return Number(alert.runModal()) === 1e3;
+      }
+      function missingRecording({ name, allowNew = true }) {
+        const alert = NSAlert.alloc().init();
+        alert.setMessageText("Can\u2019t find this document\u2019s recording");
+        alert.setInformativeText("The folder \u201C" + name + "\u201D was moved or deleted. If you moved it, find it to carry on where you left off." + (allowNew ? " Or start a new recording; the old one stays wherever it is now." : ""));
+        alert.addButtonWithTitle("Find Folder\u2026");
+        if (allowNew) alert.addButtonWithTitle("Start New Recording");
+        alert.addButtonWithTitle("Cancel");
+        const answer = Number(alert.runModal());
+        return answer === 1e3 ? "find" : allowNew && answer === 1001 ? "new" : null;
+      }
+      var BANNER = {
+        height: 33,
+        radius: 16,
+        lead: 13,
+        gap: 8,
+        icon: 17,
+        symbol: 15,
+        bottom: 12,
+        margin: 16,
+        minLabel: 80,
+        font: 12,
+        showMs: 1e4,
+        // Countdown ring on the close button: an arc just outside the icon's circle, in the icon's grey, that
+        // fills clockwise from 12 o'clock until the banner closes, like Sketch's.
+        ring: { box: 21, radius: 8.2, width: 1.5 }
+      };
+      function bannerLayout({ labelWidth, labelHeight, areaX = 0, areaWidth }) {
+        const chrome = BANNER.lead * 2 + (BANNER.gap + BANNER.icon) * 2, room = areaWidth - BANNER.margin * 2 - chrome;
+        if (room < BANNER.minLabel) return null;
+        const w = Math.min(Math.ceil(labelWidth), room), width = chrome + w, reveal = BANNER.lead + w + BANNER.gap, y = (BANNER.height - BANNER.icon) / 2;
+        return {
+          x: Math.round(areaX + (areaWidth - width) / 2),
+          y: BANNER.bottom,
+          width,
+          label: { x: BANNER.lead, y: Math.round((BANNER.height - labelHeight) / 2), w, h: labelHeight },
+          reveal: { x: reveal, y },
+          close: { x: reveal + BANNER.icon + BANNER.gap, y }
+        };
+      }
+      function canvasArea(window) {
+        const content = window.contentView(), full = { x: 0, width: Number(content.frame().size.width) };
+        try {
+          let found = null, visited = 0;
+          (function walk(view, depth) {
+            if (found || ++visited > 800 || depth > 14) return;
+            if (String(view.className()) === "MSCanvasGlassOverlayView") {
+              found = view;
+              return;
+            }
+            const subs = view.subviews();
+            for (let i = 0; i < Number(subs.count()); i++) walk(subs.objectAtIndex(i), depth + 1);
+          })(content, 0);
+          if (!found) return full;
+          const rect = found.convertRect_toView(found.bounds(), content), x = Number(rect.origin.x), width = Number(rect.size.width);
+          return width > 0 && x >= 0 && x + width <= full.width + 1 ? { x, width } : full;
+        } catch (_) {
+          return full;
+        }
+      }
+      function iconButton(name, description) {
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, BANNER.icon, BANNER.icon));
+        button2.setBordered(false);
+        button2.setTitle("");
+        button2.setImagePosition(1);
+        button2.setImage(symbol(name, description, { size: BANNER.symbol, weight: 0 }));
+        try {
+          button2.setContentTintColor(NSColor.secondaryLabelColor());
+        } catch (_) {
+        }
+        button2.setToolTip(description);
+        button2.setAccessibilityLabel(description);
+        return button2;
+      }
+      function countdownRing(seconds) {
+        const { box, radius, width } = BANNER.ring, view = layerView(box, box), c = box / 2;
+        const path = NSBezierPath.bezierPath();
+        path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise(NSMakePoint(c, c), radius, 90, -270, true);
+        const ring = CAShapeLayer.layer();
+        ring.setFrame(NSMakeRect(0, 0, box, box));
+        ring.setPath(path.CGPath());
+        ring.setFillColor(null);
+        ring.setStrokeColor(NSColor.secondaryLabelColor().CGColor());
+        ring.setLineWidth(width);
+        ring.setStrokeEnd(0);
+        const fill = CABasicAnimation.animationWithKeyPath("strokeEnd");
+        fill.setFromValue(0);
+        fill.setToValue(1);
+        fill.setDuration(seconds);
+        fill.setTimingFunction(CAMediaTimingFunction.functionWithName("linear"));
+        fill.setFillMode("forwards");
+        fill.setRemovedOnCompletion(false);
+        view.layer().addSublayer(ring);
+        ring.addAnimation_forKey(fill, "countdown");
+        return view;
+      }
+      var shownBanner = null;
+      function savedBanner({ window, text, onReveal, showFor = BANNER.showMs }) {
+        if (!window) return null;
+        if (shownBanner) shownBanner.close();
+        const font = NSFont.systemFontOfSize(BANNER.font), label2 = NSTextField.labelWithString(String(text));
+        label2.setFont(font);
+        label2.setTextColor(NSColor.labelColor());
+        label2.setLineBreakMode(4);
+        label2.sizeToFit();
+        const size = label2.frame().size, area = canvasArea(window);
+        const layout = bannerLayout({ labelWidth: Number(size.width), labelHeight: Number(size.height), areaX: area.x, areaWidth: area.width });
+        if (!layout) return null;
+        const container = pillContainer({ width: layout.width, height: BANNER.height, radius: BANNER.radius }), box = container.view, content = container.content;
+        box.setIdentifier("timelapse-saved");
+        box.setAutoresizingMask(1 | 4 | 32);
+        const reveal = iconButton("arrow.up.right.circle", "Show in Finder"), close = iconButton("xmark.circle", "Close");
+        box.setFrame(NSMakeRect(layout.x, layout.y, layout.width, BANNER.height));
+        content.setFrame(NSMakeRect(0, 0, layout.width, BANNER.height));
+        label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
+        reveal.setFrame(NSMakeRect(layout.reveal.x, layout.reveal.y, BANNER.icon, BANNER.icon));
+        close.setFrame(NSMakeRect(layout.close.x, layout.close.y, BANNER.icon, BANNER.icon));
+        let ring = null;
+        try {
+          ring = countdownRing(showFor / 1e3);
+        } catch (_) {
+          ring = null;
+        }
+        if (ring) {
+          const off = (BANNER.ring.box - BANNER.icon) / 2;
+          ring.setFrame(NSMakeRect(layout.close.x - off, layout.close.y - off, BANNER.ring.box, BANNER.ring.box));
+        }
+        for (const view of [label2, reveal, ring, close]) if (view) content.addSubview(view);
+        const fiber = asyncAPI.createFiber();
+        let closed = false, timer;
+        function dismiss() {
+          if (closed) return;
+          closed = true;
+          if (timer !== void 0) timers.clearTimeout(timer);
+          box.removeFromSuperview();
+          if (shownBanner === handle) shownBanner = null;
+          fiber.cleanup();
+        }
+        fiber.onCleanup(dismiss);
+        reveal.setCOSJSTargetFunction(() => {
+          if (closed) return;
+          onReveal();
+          dismiss();
+        });
+        close.setCOSJSTargetFunction(dismiss);
+        window.contentView().addSubview_positioned_relativeTo(box, 1, null);
+        timer = timers.setTimeout(dismiss, showFor);
+        const handle = { close: dismiss };
+        shownBanner = handle;
+        return handle;
       }
       function reduceMotion() {
         try {
@@ -2361,7 +2519,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, PILL, LIGHT };
     }
   });
 
@@ -2383,7 +2541,7 @@ var TimeLapse = (() => {
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
       var { claim, enqueue, drain, KEY } = require_control();
-      var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished } = require_entry_policy();
+      var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
@@ -2461,8 +2619,20 @@ var TimeLapse = (() => {
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
         const cleared = finishing && flag("deleteFrames") && deleteFrames(session);
-        sketch.UI.message("Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames."));
+        const text = "Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames.");
+        if (!showSaved(session, text, result && result.path)) sketch.UI.message(text);
         return { ...result, framesDeleted: cleared };
+      }
+      function showSaved(session, text, file) {
+        try {
+          const doc = getDocument(session.manifest.documentId) || sketch.getSelectedDocument(), window = doc && documentWindow(doc.id);
+          if (!window) return false;
+          const target = file && fs.existsSync(file) ? file : recordingFolder(session);
+          return !!ui.savedBanner({ window, text, onReveal: () => reveal(target) });
+        } catch (e) {
+          console.error("Time-lapse saved banner: " + String(e.message || e));
+          return false;
+        }
       }
       function deleteFrames(session) {
         const m = session.manifest;
@@ -2509,6 +2679,46 @@ var TimeLapse = (() => {
           bindDocument(session, doc.id, session.manifest.documentKey || documentKey(doc));
         }
         return session;
+      }
+      function missingFolder(record) {
+        return !!(record && record.folder && !record.finished && !fs.existsSync(path.join(record.folder, "session.json")));
+      }
+      function folderLabel(folder) {
+        const base = path.basename(folder);
+        return base === "Frames" ? path.basename(path.dirname(folder)) : base;
+      }
+      function recoverMoved(doc, target, { finishing = false } = {}) {
+        const record = recordFor(doc);
+        if (!missingFolder(record)) return false;
+        const name = folderLabel(record.folder);
+        const choice = ui.missingRecording({ name, allowNew: !finishing });
+        if (choice === "new") {
+          forgetFolder(settings, record.folder);
+          beginNew(doc, target);
+          return true;
+        }
+        if (choice !== "find") return true;
+        let folder = pickFolder("Find \u201C" + name + "\u201D: choose the recording\u2019s folder.");
+        if (!folder) return true;
+        if (!fs.existsSync(path.join(folder, "session.json")) && fs.existsSync(path.join(folder, "Frames", "session.json"))) folder = path.join(folder, "Frames");
+        if (!fs.existsSync(path.join(folder, "session.json"))) throw Error("That folder isn\u2019t a time-lapse recording. Choose the recording\u2019s folder, or the Frames folder inside it.");
+        const found = loadSession(folder).manifest;
+        if (found.documentKey !== documentKey(doc) && found.documentId !== doc.id) throw Error("That folder holds a recording of a different document.");
+        moveFolder(settings, record.folder, folder);
+        if (settings.settingForKey("lastSession") === record.folder) settings.setSettingForKey("lastSession", folder);
+        const session = savedFor(doc);
+        if (finishing) {
+          setSessionState(session, "stopped", null, { finishedAt: session.manifest.finishedAt || Date.now(), resumeState: null });
+          settings.setSessionVariable(seenKey(doc), true);
+          exportFolder(session.folder, { finishing: true });
+          return true;
+        }
+        if (!session.manifest.finishedAt && session.manifest.state !== "stopped") {
+          launch(session, true);
+          return true;
+        }
+        sketch.UI.message("Found it. That recording is already finished; choose Start / Continue to begin a new one.", doc);
+        return true;
       }
       function validateSavedTarget(doc, session) {
         const layer = doc.getLayerWithID(session.manifest.layerId);
@@ -2699,6 +2909,7 @@ var TimeLapse = (() => {
           if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
+          if (recoverMoved(doc, null)) return;
           const session = savedFor(doc);
           if (session && !session.manifest.finishedAt && session.manifest.state !== "stopped") {
             launch(session, true);
@@ -2730,6 +2941,14 @@ var TimeLapse = (() => {
         const action = entryAction({ event, hasTarget: !!target, mode: mode(), record, manifest: session && session.manifest });
         if (action === "none") return;
         settings.setSessionVariable(seenKey(doc), true);
+        if (action === "recover" && missingFolder(record)) {
+          try {
+            recoverMoved(doc, target);
+          } catch (e) {
+            report(e);
+          }
+          return;
+        }
         if (action === "recover") {
           report(Error("This document\u2019s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording."));
           return;
@@ -2827,7 +3046,9 @@ var TimeLapse = (() => {
           return;
         }
         try {
-          const doc = sketch.getSelectedDocument(), session = doc && savedFor(doc);
+          const doc = sketch.getSelectedDocument();
+          if (doc && recoverMoved(doc, null, { finishing: true })) return;
+          const session = doc && savedFor(doc);
           if (session) {
             setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
             settings.setSessionVariable(seenKey(doc), true);

@@ -2,13 +2,13 @@
 
 A local Sketch plugin that follows your artwork across artboards and records its progress as snapshots and turns them into an MP4.
 
-## Use it — version 0.6.0
+## Use it — version 0.6.1
 
 1. Start drawing inside an artboard. On the first artwork edit, the plugin asks **Record this exploration?** Opening a blank document alone does not trigger it.
 2. Choose **Record**. The very first time, the plugin asks where to save your time-lapses; after that it never asks again. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
 3. Work normally. After you change the artwork, the plugin waits until you pause for two seconds, exports the artboard at 1× and keeps the image if it changed. It takes at most one snapshot every five seconds, and at least one every twenty seconds while you edit without a break. While you are not editing, it does no work at all. Artwork edits in another same-sized artboard in the active recorded document move recording there automatically.
 4. A **● Recording · 12** pill sits in the recorded document's toolbar, centred in the window. It stays where it is while you work, even as Sketch's toolbar changes with your selection, and only moves if a toolbar group would cover it. It uses the same liquid glass and size as Sketch's own tool groups, so it blends in. Its red dot works like a recording light: it beats gently while a soft red halo ripples out and fades, every 1.6 seconds. While paused the dot stays still and turns grey; the animation also stops when macOS Reduce Motion is on. The pill shows the saved frame count and turns into **Paused** when paused. Two buttons sit inside it, the same size as Sketch's own tool buttons: **Pause** (▶ **Resume** while paused) and **Stop**, which asks *Finish this time-lapse?* before it ends the recording and makes the video. Click the status text for a menu with **Pause / Resume Recording**, **Finish & Create Video** and **Show Recording Folder**. On a narrower window the pill drops Stop and the label (keeping the dot and Pause), then shrinks to the dot alone (which shows pause bars while paused, since there is no Resume button beside it), and it hides if the toolbar has no room. The same commands are under **Plugins → Artboard Time-lapse**.
-5. **Finish & Create Video** ends that recording permanently and creates the MP4 in the recording's folder. A short **Time-lapse saved** message confirms it; Finder does not open. **Start New Recording…** creates a separate recording.
+5. **Finish & Create Video** ends that recording permanently and creates the MP4 in the recording's folder. A **Time-lapse saved** banner appears at the bottom of the canvas, in the same liquid glass and size as Sketch's own export banner: click its arrow to show the video in Finder, or its ⓧ to close it. A ring around the ⓧ fills as the banner counts down; it closes by itself after ten seconds, and Finder does not open unless you click the arrow. **Start New Recording…** creates a separate recording.
 
 ## Where recordings are saved
 
@@ -68,6 +68,7 @@ Tested with Sketch **2026.3.1** on this Mac. FFmpeg is required for MP4 export a
 - Closing the document suspends an unfinished recording. Deleting its target interrupts capture; saved frames remain available.
 - After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the recording's `Frames` folder (or, for recordings before 0.5.0, the folder containing `session.json`). It creates a new video without overwriting a prior one.
 - A failure after video preparation begins leaves the frames intact and writes `encoding-error.log` in the `Frames` folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
+- Moved a recording's folder, for example into iCloud? The next time you open, continue or finish that document, the plugin asks **Can’t find this document’s recording**. Choose **Find Folder…** and select the recording's `Frames` folder (or, before 0.5.0, the folder with `session.json`) to carry on where you left off, or **Start New Recording** to leave it behind.
 - Reopening an unfinished recording uses your Ask / Automatic / Only manual preference. Missing files or an interrupted error state show a recovery message instead of silently losing history.
 
 Keep the frames and `session.json` together. An incomplete image left by an interrupted write may remain in the folder but is not included in the video unless it was committed in the manifest.

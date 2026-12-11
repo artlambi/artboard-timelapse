@@ -105,6 +105,64 @@ test('the recording light\'s halo stays inside its box and clear of the label',(
  for(const track of [LIGHT.beat,LIGHT.halo.fade]){assert.equal(track.values.length,track.keyTimes.length);assert.equal(track.keyTimes.at(-1),1);}
  assert.equal(LIGHT.halo.fade.values.at(-1),0,'the halo fully fades before the next beat');
 });
+
+// The saved banner, exercised with a stand-in for Cocoa: every unknown call is a no-op.
+function bannerFixture(windowWidth=1200){
+ const any=(overrides={})=>new Proxy(overrides,{get:(t,k)=>k in t?t[k]:k===Symbol.toPrimitive?undefined:()=>any()});
+ const buttons=[],added=[],removed=[],rings=[],arcs=[],timeouts=new Map();let next=1;
+ const makeButton=()=>{const b=any({setCOSJSTargetFunction:fn=>b.click=fn,setToolTip:t=>b.tip=t});buttons.push(b);return b;};
+ const makeBox=()=>{const box=any({contentView:()=>any(),removeFromSuperview:()=>removed.push(box)});return box;};
+ const window=any({contentView:()=>any({frame:()=>({size:{width:windowWidth,height:800}}),addSubview_positioned_relativeTo:view=>added.push(view)})});
+ const module={exports:{}};
+ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/native-ui.js'),'utf8'),{
+  module,require:id=>id==='timers'?{setTimeout:(fn,ms)=>{const id=next++;timeouts.set(id,{fn,ms});return id;},clearTimeout:id=>timeouts.delete(id)}:{createFiber:()=>{let cb;return {onCleanup:fn=>cb=fn,cleanup:()=>cb&&cb()};}},
+  NSMakeRect:(x,y,w,h)=>({x,y,w,h}),NSMakeSize:()=>({}),NSClassFromString:()=>null,NSBox:{alloc:()=>({initWithFrame:makeBox})},NSButton:{alloc:()=>({initWithFrame:makeButton})},
+  NSTextField:{labelWithString:()=>any({frame:()=>({size:{width:380,height:16}})})},NSFont:{systemFontOfSize:()=>any()},NSColor:any(),NSImage:any(),NSImageSymbolConfiguration:any(),
+  NSMakePoint:(x,y)=>({x,y}),NSView:{alloc:()=>({initWithFrame:frame=>{const view=any({layer:()=>layer,setFrame:f=>view.frame=f});const layer=any({addSublayer:l=>view.sublayer=l});rings.push(view);return view;}})},
+  NSBezierPath:{bezierPath:()=>any({appendBezierPathWithArcWithCenter_radius_startAngle_endAngle_clockwise:(c,r,from,to,cw)=>arcs.push({c,r,from,to,cw})})},
+  CAShapeLayer:{layer:()=>{const l=any({setStrokeEnd:v=>l.strokeEnd=v,addAnimation_forKey:(a,k)=>l.animations[k]=a});l.animations={};return l;}},
+  CABasicAnimation:{animationWithKeyPath:key=>{const a=any({setFromValue:v=>a.from=v,setToValue:v=>a.to=v,setDuration:v=>a.duration=v});a.key=key;return a;}},
+  CAMediaTimingFunction:any()
+ });
+ return {ui:module.exports,buttons,added,removed,timeouts,window,rings,arcs};
+}
+test('the saved banner lays out like Sketch\'s export banner: message, then Show in Finder, then close',()=>{
+ const {bannerLayout,BANNER}=bannerFixture().ui;
+ assert.equal(BANNER.height,33);assert.equal(BANNER.radius,16);assert.equal(BANNER.font,12);assert.equal(BANNER.bottom,12);
+ const layout=JSON.parse(JSON.stringify(bannerLayout({labelWidth:380.4,labelHeight:15,areaWidth:1200})));
+ assert.equal(layout.width,13+381+8+17+8+17+13);assert.equal(layout.x,Math.round((1200-layout.width)/2));assert.equal(layout.y,BANNER.bottom);
+ assert.deepEqual(layout.label,{x:13,y:9,w:381,h:15});
+ assert.deepEqual(layout.reveal,{x:13+381+8,y:8});assert.deepEqual(layout.close,{x:13+381+8+17+8,y:8});
+ const canvas=bannerLayout({labelWidth:380,labelHeight:15,areaX:231,areaWidth:1426});
+ assert.equal(canvas.x,Math.round(231+(1426-canvas.width)/2),'centred on the canvas, between the sidebars');
+ const narrow=bannerLayout({labelWidth:900,labelHeight:15,areaWidth:500});
+ assert.equal(narrow.width,500-32,'a long message is truncated to fit the window');
+ assert.equal(bannerLayout({labelWidth:300,labelHeight:15,areaWidth:150}),null,'no banner when the window is too narrow');
+});
+test('the close button counts down: a ring fills clockwise from 12 o\'clock until the banner closes',()=>{
+ const f=bannerFixture();
+ f.ui.savedBanner({window:f.window,text:'Saved',onReveal(){},showFor:10000});
+ assert.equal(f.rings.length,1);const ring=f.rings[0];
+ assert.deepEqual(JSON.parse(JSON.stringify(f.arcs)),[{c:{x:10.5,y:10.5},r:8.2,from:90,to:-270,cw:true}],'starts at 12 o\'clock and goes clockwise');
+ const fill=ring.sublayer.animations.countdown;
+ assert.equal(fill.key,'strokeEnd');assert.equal(fill.from,0);assert.equal(fill.to,1);assert.equal(fill.duration,10,'lasts as long as the banner');
+ assert.equal(ring.sublayer.strokeEnd,0);
+ const [,close]=f.buttons;close.click();assert.equal(f.removed.length,1,'the close button still works with the ring under it');
+});
+test('the saved banner shows the file in Finder, closes on click or after a few seconds, and replaces an earlier one',()=>{
+ const f=bannerFixture();let revealed=0;
+ const first=f.ui.savedBanner({window:f.window,text:'Time-lapse saved',onReveal:()=>revealed++});
+ assert.ok(first);assert.equal(f.added.length,1);
+ const [reveal,close]=f.buttons;assert.equal(reveal.tip,'Show in Finder');assert.equal(close.tip,'Close');
+ reveal.click();assert.equal(revealed,1);assert.equal(f.removed.length,1,'Show in Finder also closes the banner');
+ reveal.click();assert.equal(revealed,1,'a closed banner ignores further clicks');
+ f.ui.savedBanner({window:f.window,text:'Again',onReveal(){}});
+ const [{fn,ms}]=f.timeouts.values();assert.equal(ms,f.ui.BANNER.showMs);fn();assert.equal(f.removed.length,2,'closes by itself');
+ f.ui.savedBanner({window:f.window,text:'One',onReveal(){}});f.ui.savedBanner({window:f.window,text:'Two',onReveal(){}});
+ assert.equal(f.removed.length,3,'a new banner replaces the previous one');
+ f.buttons.at(-1).click();assert.equal(f.removed.length,4);assert.equal(f.timeouts.size,0);
+ assert.equal(f.ui.savedBanner({window:null,text:'x',onReveal(){}}),null);
+});
 test('paused shows a grey dot beside the Resume button, but pause bars when the dot stands alone',()=>{
  const {pillLayout,pillGlyph}=fixture().ui,metrics={labelWidth:80,labelHeight:16,ascender:12,capHeight:9};
  for(const mode of ['full','compact'])assert.equal(pillGlyph('paused',pillLayout({...metrics,mode})),'grey-dot',mode);
