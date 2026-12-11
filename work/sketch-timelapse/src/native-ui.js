@@ -59,7 +59,7 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // clicking the status opens a menu with Pause/Finish/Folder.
 // Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
-const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,split:6,symbol:12,icon:15};
+const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,split:6,symbol:12,icon:13};
 // Recording light: a solid core that beats slightly while a soft halo grows from its edge and fades,
 // once per period (after LottieFiles' "Dot recording light red").
 const LIGHT={period:1.6,box:20,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};

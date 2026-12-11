@@ -2005,7 +2005,7 @@ var TimeLapse = (() => {
         const { alert, read } = buildSettings(options);
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12, icon: 15 };
+      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12, icon: 13 };
       var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var COMPACT_WIDTH = PILL.inset * 2 + PILL.item * 2;
       var DOT_WIDTH = PILL.height;
