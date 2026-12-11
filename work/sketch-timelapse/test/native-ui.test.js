@@ -199,3 +199,13 @@ test('the divider is a faint hairline in light and dark mode',()=>{
  assert.equal(DIVIDER.width,1);
  for(const dark of [false,true])assert.ok(dividerGrey(dark).alpha<pausedGrey(dark).alpha,'fainter than the dimmed grey');
 });
+test('the pill buttons hover like Sketch\'s toolbar items: a faint circle, black in light mode and white in dark',()=>{
+ const {hoverFill}=fixture().ui;
+ assert.deepEqual({...hoverFill(false)},{white:0,alpha:0.047});assert.deepEqual({...hoverFill(true)},{white:1,alpha:0.047});
+});
+test('the SF Mono count is raised or lowered to share the state label\'s baseline',()=>{
+ const {baselineShift}=fixture().ui;
+ assert.equal(baselineShift({height:16,ascender:12.4},{height:16,ascender:12.4}),0,'same metrics, no shift');
+ const shift=baselineShift({height:16,ascender:12.4},{height:15,ascender:10.8});
+ assert.ok(Math.abs((0+16-12.4)-(shift+15-10.8))<1e-9,'baselines line up');
+});

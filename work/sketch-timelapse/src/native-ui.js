@@ -93,6 +93,9 @@ function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'
 // width is reserved for the wider state ("Recording"), so Pause and Resume never resize the pill and
 // move the button under the pointer; the divider and count follow the state's own text.
 const DIVIDER={gap:4,width:1,height:12};
+// How far to raise a label (bottom-up) so its baseline matches another's: a label's baseline sits its
+// font's ascender below its top edge.
+function baselineShift(reference,other){return (reference.height-reference.ascender)-(other.height-other.ascender);}
 function pillStatusRow({stateWidth,widestState,countWidth}){
  const state=Math.ceil(stateWidth),count=Math.ceil(countWidth),divider=state+DIVIDER.gap;
  return {width:Math.ceil(widestState)+DIVIDER.gap*2+DIVIDER.width+count,state:{x:0,w:state},divider:{x:divider},count:{x:divider+DIVIDER.width+DIVIDER.gap,w:count}};
@@ -190,13 +193,41 @@ function setGlyphColors(glyphs,paused,dark){
  glyphs.core.setBackgroundColor(light);glyphs.halo.setBackgroundColor(light);
  for(const bar of glyphs.bars)bar.setBackgroundColor(greyColor);
 }
-// Toolbar-style icon button (SF Symbols), highlighted on hover like Sketch's own tool buttons.
+// Hover like Sketch's own toolbar items (MSContextualToolbar.Item): a 28 pt circle behind the icon,
+// black at 4.7% in light mode and white at 4.7% in dark mode, shown while the pointer is over it.
+const HOVER={alpha:0.047};
+function hoverFill(dark){return {white:dark?1:0,alpha:HOVER.alpha};}
+// AppKit reports the pointer entering and leaving to an Objective-C object, so register one small
+// class per plugin load. Each tracking area names its button in userInfo.
+let hoverTracker=null;const hoverTargets={};let hoverKeys=0;
+function tracker(){
+ if(hoverTracker)return hoverTracker;
+ const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLPillHover'+Date.now()+Math.floor(Math.random()*1e6),NSObject);
+ const target=event=>{try{return hoverTargets[String(event.trackingArea().userInfo().objectForKey('key'))];}catch(_){return null;}};
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseEntered:'),function(event){const t=target(event);if(t)t(true);});
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseExited:'),function(event){const t=target(event);if(t)t(false);});
+ hoverTracker=d.registerClass().new();return hoverTracker;
+}
 function controlButton(){
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,PILL.item,PILL.item));
- button.setBezelStyle(11);button.setShowsBorderOnlyWhileMouseInside(true);button.setTitle('');button.setImagePosition(1);
+ button.setTitle('');button.setImagePosition(1);
  try{button.setContentTintColor(NSColor.labelColor());}catch(_){}
- return button;
+ try{
+  button.setBordered(false);button.setWantsLayer(true);
+  const hover=CALayer.layer();hover.setFrame(NSMakeRect(0,0,PILL.item,PILL.item));hover.setCornerRadius(PILL.item/2);hover.setHidden(true);
+  button.layer().insertSublayer_atIndex(hover,0);
+  const key='b'+(++hoverKeys);hoverTargets[key]=inside=>{hover.setHidden(!inside||button.isHidden());};
+  // Entered/exited (1), always active even when Sketch isn't frontmost (64), following the button's bounds (512).
+  button.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0,0,0,0),1|64|512,tracker(),{key}));
+  return {button,hover,key};
+ }catch(_){
+  // Without a hover tracker, fall back to AppKit's own hover border.
+  button.setBezelStyle(11);button.setShowsBorderOnlyWhileMouseInside(true);
+  return {button,hover:null,key:null};
+ }
 }
+function setHoverColor(control,dark){if(!control.hover)return;const c=hoverFill(dark);control.hover.setBackgroundColor(NSColor.colorWithWhite_alpha(c.white,c.alpha).CGColor());}
+function releaseHover(control){if(control.key)delete hoverTargets[control.key];}
 function symbol(name,description,{size=PILL.symbol,weight=0.23}={}){
  try{
   const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,description);
@@ -344,15 +375,17 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const container=pillContainer(),box=container.view,content=container.content;
  box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
  // Digits of equal width, so the count ticking up doesn't nudge the width either.
- let font;try{font=NSFont.monospacedDigitSystemFontOfSize_weight(PILL.font,0);}catch(_){}
- if(!font)font=NSFont.systemFontOfSize(PILL.font);
+ // The frame count is set in SF Mono: equal-width digits, so it ticking up doesn't nudge the width.
+ const font=NSFont.systemFontOfSize(PILL.font);
+ let mono;try{mono=NSFont.monospacedSystemFontOfSize_weight(PILL.font,0);}catch(_){}
+ if(!mono)mono=font;
  const label=NSTextField.labelWithString(''),countLabel=NSTextField.labelWithString(''),divider=layerView(DIVIDER.width,DIVIDER.height);
- for(const [field,color] of [[label,NSColor.labelColor()],[countLabel,NSColor.secondaryLabelColor()]]){field.setFont(font);field.setTextColor(color);field.setLineBreakMode(4);}
+ for(const [field,f,color] of [[label,font,NSColor.labelColor()],[countLabel,mono,NSColor.secondaryLabelColor()]]){field.setFont(f);field.setTextColor(color);field.setLineBreakMode(4);}
  const glyphs=recordingGlyphs();
  // A transparent button over the status opens the menu.
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,DOT_WIDTH,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);
- const toggleButton=controlButton(),stopButton=controlButton();
+ const toggleControl=controlButton(),stopControl=controlButton(),toggleButton=toggleControl.button,stopButton=stopControl.button;
  stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
  for(const view of [glyphs.light,glyphs.pause,label,divider,countLabel,button,toggleButton,stopButton])content.addSubview(view);
  let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null,row=null;
@@ -376,7 +409,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   for(const state of ['Paused','Recording']){label.setStringValue(state);label.sizeToFit();widestState=Math.max(widestState,Number(label.frame().size.width));}
   label.setStringValue(parts.state);label.sizeToFit();countLabel.setStringValue(parts.count);countLabel.sizeToFit();
   row=pillStatusRow({stateWidth:Number(label.frame().size.width),widestState,countWidth:Number(countLabel.frame().size.width)});
-  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setDividerColor(divider,dark);setPulse(glyphs,!paused);
+  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setDividerColor(divider,dark);for(const c of [toggleControl,stopControl])setHoverColor(c,dark);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
   toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
@@ -401,12 +434,14 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   for(const view of [label,divider,countLabel])view.setHidden(!layout.label);
   if(layout.label){
    const {x,y,h:lh}=layout.label;
-   label.setFrame(NSMakeRect(x+row.state.x,y,row.state.w,lh));countLabel.setFrame(NSMakeRect(x+row.count.x,y,row.count.w,lh));
+   label.setFrame(NSMakeRect(x+row.state.x,y,row.state.w,lh));
+   // SF Mono has different metrics: shift the count so both labels share a baseline.
+   const ch=Number(countLabel.frame().size.height);countLabel.setFrame(NSMakeRect(x+row.count.x,y+baselineShift({height:lh,ascender:Number(font.ascender())},{height:ch,ascender:Number(mono.ascender())}),row.count.w,ch));
    // Centred on the same line as the dot: the middle of the state's capital letters.
    divider.setFrame(NSMakeRect(x+row.divider.x,layout.glyph.y+g/2-DIVIDER.height/2,DIVIDER.width,DIVIDER.height));
   }
   button.setFrame(NSMakeRect(layout.menu.x,0,layout.menu.w,PILL_HEIGHT));
-  for(const [view,spot] of [[toggleButton,layout.toggle],[stopButton,layout.stop]]){view.setHidden(!spot);if(spot)view.setFrame(NSMakeRect(spot.x,spot.y,PILL.item,PILL.item));}
+  for(const [view,spot,control] of [[toggleButton,layout.toggle,toggleControl],[stopButton,layout.stop,stopControl]]){view.setHidden(!spot);if(!spot&&control.hover)control.hover.setHidden(true);if(spot)view.setFrame(NSMakeRect(spot.x,spot.y,PILL.item,PILL.item));}
   box.setHidden(false);
  }
  return {
@@ -418,14 +453,14 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    // the window's, and the first frame would be drawn in the wrong mode.
    if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs,status.state!=='paused');}
    if(textKey!==key){render();key=textKey;resized=true;}
-   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);setDividerColor(divider,dark);}
+   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);setDividerColor(divider,dark);for(const c of [toggleControl,stopControl])setHoverColor(c,dark);}
    const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
     const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
     items=toolbarItems(window,current);scannedAt=now;width=contentWidth;place(window);
    }else if(resized)place(window);
   },
-  close(){if(closed)return;closed=true;box.removeFromSuperview();}
+  close(){if(closed)return;closed=true;releaseHover(toggleControl);releaseHover(stopControl);box.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitleParts,pillStatusRow,DIVIDER,dividerGrey,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitleParts,pillStatusRow,hoverFill,baselineShift,DIVIDER,dividerGrey,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};

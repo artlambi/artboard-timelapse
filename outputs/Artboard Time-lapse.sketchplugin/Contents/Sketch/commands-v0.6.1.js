@@ -2046,6 +2046,9 @@ var TimeLapse = (() => {
         return { state: status.state === "paused" ? "Paused" : "Recording", count: String(status.count) };
       }
       var DIVIDER = { gap: 4, width: 1, height: 12 };
+      function baselineShift(reference, other) {
+        return reference.height - reference.ascender - (other.height - other.ascender);
+      }
       function pillStatusRow({ stateWidth, widestState, countWidth }) {
         const state = Math.ceil(stateWidth), count = Math.ceil(countWidth), divider = state + DIVIDER.gap;
         return { width: Math.ceil(widestState) + DIVIDER.gap * 2 + DIVIDER.width + count, state: { x: 0, w: state }, divider: { x: divider }, count: { x: divider + DIVIDER.width + DIVIDER.gap, w: count } };
@@ -2182,17 +2185,69 @@ var TimeLapse = (() => {
         glyphs.halo.setBackgroundColor(light);
         for (const bar of glyphs.bars) bar.setBackgroundColor(greyColor);
       }
+      var HOVER = { alpha: 0.047 };
+      function hoverFill(dark) {
+        return { white: dark ? 1 : 0, alpha: HOVER.alpha };
+      }
+      var hoverTracker = null;
+      var hoverTargets = {};
+      var hoverKeys = 0;
+      function tracker() {
+        if (hoverTracker) return hoverTracker;
+        const d = MOClassDescription.allocateDescriptionForClassWithName_superclass("ATLPillHover" + Date.now() + Math.floor(Math.random() * 1e6), NSObject);
+        const target = (event) => {
+          try {
+            return hoverTargets[String(event.trackingArea().userInfo().objectForKey("key"))];
+          } catch (_) {
+            return null;
+          }
+        };
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseEntered:"), function(event) {
+          const t = target(event);
+          if (t) t(true);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseExited:"), function(event) {
+          const t = target(event);
+          if (t) t(false);
+        });
+        hoverTracker = d.registerClass().new();
+        return hoverTracker;
+      }
       function controlButton() {
         const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
-        button2.setBezelStyle(11);
-        button2.setShowsBorderOnlyWhileMouseInside(true);
         button2.setTitle("");
         button2.setImagePosition(1);
         try {
           button2.setContentTintColor(NSColor.labelColor());
         } catch (_) {
         }
-        return button2;
+        try {
+          button2.setBordered(false);
+          button2.setWantsLayer(true);
+          const hover = CALayer.layer();
+          hover.setFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
+          hover.setCornerRadius(PILL.item / 2);
+          hover.setHidden(true);
+          button2.layer().insertSublayer_atIndex(hover, 0);
+          const key = "b" + ++hoverKeys;
+          hoverTargets[key] = (inside) => {
+            hover.setHidden(!inside || button2.isHidden());
+          };
+          button2.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0, 0, 0, 0), 1 | 64 | 512, tracker(), { key }));
+          return { button: button2, hover, key };
+        } catch (_) {
+          button2.setBezelStyle(11);
+          button2.setShowsBorderOnlyWhileMouseInside(true);
+          return { button: button2, hover: null, key: null };
+        }
+      }
+      function setHoverColor(control, dark) {
+        if (!control.hover) return;
+        const c = hoverFill(dark);
+        control.hover.setBackgroundColor(NSColor.colorWithWhite_alpha(c.white, c.alpha).CGColor());
+      }
+      function releaseHover(control) {
+        if (control.key) delete hoverTargets[control.key];
       }
       function symbol(name, description, { size = PILL.symbol, weight = 0.23 } = {}) {
         try {
@@ -2428,15 +2483,16 @@ var TimeLapse = (() => {
         const container = pillContainer(), box = container.view, content = container.content;
         box.setIdentifier("timelapse-indicator");
         box.setAutoresizingMask(1 | 4 | 8);
-        let font;
+        const font = NSFont.systemFontOfSize(PILL.font);
+        let mono;
         try {
-          font = NSFont.monospacedDigitSystemFontOfSize_weight(PILL.font, 0);
+          mono = NSFont.monospacedSystemFontOfSize_weight(PILL.font, 0);
         } catch (_) {
         }
-        if (!font) font = NSFont.systemFontOfSize(PILL.font);
+        if (!mono) mono = font;
         const label2 = NSTextField.labelWithString(""), countLabel = NSTextField.labelWithString(""), divider = layerView(DIVIDER.width, DIVIDER.height);
-        for (const [field, color] of [[label2, NSColor.labelColor()], [countLabel, NSColor.secondaryLabelColor()]]) {
-          field.setFont(font);
+        for (const [field, f, color] of [[label2, font, NSColor.labelColor()], [countLabel, mono, NSColor.secondaryLabelColor()]]) {
+          field.setFont(f);
           field.setTextColor(color);
           field.setLineBreakMode(4);
         }
@@ -2445,7 +2501,7 @@ var TimeLapse = (() => {
         button2.setBordered(false);
         button2.setTitle("");
         button2.setTransparent(true);
-        const toggleButton = controlButton(), stopButton = controlButton();
+        const toggleControl = controlButton(), stopControl = controlButton(), toggleButton = toggleControl.button, stopButton = stopControl.button;
         stopButton.setImage(pillIcon("stop", "Finish", "stop.fill"));
         stopButton.setToolTip("Finish and create the video");
         stopButton.setAccessibilityLabel("Finish and create the video");
@@ -2498,6 +2554,7 @@ var TimeLapse = (() => {
           dark = isDark(box);
           setGlyphColors(glyphs, paused, dark);
           setDividerColor(divider, dark);
+          for (const c of [toggleControl, stopControl]) setHoverColor(c, dark);
           setPulse(glyphs, !paused);
           button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
           toggleButton.setImage(paused ? pillIcon("play", "Resume", "play.fill") : pillIcon("pause", "Pause", "pause.fill"));
@@ -2530,12 +2587,14 @@ var TimeLapse = (() => {
           if (layout.label) {
             const { x, y, h: lh } = layout.label;
             label2.setFrame(NSMakeRect(x + row.state.x, y, row.state.w, lh));
-            countLabel.setFrame(NSMakeRect(x + row.count.x, y, row.count.w, lh));
+            const ch = Number(countLabel.frame().size.height);
+            countLabel.setFrame(NSMakeRect(x + row.count.x, y + baselineShift({ height: lh, ascender: Number(font.ascender()) }, { height: ch, ascender: Number(mono.ascender()) }), row.count.w, ch));
             divider.setFrame(NSMakeRect(x + row.divider.x, layout.glyph.y + g / 2 - DIVIDER.height / 2, DIVIDER.width, DIVIDER.height));
           }
           button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
-          for (const [view, spot2] of [[toggleButton, layout.toggle], [stopButton, layout.stop]]) {
+          for (const [view, spot2, control] of [[toggleButton, layout.toggle, toggleControl], [stopButton, layout.stop, stopControl]]) {
             view.setHidden(!spot2);
+            if (!spot2 && control.hover) control.hover.setHidden(true);
             if (spot2) view.setFrame(NSMakeRect(spot2.x, spot2.y, PILL.item, PILL.item));
           }
           box.setHidden(false);
@@ -2562,6 +2621,7 @@ var TimeLapse = (() => {
               dark = !dark;
               setGlyphColors(glyphs, status.state === "paused", dark);
               setDividerColor(divider, dark);
+              for (const c of [toggleControl, stopControl]) setHoverColor(c, dark);
             }
             const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
             if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
@@ -2575,11 +2635,13 @@ var TimeLapse = (() => {
           close() {
             if (closed) return;
             closed = true;
+            releaseHover(toggleControl);
+            releaseHover(stopControl);
             box.removeFromSuperview();
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitleParts, pillStatusRow, DIVIDER, dividerGrey, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitleParts, pillStatusRow, hoverFill, baselineShift, DIVIDER, dividerGrey, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
     }
   });
 
