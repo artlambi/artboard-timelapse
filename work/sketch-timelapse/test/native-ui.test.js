@@ -189,3 +189,11 @@ test('the pill reserves room for both Recording and Paused, so toggling never mo
  const {pillLabelVariants}=fixture().ui;
  for(const state of ['recording','paused'])assert.deepEqual(Array.from(pillLabelVariants({state,count:118})),['Recording · 118','Paused · 118'],state);
 });
+test('the pill splits its title so the frame count can be dimmed',()=>{
+ const {pillTitleParts,pillTitle}=fixture().ui;
+ for(const state of ['recording','paused']){
+  const status={state,count:118},parts=pillTitleParts(status);
+  assert.equal(parts.state+parts.count,pillTitle(status),'the parts make up the same title');
+  assert.equal(parts.count,' · 118');
+ }
+});

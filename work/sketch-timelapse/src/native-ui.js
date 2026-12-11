@@ -88,9 +88,18 @@ function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LE
  return {mode:'hidden'};
 }
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
-function pillTitle(status){return (status.state==='paused'?'Paused':'Recording')+' · '+status.count;}
+function pillTitleParts(status){return {state:status.state==='paused'?'Paused':'Recording',count:' · '+status.count};}
+function pillTitle(status){const parts=pillTitleParts(status);return parts.state+parts.count;}
 // Every title the pill may show for this frame count. Its width fits the widest, so Pause and Resume
 // don't resize the pill and move the button under the pointer.
+// The state reads at full strength; the frame count is secondary, so it is dimmed. Dynamic NSColors
+// in text resolve when drawn, so both follow light and dark mode.
+function pillAttributedTitle(status,font){
+ const parts=pillTitleParts(status),title=NSMutableAttributedString.alloc().init();
+ for(const [text,color] of [[parts.state,NSColor.labelColor()],[parts.count,NSColor.secondaryLabelColor()]])
+  title.appendAttributedString(NSAttributedString.alloc().initWithString_attributes(text,{NSFont:font,NSColor:color}));
+ return title;
+}
 function pillLabelVariants(status){return ['recording','paused'].map(state=>pillTitle({...status,state}));}
 function menuModel(status){
  const paused=status.state==='paused';
@@ -366,7 +375,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   const paused=status.state==='paused';
   let widest=0;
   for(const title of pillLabelVariants(status)){label.setStringValue(title);label.sizeToFit();widest=Math.max(widest,Number(label.frame().size.width));}
-  label.setStringValue(pillTitle(status));label.sizeToFit();
+  label.setAttributedStringValue(pillAttributedTitle(status,font));label.sizeToFit();
   dark=isDark(box);setGlyphColors(glyphs,paused,dark);setPulse(glyphs,!paused);
   button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
   toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
@@ -412,4 +421,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;box.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillLabelVariants,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillTitleParts,pillLabelVariants,pillWidth,pillLayout,pillGlyph,pausedGrey,pillIconSVG,PILL_ICONS,PILL,LIGHT};

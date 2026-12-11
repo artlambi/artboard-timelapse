@@ -2042,8 +2042,18 @@ var TimeLapse = (() => {
       function frameLabel(count) {
         return count === 1 ? "1 frame" : count + " frames";
       }
+      function pillTitleParts(status) {
+        return { state: status.state === "paused" ? "Paused" : "Recording", count: " \xB7 " + status.count };
+      }
       function pillTitle(status) {
-        return (status.state === "paused" ? "Paused" : "Recording") + " \xB7 " + status.count;
+        const parts = pillTitleParts(status);
+        return parts.state + parts.count;
+      }
+      function pillAttributedTitle(status, font) {
+        const parts = pillTitleParts(status), title = NSMutableAttributedString.alloc().init();
+        for (const [text, color] of [[parts.state, NSColor.labelColor()], [parts.count, NSColor.secondaryLabelColor()]])
+          title.appendAttributedString(NSAttributedString.alloc().initWithString_attributes(text, { NSFont: font, NSColor: color }));
+        return title;
       }
       function pillLabelVariants(status) {
         return ["recording", "paused"].map((state) => pillTitle({ ...status, state }));
@@ -2478,7 +2488,7 @@ var TimeLapse = (() => {
             label2.sizeToFit();
             widest = Math.max(widest, Number(label2.frame().size.width));
           }
-          label2.setStringValue(pillTitle(status));
+          label2.setAttributedStringValue(pillAttributedTitle(status, font));
           label2.sizeToFit();
           dark = isDark(box);
           setGlyphColors(glyphs, paused, dark);
@@ -2557,7 +2567,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillLabelVariants, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillTitleParts, pillLabelVariants, pillWidth, pillLayout, pillGlyph, pausedGrey, pillIconSVG, PILL_ICONS, PILL, LIGHT };
     }
   });
 
