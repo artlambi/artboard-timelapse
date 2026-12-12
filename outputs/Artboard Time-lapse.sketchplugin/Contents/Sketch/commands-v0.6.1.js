@@ -2715,6 +2715,8 @@ var TimeLapse = (() => {
         const views = { toggle: toggleButton, stop: stopButton, count };
         function tooltipView() {
           let box = null, title = null, detail = null, target = null, timer, lastHidden = -Infinity;
+          const tipPanel = overlayPanel({ margin: TOOLTIP.margin + 16, passThrough: true });
+          tipPanel.hide();
           const font = NSFont.systemFontOfSize(TOOLTIP.font);
           function label2(color) {
             const field = NSTextField.labelWithString("");
@@ -2727,8 +2729,8 @@ var TimeLapse = (() => {
               timers.clearTimeout(timer);
               timer = void 0;
             }
-            if (box && !box.view.isHidden()) {
-              box.view.setHidden(true);
+            if (tipPanel.isShown()) {
+              tipPanel.hide();
               lastHidden = Date.now();
             }
           }
@@ -2744,11 +2746,10 @@ var TimeLapse = (() => {
               detail = label2(NSColor.secondaryLabelColor());
               box.content.addSubview(title);
               box.content.addSubview(detail);
+              tipPanel.root.addSubview(box.view);
             }
-            if (!box.view.superview() || !window.isEqual(box.view.window())) {
-              box.view.removeFromSuperview();
-              window.contentView().addSubview_positioned_relativeTo(box.view, 1, null);
-            }
+            tipPanel.attach(window);
+            tipPanel.match(window);
             title.setStringValue(text.title);
             detail.setStringValue(text.detail);
             title.sizeToFit();
@@ -2762,12 +2763,12 @@ var TimeLapse = (() => {
               windowWidth: Number(content.frame().size.width)
             });
             const h = TOOLTIP.height, y = Number(under.origin.y) - TOOLTIP.below - h, fh = Number(title.frame().size.height), ty = Math.round((h - fh) / 2);
-            box.view.setFrame(NSMakeRect(layout.x, y, layout.width, h));
+            tipPanel.place(window, NSMakeRect(layout.x, y, layout.width, h));
+            box.view.setFrame(NSMakeRect(tipPanel.margin, tipPanel.margin, layout.width, h));
             box.style(layout.width, isDark(holder));
             title.setFrame(NSMakeRect(layout.title.x - pad, ty, layout.title.w + pad * 2, fh));
             detail.setHidden(!layout.detail);
             if (layout.detail) detail.setFrame(NSMakeRect(layout.detail.x - pad, ty, layout.detail.w + pad * 2, fh));
-            box.view.setHidden(false);
           }
           return {
             // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -2793,11 +2794,11 @@ var TimeLapse = (() => {
               show();
             },
             refresh() {
-              if (box && !box.view.isHidden()) show();
+              if (tipPanel.isShown()) show();
             },
             close() {
               hide();
-              if (box) box.view.removeFromSuperview();
+              tipPanel.close();
             }
           };
         }

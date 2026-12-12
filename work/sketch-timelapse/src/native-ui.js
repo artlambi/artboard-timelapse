@@ -523,26 +523,28 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const views={toggle:toggleButton,stop:stopButton,count};
  function tooltipView(){
   // The tooltip needs no pointer events, so the pointer passes through it; its panel has room for the shadow.
-  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;
+  // Like Sketch's, the tooltip is its own child window: glass that can't see into the document window
+  // frosts what is behind it on screen, which is Sketch's look. The pointer passes through it, and the
+  // margin leaves room for the soft shadow.
+  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;const tipPanel=overlayPanel({margin:TOOLTIP.margin+16,passThrough:true});tipPanel.hide();
   const font=NSFont.systemFontOfSize(TOOLTIP.font);
   function label(color){const field=NSTextField.labelWithString('');field.setFont(font);field.setTextColor(color);return field;}
-  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(box&&!box.view.isHidden()){box.view.setHidden(true);lastHidden=Date.now();}}
+  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(tipPanel.isShown()){tipPanel.hide();lastHidden=Date.now();}}
   function show(){
    timer=undefined;
    const view=views[target],window=parentWindow;
    if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
    const text=tooltipText(target,status);if(!text)return;
-   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
-   if(!box.view.superview()||!window.isEqual(box.view.window())){box.view.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box.view,1,null);}
+   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);tipPanel.root.addSubview(box.view);}
+   tipPanel.attach(window);tipPanel.match(window);
    title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
    const pad=INDICATOR.fieldPad,content=window.contentView(),at=rectInContent(view,window),under=rectInContent(holder,window);if(!at||!under)return;
    const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
     centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
    const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
-   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.style(layout.width,isDark(holder));
+   tipPanel.place(window,NSMakeRect(layout.x,y,layout.width,h));box.view.setFrame(NSMakeRect(tipPanel.margin,tipPanel.margin,layout.width,h));box.style(layout.width,isDark(holder));
    title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
    detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
-   box.view.setHidden(false);
   }
   return {
    // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -554,8 +556,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    dismiss(){hide();target=null;},
    // Shows a tooltip now, without waiting for the pointer: for rendering checks.
    preview(name){hide();target=name;show();},
-   refresh(){if(box&&!box.view.isHidden())show();},
-   close(){hide();if(box)box.view.removeFromSuperview();}
+   refresh(){if(tipPanel.isShown())show();},
+   close(){hide();tipPanel.close();}
   };
  }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
