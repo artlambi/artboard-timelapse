@@ -2046,7 +2046,7 @@ var TimeLapse = (() => {
       }
       var TOOLTIP = { height: 25, shadow: { opacity: 0.16, radius: 6, y: -2 }, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
       function tooltipTones(dark) {
-        return dark ? { fill: { white: 0.2, alpha: 1 }, edge: { white: 1, alpha: 0.14 } } : { fill: { white: 233 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.3 } };
+        return dark ? { fill: { white: 52 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { fill: { white: 233 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.3 }, highlight: { white: 1, alpha: 0 } };
       }
       function videoLength(count, fps = 10) {
         const seconds = count / fps;
@@ -2545,10 +2545,16 @@ var TimeLapse = (() => {
         layer.setShadowOpacity(sh.opacity);
         layer.setShadowRadius(sh.radius);
         layer.setShadowOffset(NSMakeSize(0, sh.y));
+        const inner = CALayer.layer(), r = h / 2 - 0.5;
+        inner.setBorderWidth(0.5);
+        inner.setCornerRadius(r);
+        layer.addSublayer(inner);
         return { view, content: view, style(width, dark) {
           const tones = tooltipTones(dark);
           layer.setBackgroundColor(grey(tones.fill).CGColor());
           layer.setBorderColor(grey(tones.edge).CGColor());
+          inner.setFrame(NSMakeRect(0.5, 0.5, width - 1, h - 1));
+          inner.setBorderColor(grey(tones.highlight).CGColor());
           try {
             layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0, 0, width, h), h / 2, h / 2).CGPath());
           } catch (_) {

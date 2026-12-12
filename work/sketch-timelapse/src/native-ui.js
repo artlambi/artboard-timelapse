@@ -96,9 +96,11 @@ function countText(status){return String(status.count)+'f';}
 // falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
 const TOOLTIP={height:25,shadow:{opacity:0.16,radius:6,y:-2},pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
 // How long the video will run: recordings are 10 frames a second.
-// Fill and hairline per appearance. Light is measured from Sketch; dark is an estimate.
+// Fill, outer hairline and inner highlight per appearance, measured from Sketch in both modes: light is
+// #E9E9E9 with a dark hairline; dark is #343434 with a dark hairline and a faint light line inside it.
 function tooltipTones(dark){
- return dark?{fill:{white:0.2,alpha:1},edge:{white:1,alpha:0.14}}:{fill:{white:233/255,alpha:1},edge:{white:0,alpha:0.3}};
+ return dark?{fill:{white:52/255,alpha:1},edge:{white:0,alpha:0.85},highlight:{white:1,alpha:0.07}}
+  :{fill:{white:233/255,alpha:1},edge:{white:0,alpha:0.3},highlight:{white:1,alpha:0}};
 }
 function videoLength(count,fps=10){
  const seconds=count/fps;
@@ -420,8 +422,11 @@ function tooltipBox(){
  const h=TOOLTIP.height,view=layerView(60,h),layer=view.layer(),sh=TOOLTIP.shadow;
  layer.setMasksToBounds(false);layer.setCornerRadius(h/2);layer.setBorderWidth(0.5);
  layer.setShadowColor(NSColor.blackColor().CGColor());layer.setShadowOpacity(sh.opacity);layer.setShadowRadius(sh.radius);layer.setShadowOffset(NSMakeSize(0,sh.y));
+ // The inner highlight: a second hairline just inside the edge.
+ const inner=CALayer.layer(),r=h/2-0.5;inner.setBorderWidth(0.5);inner.setCornerRadius(r);layer.addSublayer(inner);
  return {view,content:view,style(width,dark){
   const tones=tooltipTones(dark);layer.setBackgroundColor(grey(tones.fill).CGColor());layer.setBorderColor(grey(tones.edge).CGColor());
+  inner.setFrame(NSMakeRect(0.5,0.5,width-1,h-1));inner.setBorderColor(grey(tones.highlight).CGColor());
   try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0,0,width,h),h/2,h/2).CGPath());}catch(_){}
  }};
 }
