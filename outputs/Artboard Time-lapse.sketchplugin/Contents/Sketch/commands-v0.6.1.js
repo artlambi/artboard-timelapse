@@ -1472,6 +1472,11 @@ var TimeLapse = (() => {
       function recordings(settings) {
         return settings.sessionVariable(KEY) || {};
       }
+      var LEGACY = { key: "recorder", queue: "requests" };
+      function legacy(settings) {
+        const status = settings.sessionVariable(LEGACY.key);
+        return live(status) && status.token ? { ...status, legacy: true } : null;
+      }
       function setStatus(settings, token, status) {
         settings.setSessionVariable(KEY, { ...recordings(settings), [token]: status });
       }
@@ -1479,12 +1484,18 @@ var TimeLapse = (() => {
         const all = Object.values(recordings(settings)).filter((s) => s && s.documentId === documentId);
         return all.find(live) || all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
       }
+      function latestEnded(settings) {
+        return Object.values(recordings(settings)).filter((s) => s && ["suspended", "error"].includes(s.state) && s.folder).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
+      }
       function liveFor(settings, documentId) {
         const status = recordingFor(settings, documentId);
-        return live(status) ? status : null;
+        if (live(status)) return status;
+        const old = legacy(settings);
+        return old && old.documentId === documentId ? old : null;
       }
       function liveRecordings(settings) {
-        return Object.values(recordings(settings)).filter(live);
+        const old = legacy(settings);
+        return [...Object.values(recordings(settings)).filter(live), ...old ? [old] : []];
       }
       function claim(settings, token, documentId) {
         if (liveFor(settings, documentId)) throw Error("This document is already recording. Pause or finish it from its indicator first.");
@@ -1495,6 +1506,12 @@ var TimeLapse = (() => {
         settings.setSessionVariable(QUEUE, { ...queues, [token]: [] });
       }
       function enqueue(settings, token, action, target) {
+        const old = legacy(settings);
+        if (old && old.token === token) {
+          const list = settings.sessionVariable(LEGACY.queue) || [];
+          settings.setSessionVariable(LEGACY.queue, [...list, { token, action, ...target ? { target } : {} }]);
+          return;
+        }
         const status = recordings(settings)[token];
         if (!live(status)) throw Error("No active recording. Use Export Saved Session for previous frames.");
         const queues = settings.sessionVariable(QUEUE) || {}, requests = (queues[token] || []).slice();
@@ -1504,7 +1521,7 @@ var TimeLapse = (() => {
         settings.setSessionVariable(QUEUE, { ...queues, [token]: requests });
       }
       function drain(settings, token) {
-        if (!recordings(settings)[token]) return [];
+        if (!live(recordings(settings)[token])) return [];
         const queues = settings.sessionVariable(QUEUE) || {}, requests = queues[token] || [];
         if (!requests.length) return [];
         settings.setSessionVariable(QUEUE, { ...queues, [token]: [] });
@@ -1513,7 +1530,7 @@ var TimeLapse = (() => {
       function pending(settings) {
         return Object.values(settings.sessionVariable(QUEUE) || {}).reduce((n, list) => n + (list ? list.length : 0), 0);
       }
-      module.exports = { claim, enqueue, drain, setStatus, recordings, recordingFor, liveFor, liveRecordings, pending, live, KEY, QUEUE, TERMINAL };
+      module.exports = { claim, enqueue, drain, setStatus, recordings, recordingFor, liveFor, liveRecordings, latestEnded, pending, live, KEY, QUEUE, TERMINAL };
     }
   });
 
@@ -3049,7 +3066,7 @@ var TimeLapse = (() => {
       var { tidyLegacyNames } = require_tidy();
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
-      var { claim, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings } = require_control();
+      var { claim, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings, latestEnded } = require_control();
       var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
       var ui = require_native_ui();
@@ -3256,8 +3273,9 @@ var TimeLapse = (() => {
           if (!doc) throw Error("Open the recorded document first.");
           if (recordingIn(doc)) throw Error(ALREADY);
           validateSavedTarget(doc, session);
-          token = id();
-          claim(settings, token, doc.id);
+          const claimed = id();
+          claim(settings, claimed, doc.id);
+          token = claimed;
           bindDocument(session, doc.id, ensureDocumentKey(doc, session.manifest.documentKey));
           rememberSession(settings, session, doc.path);
           settings.setSettingForKey("lastSession", session.folder);
@@ -3563,10 +3581,11 @@ var TimeLapse = (() => {
           }
           return;
         }
-        const active = doc && recordingFor(settings, doc.id);
+        const active = doc && recordingFor(settings, doc.id) || latestEnded(settings);
         try {
           if (doc && recoverMoved(doc, null, { finishing: true })) return;
           const session = doc && savedFor(doc);
+          if (session && liveRecordings(settings).length && !ui.confirmFinish({ name: session.manifest.name, count: session.manifest.frames.length })) return;
           if (session) {
             setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
             settings.setSessionVariable(seenKey(doc), true);

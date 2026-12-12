@@ -4,7 +4,7 @@ const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{find
 const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
-const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings}=require('./control');
+const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2';
@@ -110,7 +110,7 @@ function launch(session,restore=false){
  try{
   const doc=getDocument(session.manifest.documentId);if(!doc)throw Error('Open the recorded document first.');
   if(recordingIn(doc))throw Error(ALREADY);
-  validateSavedTarget(doc,session);token=id();claim(settings,token,doc.id);bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
+  validateSavedTarget(doc,session);const claimed=id();claim(settings,claimed,doc.id);token=claimed;bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
   rememberSession(settings,session,doc.path);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
   const lastChangeAt=()=>{const changes=settings.sessionVariable(CHANGED)||{};return changes[session.manifest.documentId]||0;};
   fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,capture:target=>adapter.capture(target,frameFormat(session.manifest)),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
@@ -266,10 +266,15 @@ function toggle(){
 function finish(){
  const doc=sketch.getSelectedDocument(),running=recordingIn(doc);
  if(running){try{enqueue(settings,running.token,'finish');}catch(e){report(e);}return;}
- const active=doc&&recordingFor(settings,doc.id);
+ // Otherwise the front document's own recording; failing that, the last recording that ended when
+ // its document closed, which can still be finished from anywhere.
+ const active=doc&&recordingFor(settings,doc.id)||latestEnded(settings);
  try{
   if(doc&&recoverMoved(doc,null,{finishing:true}))return;
   const session=doc&&savedFor(doc);
+  // Another document is recording: Finish may have been meant for it, so ask before ending this
+  // document's saved recording for good.
+  if(session&&liveRecordings(settings).length&&!ui.confirmFinish({name:session.manifest.name,count:session.manifest.frames.length}))return;
   if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return;}
   if(active&&active.folder){exportFolder(active.folder,{finishing:true});return;}
   throw Error('No recording for this document. Use Export Saved Session to choose one.');

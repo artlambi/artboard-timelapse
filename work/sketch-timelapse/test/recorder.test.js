@@ -95,3 +95,14 @@ test('two documents record side by side, each with its own requests',()=>{
  // Starting again in the same document replaces its ended recording; the other is untouched.
  claim(settings,'a2','doc-a');assert.deepEqual(Object.keys(values.recordingsV2).sort(),['a2','b']);
 });
+
+test('an ended recording ignores leftover requests, and a recording from an earlier build still holds its document',()=>{
+ const values={};const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v};
+ claim(settings,'a','doc-a');enqueue(settings,'a','toggle');
+ setStatus(settings,'a',{token:'a',state:'suspended',documentId:'doc-a'});
+ assert.deepEqual(drain(settings,'a'),[],'stale requests are not run');
+ values.recorder={token:'old',state:'paused',documentId:'doc-b'};
+ assert.equal(liveFor(settings,'doc-b').token,'old');
+ assert.throws(()=>claim(settings,'new','doc-b'),/already recording/);
+ enqueue(settings,'old','finish');assert.deepEqual(values.requests,[{token:'old',action:'finish'}],'the old build reads its own queue');
+});
