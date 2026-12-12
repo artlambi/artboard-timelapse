@@ -2044,11 +2044,7 @@ var TimeLapse = (() => {
       function countText(status) {
         return String(status.count) + "f";
       }
-      var TOOLTIP = { height: 25, shadow: { opacity: 0.16, radius: 6, y: -2 }, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
-      var TOOLTIP_MATERIAL = 6;
-      function tooltipTones(dark) {
-        return dark ? { tint: { white: 1, alpha: 0.04 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { tint: { white: 1, alpha: 0.32 }, edge: { white: 0, alpha: 0.28 }, highlight: { white: 1, alpha: 0 } };
-      }
+      var TOOLTIP = { height: 25, shadows: [{ opacity: 0.2, radius: 0.5, y: 0 }, { opacity: 0.22, radius: 15, y: -5 }], room: 40, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
       function videoLength(count, fps = 10) {
         const seconds = count / fps;
         if (seconds < 10) return Math.round(seconds * 10) / 10 + " s";
@@ -2534,45 +2530,56 @@ var TimeLapse = (() => {
         return title;
       }
       function tooltipBox() {
-        const h = TOOLTIP.height, view = layerView(60, h), layer = view.layer(), sh = TOOLTIP.shadow;
-        layer.setMasksToBounds(false);
-        layer.setShadowColor(NSColor.blackColor().CGColor());
-        layer.setShadowOpacity(sh.opacity);
-        layer.setShadowRadius(sh.radius);
-        layer.setShadowOffset(NSMakeSize(0, sh.y));
-        let blur = null;
-        try {
-          blur = NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
-          blur.setMaterial(TOOLTIP_MATERIAL);
-          blur.setBlendingMode(0);
-          blur.setState(1);
-          blur.setWantsLayer(true);
-          blur.layer().setCornerRadius(h / 2);
-          blur.layer().setMasksToBounds(true);
-          view.addSubview(blur);
-        } catch (_) {
-          blur = null;
+        const h = TOOLTIP.height, r = h / 2, view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        view.setWantsLayer(true);
+        view.layer().setMasksToBounds(false);
+        const shade = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        shade.setWantsLayer(true);
+        shade.layer().setMasksToBounds(false);
+        view.addSubview(shade);
+        const shadows = TOOLTIP.shadows.map((sh) => {
+          const l = CALayer.layer();
+          l.setShadowColor(NSColor.blackColor().CGColor());
+          l.setShadowOpacity(sh.opacity);
+          l.setShadowOffset(NSMakeSize(0, sh.y));
+          l.setShadowRadius(sh.radius);
+          shade.layer().addSublayer(l);
+          return l;
+        });
+        const mask = CAShapeLayer.layer();
+        mask.setFillRule("even-odd");
+        shade.layer().setMask(mask);
+        const pill = pillContainer({ width: 60, height: h, radius: r });
+        view.addSubview(pill.view);
+        if (!pill.glass) {
+          shade.setHidden(true);
         }
-        const skin = layerView(60, h), top = skin.layer();
-        top.setCornerRadius(h / 2);
-        top.setBorderWidth(0.5);
-        view.addSubview(skin);
-        const inner = CALayer.layer();
-        inner.setBorderWidth(0.5);
-        inner.setCornerRadius(h / 2 - 0.5);
-        top.addSublayer(inner);
-        return { view, content: view, style(width, dark) {
-          const tones = tooltipTones(dark), rect = NSMakeRect(0, 0, width, h);
-          if (blur) blur.setFrame(rect);
-          skin.setFrame(rect);
-          top.setBackgroundColor((blur ? grey(tones.tint) : grey({ white: dark ? 52 / 255 : 233 / 255, alpha: 1 })).CGColor());
-          top.setBorderColor(grey(tones.edge).CGColor());
-          inner.setFrame(NSMakeRect(0.5, 0.5, width - 1, h - 1));
-          inner.setBorderColor(grey(tones.highlight).CGColor());
-          try {
-            layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect, h / 2, h / 2).CGPath());
-          } catch (_) {
+        const edge = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        edge.setWantsLayer(true);
+        edge.layer().setCornerRadius(r);
+        view.addSubview(edge);
+        return { view, content: pill.content, style(width, dark) {
+          const rect = NSMakeRect(0, 0, width, h), room = TOOLTIP.room;
+          for (const v of [shade, pill.view, edge]) v.setFrame(rect);
+          pill.content.setFrame(rect);
+          const path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect, r, r);
+          for (const l of shadows) {
+            l.setFrame(rect);
+            try {
+              l.setShadowPath(path.CGPath());
+            } catch (_) {
+            }
           }
+          const around = NSBezierPath.bezierPathWithRect(NSMakeRect(-room, -room, width + room * 2, h + room * 2));
+          around.appendBezierPath(path);
+          mask.setFrame(rect);
+          try {
+            mask.setPath(around.CGPath());
+          } catch (_) {
+            shade.layer().setMask(null);
+          }
+          edge.layer().setBorderWidth(dark ? 0.5 : 0);
+          edge.layer().setBorderColor(NSColor.quaternaryLabelColor().CGColor());
         } };
       }
       function overlayPanel({ margin = 0, passThrough = false } = {}) {
@@ -2708,8 +2715,6 @@ var TimeLapse = (() => {
         const views = { toggle: toggleButton, stop: stopButton, count };
         function tooltipView() {
           let box = null, title = null, detail = null, target = null, timer, lastHidden = -Infinity;
-          const tipPanel = overlayPanel({ margin: 12, passThrough: true });
-          tipPanel.hide();
           const font = NSFont.systemFontOfSize(TOOLTIP.font);
           function label2(color) {
             const field = NSTextField.labelWithString("");
@@ -2722,8 +2727,8 @@ var TimeLapse = (() => {
               timers.clearTimeout(timer);
               timer = void 0;
             }
-            if (tipPanel.isShown()) {
-              tipPanel.hide();
+            if (box && !box.view.isHidden()) {
+              box.view.setHidden(true);
               lastHidden = Date.now();
             }
           }
@@ -2739,10 +2744,11 @@ var TimeLapse = (() => {
               detail = label2(NSColor.secondaryLabelColor());
               box.content.addSubview(title);
               box.content.addSubview(detail);
-              tipPanel.root.addSubview(box.view);
             }
-            tipPanel.attach(window);
-            tipPanel.match(window);
+            if (!box.view.superview() || !window.isEqual(box.view.window())) {
+              box.view.removeFromSuperview();
+              window.contentView().addSubview_positioned_relativeTo(box.view, 1, null);
+            }
             title.setStringValue(text.title);
             detail.setStringValue(text.detail);
             title.sizeToFit();
@@ -2756,12 +2762,12 @@ var TimeLapse = (() => {
               windowWidth: Number(content.frame().size.width)
             });
             const h = TOOLTIP.height, y = Number(under.origin.y) - TOOLTIP.below - h, fh = Number(title.frame().size.height), ty = Math.round((h - fh) / 2);
-            tipPanel.place(window, NSMakeRect(layout.x, y, layout.width, h));
-            box.view.setFrame(NSMakeRect(tipPanel.margin, tipPanel.margin, layout.width, h));
+            box.view.setFrame(NSMakeRect(layout.x, y, layout.width, h));
             box.style(layout.width, isDark(holder));
             title.setFrame(NSMakeRect(layout.title.x - pad, ty, layout.title.w + pad * 2, fh));
             detail.setHidden(!layout.detail);
             if (layout.detail) detail.setFrame(NSMakeRect(layout.detail.x - pad, ty, layout.detail.w + pad * 2, fh));
+            box.view.setHidden(false);
           }
           return {
             // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -2787,11 +2793,11 @@ var TimeLapse = (() => {
               show();
             },
             refresh() {
-              if (tipPanel.isShown()) show();
+              if (box && !box.view.isHidden()) show();
             },
             close() {
               hide();
-              tipPanel.close();
+              if (box) box.view.removeFromSuperview();
             }
           };
         }
@@ -2958,7 +2964,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipTones, tooltipText, tooltipLayout, videoLength };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 

@@ -95,18 +95,13 @@ function countText(status){return String(status.count)+'f';}
 // Sketch 2026.4: not liquid glass but a blurred material that lets colours through, lightened (on a flat
 // grey it reads #E9E9E9 in light mode and #343434 in dark), with hairline edges and a soft shadow that
 // falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
-const TOOLTIP={height:25,shadow:{opacity:0.16,radius:6,y:-2},pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
+const TOOLTIP={height:25,shadows:[{opacity:0.2,radius:0.5,y:0},{opacity:0.22,radius:15,y:-5}],room:40,pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
 // How long the video will run: recordings are 10 frames a second.
 // Per appearance: the white laid over the blur to lighten it to Sketch's tint, the outer hairline, and
 // the faint light line inside it (dark mode only). Fitted on screen over the colours found behind Sketch's
 // own tooltip (orange, teal, grey): of the system materials and glass, the popover material with this
 // white comes closest (orange #F28B51 -> #F3D3B6 vs Sketch's #FBDCB0, teal #24B298 -> #A8E6D8 vs
 // #ADEFD1, grey #D6D6D6 -> #E9E9E9 vs #E5E5E5; dark grey #121212 -> #272727 as in Sketch).
-const TOOLTIP_MATERIAL=6;
-function tooltipTones(dark){
- return dark?{tint:{white:1,alpha:0.04},edge:{white:0,alpha:0.85},highlight:{white:1,alpha:0.07}}
-  :{tint:{white:1,alpha:0.32},edge:{white:0,alpha:0.28},highlight:{white:1,alpha:0}};
-}
 function videoLength(count,fps=10){
  const seconds=count/fps;
  if(seconds<10)return (Math.round(seconds*10)/10)+' s';
@@ -423,25 +418,30 @@ function countString(text,font,color){
 // The tooltip's capsule: a blur of what's behind it in the window (the canvas, mostly), lightened by a
 // white tint, with the hairlines on top. Its shadow follows the capsule's outline only, so the text
 // doesn't cast one.
+// Sketch's own tooltip, as built in its MSQuickTooltipViewController: regular liquid glass in a pill,
+// two shadows kept outside the pill (a sharp 0.5 pt edge and a soft drop), and in dark mode a 0.5 pt
+// quaternary-label border. The shadows are masked off the inside so they don't dim the glass.
 function tooltipBox(){
- const h=TOOLTIP.height,view=layerView(60,h),layer=view.layer(),sh=TOOLTIP.shadow;
- layer.setMasksToBounds(false);
- layer.setShadowColor(NSColor.blackColor().CGColor());layer.setShadowOpacity(sh.opacity);layer.setShadowRadius(sh.radius);layer.setShadowOffset(NSMakeSize(0,sh.y));
- let blur=null;
- try{
-  blur=NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0,0,60,h));blur.setMaterial(TOOLTIP_MATERIAL);blur.setBlendingMode(0);blur.setState(1);
-  blur.setWantsLayer(true);blur.layer().setCornerRadius(h/2);blur.layer().setMasksToBounds(true);view.addSubview(blur);
- }catch(_){blur=null;}
- // Tint and edges in one plain view above the blur; the inner highlight is a second hairline just inside.
- const skin=layerView(60,h),top=skin.layer();top.setCornerRadius(h/2);top.setBorderWidth(0.5);view.addSubview(skin);
- const inner=CALayer.layer();inner.setBorderWidth(0.5);inner.setCornerRadius(h/2-0.5);top.addSublayer(inner);
- return {view,content:view,style(width,dark){
-  const tones=tooltipTones(dark),rect=NSMakeRect(0,0,width,h);
-  if(blur)blur.setFrame(rect);skin.setFrame(rect);
-  // Without the blur, fall back to an opaque fill of the same lightness.
-  top.setBackgroundColor((blur?grey(tones.tint):grey({white:dark?52/255:233/255,alpha:1})).CGColor());top.setBorderColor(grey(tones.edge).CGColor());
-  inner.setFrame(NSMakeRect(0.5,0.5,width-1,h-1));inner.setBorderColor(grey(tones.highlight).CGColor());
-  try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect,h/2,h/2).CGPath());}catch(_){}
+ const h=TOOLTIP.height,r=h/2,view=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));
+ view.setWantsLayer(true);view.layer().setMasksToBounds(false);
+ const shade=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));shade.setWantsLayer(true);shade.layer().setMasksToBounds(false);view.addSubview(shade);
+ const shadows=TOOLTIP.shadows.map(sh=>{
+  const l=CALayer.layer();l.setShadowColor(NSColor.blackColor().CGColor());l.setShadowOpacity(sh.opacity);
+  l.setShadowOffset(NSMakeSize(0,sh.y));l.setShadowRadius(sh.radius);shade.layer().addSublayer(l);return l;
+ });
+ const mask=CAShapeLayer.layer();mask.setFillRule('even-odd');shade.layer().setMask(mask);
+ const pill=pillContainer({width:60,height:h,radius:r});view.addSubview(pill.view);
+ if(!pill.glass){shade.setHidden(true);}
+ const edge=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));edge.setWantsLayer(true);edge.layer().setCornerRadius(r);view.addSubview(edge);
+ return {view,content:pill.content,style(width,dark){
+  const rect=NSMakeRect(0,0,width,h),room=TOOLTIP.room;
+  for(const v of [shade,pill.view,edge])v.setFrame(rect);pill.content.setFrame(rect);
+  const path=NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect,r,r);
+  for(const l of shadows){l.setFrame(rect);try{l.setShadowPath(path.CGPath());}catch(_){}}
+  // Everything around the pill, and nothing inside it.
+  const around=NSBezierPath.bezierPathWithRect(NSMakeRect(-room,-room,width+room*2,h+room*2));around.appendBezierPath(path);
+  mask.setFrame(rect);try{mask.setPath(around.CGPath());}catch(_){shade.layer().setMask(null);}
+  edge.layer().setBorderWidth(dark?0.5:0);edge.layer().setBorderColor(NSColor.quaternaryLabelColor().CGColor());
  }};
 }
 // Small borderless panels attached to the document window. Sketch darkens the top of the canvas while
@@ -523,25 +523,26 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const views={toggle:toggleButton,stop:stopButton,count};
  function tooltipView(){
   // The tooltip needs no pointer events, so the pointer passes through it; its panel has room for the shadow.
-  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;const tipPanel=overlayPanel({margin:12,passThrough:true});tipPanel.hide();
+  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;
   const font=NSFont.systemFontOfSize(TOOLTIP.font);
   function label(color){const field=NSTextField.labelWithString('');field.setFont(font);field.setTextColor(color);return field;}
-  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(tipPanel.isShown()){tipPanel.hide();lastHidden=Date.now();}}
+  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(box&&!box.view.isHidden()){box.view.setHidden(true);lastHidden=Date.now();}}
   function show(){
    timer=undefined;
    const view=views[target],window=parentWindow;
    if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
    const text=tooltipText(target,status);if(!text)return;
-   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);tipPanel.root.addSubview(box.view);}
-   tipPanel.attach(window);tipPanel.match(window);
+   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
+   if(!box.view.superview()||!window.isEqual(box.view.window())){box.view.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box.view,1,null);}
    title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
    const pad=INDICATOR.fieldPad,content=window.contentView(),at=rectInContent(view,window),under=rectInContent(holder,window);if(!at||!under)return;
    const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
     centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
    const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
-   tipPanel.place(window,NSMakeRect(layout.x,y,layout.width,h));box.view.setFrame(NSMakeRect(tipPanel.margin,tipPanel.margin,layout.width,h));box.style(layout.width,isDark(holder));
+   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.style(layout.width,isDark(holder));
    title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
    detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
+   box.view.setHidden(false);
   }
   return {
    // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -553,8 +554,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    dismiss(){hide();target=null;},
    // Shows a tooltip now, without waiting for the pointer: for rendering checks.
    preview(name){hide();target=name;show();},
-   refresh(){if(tipPanel.isShown())show();},
-   close(){hide();tipPanel.close();}
+   refresh(){if(box&&!box.view.isHidden())show();},
+   close(){hide();if(box)box.view.removeFromSuperview();}
   };
  }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
@@ -646,4 +647,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipTones,tooltipText,tooltipLayout,videoLength};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
