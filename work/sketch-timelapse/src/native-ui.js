@@ -60,10 +60,10 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // Glass geometry matches Sketch 2026.4's toolbar: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, groups 8 pt apart. The rest follows the user's Sketch mockup.
 const PILL={top:8,height:36,radius:18,symbol:12};
-const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
-// The light's pulse: the dot beats slightly while a soft halo grows from its edge and fades, once per
-// period (after LottieFiles' "Dot recording light red"). Still while paused and with Reduce Motion.
-const LIGHT={period:1.6,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
+const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,ring:24,ringWidth:2,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
+// The light breathes: while recording, the red dot slowly dims to half and comes back, a calm 2.5 s
+// cycle eased at both ends rather than a blink. Still while paused and with Reduce Motion.
+const LIGHT={breathe:{from:1,to:0.5,half:1.25}};
 // Narrower fallbacks: the light and a capsule with just Pause and Stop, then the light alone.
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
@@ -173,17 +173,19 @@ function pillContainer({width=INDICATOR.light,height=PILL_HEIGHT,radius=PILL.rad
  return {view:box,content:box.contentView(),glass:false};
 }
 function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
-// The light, 36 pt square: a 10 pt red dot that beats while a halo ripples out from it. Pause bars
-// stand in for the dot when the light is shown alone and paused.
+// The light, 36 pt square, from the user's mockup: a 10 pt dot inside a 24 pt ring with a 2 pt stroke
+// (centred on the 24 pt circle, so drawn as a 26 pt layer with a 2 pt border). Pause bars stand in for
+// the dot when the light is shown alone and paused.
 function recordingLight(){
  const i=INDICATOR,box=i.light,view=layerView(box,box);view.layer().setMasksToBounds(false);
  // Plain sublayers scale about their centre (a view's own layer scales from its corner).
  const dot=()=>{const layer=CALayer.layer();layer.setFrame(NSMakeRect((box-i.dot)/2,(box-i.dot)/2,i.dot,i.dot));layer.setCornerRadius(i.dot/2);return layer;};
- const halo=dot(),core=dot();halo.setOpacity(0);
+ const core=dot(),outer=i.ring+i.ringWidth,ring=CALayer.layer();
+ ring.setFrame(NSMakeRect((box-outer)/2,(box-outer)/2,outer,outer));ring.setCornerRadius(outer/2);ring.setBorderWidth(i.ringWidth);
  const pause=CALayer.layer(),bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,10));bar.setCornerRadius(1);pause.addSublayer(bar);return bar;});
  pause.setFrame(NSMakeRect((box-8)/2,(box-10)/2,8,10));
- for(const layer of [halo,core,pause])view.layer().addSublayer(layer);
- return {view,halo,core,pause,bars};
+ for(const layer of [ring,core,pause])view.layer().addSublayer(layer);
+ return {view,ring,core,pause,bars};
 }
 // While paused the light goes still and grey. When the light is shown alone
 // there is no Resume button beside it, so pause bars show instead: colour alone is too weak a cue.
@@ -195,6 +197,11 @@ function pillGlyph(state,layout){
 // set: every colour is picked per appearance and set again whenever the indicator's appearance changes.
 function rgb(r,g,b,a=1){return NSColor.colorWithSRGBRed_green_blue_alpha(r/255,g/255,b/255,a);}
 function lightRed(dark){return dark?[255,66,69]:[255,56,60];}
+// The ring: the dot's red at 24% while recording; a faint neutral ring while paused (black at 6%).
+function ringTone(paused,dark){
+ if(!paused)return {rgb:lightRed(dark),alpha:0.24};
+ return dark?{white:1,alpha:0.1}:{white:0,alpha:0.06};
+}
 function pausedGrey(dark){return dark?{white:1,alpha:0.4}:{white:0.702,alpha:1};}
 // Etched divider: a dark hairline beside a light one.
 function dividerTones(dark){return dark?[{white:0,alpha:0.35},{white:1,alpha:0.08}]:[{white:0,alpha:0.1},{white:1,alpha:0.5}];}
@@ -207,7 +214,8 @@ function isDark(view){
 }
 function setLightColors(light,paused,dark){
  const [r,g,b]=lightRed(dark),greyColor=grey(pausedGrey(dark)).CGColor();
- light.core.setBackgroundColor(paused?greyColor:rgb(r,g,b).CGColor());light.halo.setBackgroundColor(rgb(r,g,b).CGColor());
+ light.core.setBackgroundColor(paused?greyColor:rgb(r,g,b).CGColor());
+ const tone=ringTone(paused,dark);light.ring.setBorderColor((tone.rgb?rgb(...tone.rgb,tone.alpha):grey(tone)).CGColor());
  for(const bar of light.bars)bar.setBackgroundColor(greyColor);
 }
 function etchedDivider(){
@@ -385,19 +393,14 @@ function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibility
 // Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
 // Skipped when Reduce Motion is on, and removed while paused.
 function setPulse(light,on){
- const {halo,core}=light;
- if(!on||reduceMotion()){halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');return;}
- if(halo.animationForKey('ripple')&&core.animationForKey('beat'))return;
- const forever=Number.MAX_VALUE,ease=name=>CAMediaTimingFunction.functionWithName(name);
- // The halo grows with an ease-out but stays visible through the first half, then fades away.
- const grow=CABasicAnimation.animationWithKeyPath('transform.scale');grow.setFromValue(LIGHT.halo.from);grow.setToValue(LIGHT.halo.to);
- grow.setDuration(LIGHT.period);grow.setTimingFunction(ease('easeOut'));
- const fade=CAKeyframeAnimation.animationWithKeyPath('opacity');fade.setValues(LIGHT.halo.fade.values);fade.setKeyTimes(LIGHT.halo.fade.keyTimes);fade.setDuration(LIGHT.period);
- const ripple=CAAnimationGroup.animation();ripple.setAnimations([grow,fade]);ripple.setDuration(LIGHT.period);ripple.setRepeatCount(forever);
- const beat=CAKeyframeAnimation.animationWithKeyPath('transform.scale');beat.setValues(LIGHT.beat.values);beat.setKeyTimes(LIGHT.beat.keyTimes);
- beat.setDuration(LIGHT.period);beat.setRepeatCount(forever);beat.setTimingFunctions([ease('easeOut'),ease('easeInEaseOut'),ease('linear')]);
- halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');
- halo.addAnimation_forKey(ripple,'ripple');core.addAnimation_forKey(beat,'beat');
+ const {core}=light;
+ if(!on||reduceMotion()){core.removeAnimationForKey('breathe');return;}
+ if(core.animationForKey('breathe'))return;
+ const breathe=CABasicAnimation.animationWithKeyPath('opacity');
+ breathe.setFromValue(LIGHT.breathe.from);breathe.setToValue(LIGHT.breathe.to);breathe.setDuration(LIGHT.breathe.half);
+ breathe.setAutoreverses(true);breathe.setRepeatCount(Number.MAX_VALUE);
+ breathe.setTimingFunction(CAMediaTimingFunction.functionWithName('easeInEaseOut'));
+ core.addAnimation_forKey(breathe,'breathe');
 }
 // The count's text: SF Mono Medium 13 pt with 1 pt tracking, as in the mockup. Built by editing a mutable string,
 // since Sketch's bridge can't call NSAttributedString's initWithString:attributes:.
@@ -511,7 +514,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   const layout=indicatorLayout({mode:spot.mode,textWidth});
   holder.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
   lightGroup.view.setFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
-  const bars=pillGlyph(status.state,layout)==='pause-bars';light.core.setHidden(bars);light.halo.setHidden(bars);light.pause.setHidden(!bars);
+  const bars=pillGlyph(status.state,layout)==='pause-bars';light.core.setHidden(bars);light.ring.setHidden(bars);light.pause.setHidden(!bars);
   capsule.view.setHidden(!layout.capsule);
   if(layout.capsule){
    const cw=layout.capsule.w,{w:bw,h:bh}=INDICATOR.button;
@@ -544,4 +547,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,ringTone,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

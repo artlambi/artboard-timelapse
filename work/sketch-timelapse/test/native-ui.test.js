@@ -89,12 +89,14 @@ test('the indicator matches Sketch 2026.4\'s glass groups and the mockup: a 36 p
  const wider=indicatorLayout({mode:'full',textWidth:46});
  assert.deepEqual([wider.toggle.x,wider.stop.x],[4,38]);assert.equal(wider.text.right-wider.text.w,full.text.right-full.text.w);
 });
-test('the light\'s 10 pt dot and its rippling halo stay inside the 36 pt circle',()=>{
- const {INDICATOR,LIGHT}=fixture().ui;
- assert.equal(INDICATOR.dot,10);
- assert.ok(INDICATOR.dot*LIGHT.halo.to<INDICATOR.light,'the halo stays inside the circle');
- for(const track of [LIGHT.beat,LIGHT.halo.fade]){assert.equal(track.values.length,track.keyTimes.length);assert.equal(track.keyTimes.at(-1),1);}
- assert.equal(LIGHT.halo.fade.values.at(-1),0,'the halo fully fades before the next beat');
+test('the light is the mockup\'s 10 pt dot in a 24 pt ring, and it breathes between full and half opacity',()=>{
+ const {INDICATOR,LIGHT,ringTone}=fixture().ui;
+ assert.deepEqual([INDICATOR.dot,INDICATOR.ring,INDICATOR.ringWidth],[10,24,2]);
+ assert.ok(INDICATOR.ring+INDICATOR.ringWidth<INDICATOR.light,'the ring fits inside the circle');
+ assert.deepEqual({...LIGHT.breathe},{from:1,to:0.5,half:1.25});
+ assert.deepEqual(Array.from(ringTone(false,false).rgb),[255,56,60]);assert.equal(ringTone(false,false).alpha,0.24);
+ assert.deepEqual({...ringTone(true,false)},{white:0,alpha:0.06},'paused: black at 6%');
+ assert.equal(ringTone(true,true).white,1,'paused in dark mode: a faint white ring');
 });
 
 // The saved banner, exercised with a stand-in for Cocoa: every unknown call is a no-op.
