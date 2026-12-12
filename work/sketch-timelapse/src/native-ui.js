@@ -90,11 +90,16 @@ function placePill({items,width,full,compact=indicatorWidth('compact',0),dot=IND
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
 // "120f": the frame count, with f for frames as animators write it.
 function countText(status){return String(status.count)+'f';}
-// Hover tooltips in the style of Sketch's toolbar: a small glass capsule 4 pt below the group, the name
-// in the label colour and a detail in grey after it (where Sketch shows the tool's shortcut). Measured
-// from Sketch 2026.4: 26 pt tall, 11 pt text, about 11 pt of padding at each end.
-const TOOLTIP={height:26,pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
+// Hover tooltips in the style of Sketch's toolbar: a small capsule 4 pt below the group, the name in
+// the label colour and a detail in grey after it (where Sketch shows the tool's shortcut). Measured from
+// Sketch 2026.4: not glass but a solid #E9E9E9 fill with a 0.5 pt dark hairline and a soft shadow that
+// falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
+const TOOLTIP={height:25,shadow:{opacity:0.16,radius:6,y:-2},pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
 // How long the video will run: recordings are 10 frames a second.
+// Fill and hairline per appearance. Light is measured from Sketch; dark is an estimate.
+function tooltipTones(dark){
+ return dark?{fill:{white:0.2,alpha:1},edge:{white:1,alpha:0.14}}:{fill:{white:233/255,alpha:1},edge:{white:0,alpha:0.3}};
+}
 function videoLength(count,fps=10){
  const seconds=count/fps;
  if(seconds<10)return (Math.round(seconds*10)/10)+' s';
@@ -409,6 +414,17 @@ function countString(text,font,color){
  title.addAttribute_value_range('NSColor',color,NSMakeRange(0,text.length));
  return title;
 }
+// The tooltip's capsule: a plain layer, filled and outlined per appearance. Its shadow follows the
+// capsule's outline only, so the text doesn't cast one.
+function tooltipBox(){
+ const h=TOOLTIP.height,view=layerView(60,h),layer=view.layer(),sh=TOOLTIP.shadow;
+ layer.setMasksToBounds(false);layer.setCornerRadius(h/2);layer.setBorderWidth(0.5);
+ layer.setShadowColor(NSColor.blackColor().CGColor());layer.setShadowOpacity(sh.opacity);layer.setShadowRadius(sh.radius);layer.setShadowOffset(NSMakeSize(0,sh.y));
+ return {view,content:view,style(width,dark){
+  const tones=tooltipTones(dark);layer.setBackgroundColor(grey(tones.fill).CGColor());layer.setBorderColor(grey(tones.edge).CGColor());
+  try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0,0,width,h),h/2,h/2).CGPath());}catch(_){}
+ }};
+}
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);
@@ -440,14 +456,14 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    const view=views[target],window=holder.window();
    if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
    const text=tooltipText(target,status);if(!text)return;
-   if(!box){box=pillContainer({width:60,height:TOOLTIP.height,radius:TOOLTIP.height/2});title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
+   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
    if(!box.view.superview()||!window.isEqual(box.view.window())){box.view.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box.view,1,null);}
    title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
    const pad=INDICATOR.fieldPad,content=window.contentView(),at=view.convertRect_toView(view.bounds(),content),under=holder.convertRect_toView(holder.bounds(),content);
    const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
     centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
    const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
-   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.content.setFrame(NSMakeRect(0,0,layout.width,h));
+   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.style(layout.width,isDark(holder));
    title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
    detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
    box.view.setHidden(false);
@@ -544,4 +560,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipTones,tooltipText,tooltipLayout,videoLength};

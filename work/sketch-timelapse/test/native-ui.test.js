@@ -190,9 +190,11 @@ test('tooltips name each control, and the frame count says how long the video wi
  assert.deepEqual({...tooltipText('count',rec)},{title:'120 frames',detail:'12 s of video'});
  assert.deepEqual([videoLength(1),videoLength(25),videoLength(125),videoLength(600),videoLength(6150)],['0.1 s','2.5 s','12 s','1:00','10:15']);
 });
-test('a tooltip matches Sketch\'s: 26 pt glass, 11 pt padding, centred under its item and kept inside the window',()=>{
- const {tooltipLayout,TOOLTIP}=fixture().ui;
- assert.deepEqual([TOOLTIP.height,TOOLTIP.pad,TOOLTIP.below,TOOLTIP.font],[26,11,4,11]);
+test('a tooltip matches Sketch\'s: a solid 25 pt capsule with a hairline, 11 pt padding, centred under its item and kept inside the window',()=>{
+ const {tooltipLayout,tooltipTones,TOOLTIP}=fixture().ui;
+ assert.deepEqual([TOOLTIP.height,TOOLTIP.pad,TOOLTIP.below,TOOLTIP.font],[25,11,4,11]);
+ const light=tooltipTones(false);assert.equal(Math.round(light.fill.white*255),233,'#E9E9E9');assert.equal(light.fill.alpha,1,'solid, not glass');
+ assert.deepEqual({...light.edge},{white:0,alpha:0.3});assert.equal(tooltipTones(true).fill.alpha,1);
  const both=JSON.parse(JSON.stringify(tooltipLayout({titleWidth:50,detailWidth:60,centre:300,windowWidth:1000})));
  assert.deepEqual(both,{x:232,width:137,title:{x:11,w:50},detail:{x:66,w:60}});
  const single=tooltipLayout({titleWidth:50,detailWidth:0,centre:300,windowWidth:1000});

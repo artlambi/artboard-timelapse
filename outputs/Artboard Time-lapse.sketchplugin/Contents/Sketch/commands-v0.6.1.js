@@ -2044,7 +2044,10 @@ var TimeLapse = (() => {
       function countText(status) {
         return String(status.count) + "f";
       }
-      var TOOLTIP = { height: 26, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
+      var TOOLTIP = { height: 25, shadow: { opacity: 0.16, radius: 6, y: -2 }, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
+      function tooltipTones(dark) {
+        return dark ? { fill: { white: 0.2, alpha: 1 }, edge: { white: 1, alpha: 0.14 } } : { fill: { white: 233 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.3 } };
+      }
       function videoLength(count, fps = 10) {
         const seconds = count / fps;
         if (seconds < 10) return Math.round(seconds * 10) / 10 + " s";
@@ -2533,6 +2536,25 @@ var TimeLapse = (() => {
         title.addAttribute_value_range("NSColor", color, NSMakeRange(0, text.length));
         return title;
       }
+      function tooltipBox() {
+        const h = TOOLTIP.height, view = layerView(60, h), layer = view.layer(), sh = TOOLTIP.shadow;
+        layer.setMasksToBounds(false);
+        layer.setCornerRadius(h / 2);
+        layer.setBorderWidth(0.5);
+        layer.setShadowColor(NSColor.blackColor().CGColor());
+        layer.setShadowOpacity(sh.opacity);
+        layer.setShadowRadius(sh.radius);
+        layer.setShadowOffset(NSMakeSize(0, sh.y));
+        return { view, content: view, style(width, dark) {
+          const tones = tooltipTones(dark);
+          layer.setBackgroundColor(grey(tones.fill).CGColor());
+          layer.setBorderColor(grey(tones.edge).CGColor());
+          try {
+            layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0, 0, width, h), h / 2, h / 2).CGPath());
+          } catch (_) {
+          }
+        } };
+      }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
@@ -2592,7 +2614,7 @@ var TimeLapse = (() => {
             const text = tooltipText(target, status);
             if (!text) return;
             if (!box) {
-              box = pillContainer({ width: 60, height: TOOLTIP.height, radius: TOOLTIP.height / 2 });
+              box = tooltipBox();
               title = label2(NSColor.labelColor());
               detail = label2(NSColor.secondaryLabelColor());
               box.content.addSubview(title);
@@ -2615,7 +2637,7 @@ var TimeLapse = (() => {
             });
             const h = TOOLTIP.height, y = Number(under.origin.y) - TOOLTIP.below - h, fh = Number(title.frame().size.height), ty = Math.round((h - fh) / 2);
             box.view.setFrame(NSMakeRect(layout.x, y, layout.width, h));
-            box.content.setFrame(NSMakeRect(0, 0, layout.width, h));
+            box.style(layout.width, isDark(holder));
             title.setFrame(NSMakeRect(layout.title.x - pad, ty, layout.title.w + pad * 2, fh));
             detail.setHidden(!layout.detail);
             if (layout.detail) detail.setFrame(NSMakeRect(layout.detail.x - pad, ty, layout.detail.w + pad * 2, fh));
@@ -2791,7 +2813,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipTones, tooltipText, tooltipLayout, videoLength };
     }
   });
 
