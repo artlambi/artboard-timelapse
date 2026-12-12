@@ -2006,7 +2006,7 @@ var TimeLapse = (() => {
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
       var PILL = { top: 8, height: 36, radius: 18, symbol: 12 };
-      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, ring: 24, ringWidth: 2, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
+      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
       var LIGHT = { breathe: { from: 1, to: 0.5, half: 1 } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
@@ -2156,10 +2156,7 @@ var TimeLapse = (() => {
           layer.setCornerRadius(i.dot / 2);
           return layer;
         };
-        const core = dot(), outer = i.ring + i.ringWidth, ring = CALayer.layer();
-        ring.setFrame(NSMakeRect((box - outer) / 2, (box - outer) / 2, outer, outer));
-        ring.setCornerRadius(outer / 2);
-        ring.setBorderWidth(i.ringWidth);
+        const core = dot();
         const pause = CALayer.layer(), bars = [0, 5].map((x) => {
           const bar = CALayer.layer();
           bar.setFrame(NSMakeRect(x, 0, 3, 10));
@@ -2168,8 +2165,8 @@ var TimeLapse = (() => {
           return bar;
         });
         pause.setFrame(NSMakeRect((box - 8) / 2, (box - 10) / 2, 8, 10));
-        for (const layer of [ring, core, pause]) view.layer().addSublayer(layer);
-        return { view, ring, core, pause, bars };
+        for (const layer of [core, pause]) view.layer().addSublayer(layer);
+        return { view, core, pause, bars };
       }
       function pillGlyph(state, layout) {
         if (state !== "paused") return "red-dot";
@@ -2180,10 +2177,6 @@ var TimeLapse = (() => {
       }
       function lightRed(dark) {
         return dark ? [255, 66, 69] : [255, 56, 60];
-      }
-      function ringTone(paused, dark) {
-        if (!paused) return { rgb: lightRed(dark), alpha: 0.24 };
-        return dark ? { white: 1, alpha: 0.1 } : { white: 0, alpha: 0.06 };
       }
       function pausedGrey(dark) {
         return dark ? { white: 1, alpha: 0.4 } : { white: 0.702, alpha: 1 };
@@ -2207,8 +2200,6 @@ var TimeLapse = (() => {
       function setLightColors(light, paused, dark) {
         const [r, g, b] = lightRed(dark), greyColor = grey(pausedGrey(dark)).CGColor();
         light.core.setBackgroundColor(paused ? greyColor : rgb(r, g, b).CGColor());
-        const tone = ringTone(paused, dark);
-        light.ring.setBorderColor((tone.rgb ? rgb(...tone.rgb, tone.alpha) : grey(tone)).CGColor());
         for (const bar of light.bars) bar.setBackgroundColor(greyColor);
       }
       function etchedDivider() {
@@ -2714,7 +2705,6 @@ var TimeLapse = (() => {
           lightGroup.view.setFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
           const bars = pillGlyph(status.state, layout) === "pause-bars";
           light.core.setHidden(bars);
-          light.ring.setHidden(bars);
           light.pause.setHidden(!bars);
           capsule.view.setHidden(!layout.capsule);
           if (layout.capsule) {
@@ -2781,7 +2771,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, ringTone, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
