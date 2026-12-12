@@ -52,26 +52,26 @@ function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,c
  return {alert,read:()=>({mode:MODES[Number(popup.indexOfSelectedItem())][0],root:folder,deleteFrames:Number(remove.state())===1,lossless:Number(png.state())===1})};
 }
 function settingsWindow(options){const {alert,read}=buildSettings(options);return Number(alert.runModal())===1000?read():null;}
-// Recording indicator: a small capsule inside the recorded document's own window,
-// placed in the widest empty stretch of Sketch's toolbar row. Sketch draws its
-// toolbar in SwiftUI without an NSToolbar, so free space is found through the
-// window's accessibility tree. Pause/Resume and Stop sit inside the pill as 28 pt toolbar buttons;
-// clicking the status opens a menu with Pause/Finish/Folder.
-// Matches Sketch 2026.4's own toolbar groups: NSGlassEffectView, 36 pt tall, 8 pt from the top,
-// corner radius 18, regular style, items 28 pt tall inset by 4 pt, system 13 pt text.
-const PILL={top:8,height:36,radius:18,inset:4,item:28,font:13,lead:13,glyph:8,gap:6,split:6,symbol:12};
-// Recording light: a solid core that beats slightly while a soft halo grows from its edge and fades,
-// once per period (after LottieFiles' "Dot recording light red").
-const LIGHT={period:1.6,box:20,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
-// Narrower fallbacks: the dot with Pause (64 pt), then the dot alone (36 pt).
-const COMPACT_WIDTH=PILL.inset*2+PILL.item*2,DOT_WIDTH=PILL.height;
+// Recording indicator, inside the recorded document's own window in the widest empty stretch of
+// Sketch's toolbar row (Sketch draws its toolbar in SwiftUI without an NSToolbar, so free space is
+// found through the window's accessibility tree). Two glass groups, like Sketch's own tool groups:
+// a round one holding the recording light (click it for a menu with Pause/Finish/Folder), then a
+// capsule with Pause/Resume, Stop and the frame count ("120f"), split by etched dividers.
+// Glass geometry matches Sketch 2026.4's toolbar: NSGlassEffectView, 36 pt tall, 8 pt from the top,
+// corner radius 18, groups 8 pt apart. The rest follows the user's Sketch mockup.
+const PILL={top:8,height:36,radius:18,symbol:12};
+const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
+// The light's pulse: the dot beats slightly while a soft halo grows from its edge and fades, once per
+// period (after LottieFiles' "Dot recording light red"). Still while paused and with Reduce Motion.
+const LIGHT={period:1.6,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
+// Narrower fallbacks: the light and a capsule with just Pause and Stop, then the light alone.
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
 // pill must not follow the free gap around: it starts at the window centre, stays put while its
 // spot is clear (keeping its left edge as the frame count grows), and when it does have to move,
-// it takes the nearest clear spot. Sizes fall back from full to compact (dot and Pause), to the dot
+// it takes the nearest clear spot. Sizes fall back from full, to compact (no count), to the light
 // alone, then to hidden.
-function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING,prefer=null}){
+function placePill({items,width,full,compact=indicatorWidth('compact',0),dot=INDICATOR.light,left=LEFT_RESERVED,right=RIGHT_RESERVED,pad=GAP_PADDING,prefer=null}){
  const spans=items.filter(i=>i.w>0&&i.x+i.w>left&&i.x<width-right).map(i=>[i.x,i.x+i.w]).sort((a,b)=>a[0]-b[0]);
  const gaps=[];let cursor=left;
  for(const [from,to] of spans){if(from>cursor)gaps.push([cursor,from]);cursor=Math.max(cursor,to);}
@@ -88,7 +88,37 @@ function placePill({items,width,full,compact=COMPACT_WIDTH,dot=DOT_WIDTH,left=LE
  return {mode:'hidden'};
 }
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
-function pillTitle(status){return (status.state==='paused'?'Paused':'Recording')+' · '+status.count;}
+// "120f": the frame count, with f for frames as animators write it.
+function countText(status){return String(status.count)+'f';}
+// Hover tooltips in the style of Sketch's toolbar: a small capsule 4 pt below the group, the name in
+// the label colour and a detail in grey after it (where Sketch shows the tool's shortcut). Measured from
+// Sketch 2026.4: not liquid glass but a blurred material that lets colours through, lightened (on a flat
+// grey it reads #E9E9E9 in light mode and #343434 in dark), with hairline edges and a soft shadow that
+// falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
+const TOOLTIP={height:25,shadows:[{opacity:0.2,radius:0.5,y:0},{opacity:0.22,radius:15,y:-5}],room:40,pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
+// How long the video will run: recordings are 10 frames a second.
+// How long the finished video runs: one frame per 1/fps, and the last frame held a little longer (the
+// hold video.js pads every encode with).
+function videoLength(count,fps=10,hold=2){
+ const seconds=count>0?count/fps+hold:0;
+ if(seconds<10)return (Math.round(seconds*10)/10)+' s';
+ if(seconds<60)return Math.floor(seconds)+' s';
+ const whole=Math.floor(seconds);return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
+}
+function tooltipText(target,status){
+ const paused=status.state==='paused';
+ if(target==='toggle')return {title:paused?'Resume Recording':'Pause Recording',detail:''};
+ if(target==='stop')return {title:'Finish & Create Video',detail:''};
+ if(target==='count')return {title:frameLabel(status.count),detail:videoLength(status.count,status.fps||10,status.holdSeconds??2)+' of video'};
+ return null;
+}
+// Centred under the item it describes, kept inside the window.
+function tooltipLayout({titleWidth,detailWidth,centre,windowWidth}){
+ const t=TOOLTIP,title=Math.ceil(titleWidth),detail=Math.ceil(detailWidth);
+ const width=t.pad*2+title+(detail?t.gap+detail:0);
+ const x=Math.round(Math.max(t.margin,Math.min(windowWidth-t.margin-width,centre-width/2)));
+ return {x,width,title:{x:t.pad,w:title},detail:detail?{x:t.pad+title+t.gap,w:detail}:null};
+}
 function menuModel(status){
  const paused=status.state==='paused';
  return [
@@ -116,22 +146,24 @@ function toolbarItems(window,ignore){
  walk(window.contentView(),0);
  return items;
 }
-// Pill layout in the glass view's bottom-up coordinates: the status (glyph and label, which opens
-// the menu) on the left, then Pause/Resume and Stop as 28 pt items inset 4 pt like Sketch's own
-// tool groups. The glyph is centred on the label's cap height (not its line box), which is where
-// the eye reads the middle of "Recording".
-function pillWidth(labelWidth){return Math.ceil(labelWidth)+PILL.lead+PILL.glyph+PILL.gap+PILL.split+PILL.item*2+PILL.inset;}
-function pillLayout({mode='full',labelWidth,labelHeight,ascender,capHeight}){
- const h=PILL.height,g=PILL.glyph,i=PILL.inset,item=PILL.item;
- if(mode==='dot')return {width:DOT_WIDTH,glyph:{x:(h-g)/2,y:(h-g)/2},label:null,menu:{x:0,w:DOT_WIDTH},toggle:null,stop:null};
- if(mode==='compact')return {width:COMPACT_WIDTH,glyph:{x:i+(item-g)/2,y:(h-g)/2},label:null,menu:{x:0,w:i+item},toggle:{x:i+item,y:i},stop:null};
- const labelY=Math.round((h-labelHeight)/2),labelTop=h-labelY-labelHeight;
- const capCentre=labelTop+ascender-capHeight/2,glyphY=Math.round((h-capCentre-g/2)*2)/2;
- const width=pillWidth(labelWidth),labelX=PILL.lead+g+PILL.gap,controls=width-i-item*2;
- return {width,glyph:{x:PILL.lead,y:glyphY},label:{x:labelX,y:labelY,w:Math.ceil(labelWidth),h:labelHeight},
-  menu:{x:0,w:controls},toggle:{x:controls,y:i},stop:{x:controls+item,y:i}};
+// Layout in bottom-up coordinates. The light's circle sits at x 0; the capsule starts 8 pt after it.
+// Inside the capsule: Pause/Resume and Stop as 32 x 28 items inset 4 pt, an etched divider after each,
+// then the count, right-aligned 13 pt from the end. The count is last, so as it gains digits only the
+// capsule's end moves; the buttons never shift under the pointer.
+function capsuleWidth(mode,textWidth){
+ const i=INDICATOR,controls=i.inset+i.button.w+i.divider.w+i.button.w;
+ return mode==='full'?controls+i.divider.w+i.textGap+Math.ceil(textWidth)+i.textRight:controls+i.inset;
 }
-function pillContainer({width=COMPACT_WIDTH,height=PILL_HEIGHT,radius=PILL.radius}={}){
+function indicatorWidth(mode,textWidth){return mode==='dot'?INDICATOR.light:INDICATOR.light+INDICATOR.gap+capsuleWidth(mode,textWidth);}
+function indicatorLayout({mode,textWidth}){
+ const i=INDICATOR,b=i.button,d=i.divider,h=PILL_HEIGHT;
+ if(mode==='dot')return {width:i.light,capsule:null,toggle:null,stop:null,dividers:[],text:null};
+ const w=capsuleWidth(mode,textWidth),dy=(h-d.h)/2,by=(h-b.h)/2;
+ const toggle={x:i.inset,y:by},first={x:i.inset+b.w,y:dy},stop={x:first.x+d.w,y:by},full=mode==='full';
+ return {width:i.light+i.gap+w,capsule:{x:i.light+i.gap,w},toggle,stop,
+  dividers:full?[first,{x:stop.x+b.w,y:dy}]:[first],text:full?{right:w-i.textRight,w:Math.ceil(textWidth)}:null};
+}
+function pillContainer({width=INDICATOR.light,height=PILL_HEIGHT,radius=PILL.radius}={}){
  const rect=NSMakeRect(0,0,width,height),Glass=NSClassFromString('NSGlassEffectView');
  if(Glass){
   // Same liquid glass Sketch uses for its tool groups and banners (macOS 26 and later).
@@ -145,53 +177,118 @@ function pillContainer({width=COMPACT_WIDTH,height=PILL_HEIGHT,radius=PILL.radiu
  return {view:box,content:box.contentView(),glass:false};
 }
 function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
-function circle(size,offset,color,opacity){
- const layer=CALayer.layer();layer.setFrame(NSMakeRect(offset,offset,size,size));layer.setCornerRadius(size/2);
- layer.setBackgroundColor(color.CGColor());layer.setOpacity(opacity);return layer;
-}
-function recordingGlyphs(){
- const g=PILL.glyph,inset=(LIGHT.box-g)/2,red=NSColor.systemRedColor();
+// The light, 36 pt square: a 10 pt red dot that beats while a halo ripples out from it. Pause bars
+// stand in for the dot when the light is shown alone and paused.
+function recordingLight(){
+ const i=INDICATOR,box=i.light,view=layerView(box,box);view.layer().setMasksToBounds(false);
  // Plain sublayers scale about their centre (a view's own layer scales from its corner).
- const light=layerView(LIGHT.box,LIGHT.box),halo=circle(g,inset,red,0),core=circle(g,inset,red,1);
- light.layer().setMasksToBounds(false);light.layer().addSublayer(halo);light.layer().addSublayer(core);
- const pause=layerView(g,g+1);
- const bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,g+1));bar.setCornerRadius(1);pause.layer().addSublayer(bar);return bar;});
- return {light,halo,core,pause,bars};
+ const dot=()=>{const layer=CALayer.layer();layer.setFrame(NSMakeRect((box-i.dot)/2,(box-i.dot)/2,i.dot,i.dot));layer.setCornerRadius(i.dot/2);return layer;};
+ const halo=dot(),core=dot();halo.setOpacity(0);
+ const pause=CALayer.layer(),bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,10));bar.setCornerRadius(1);pause.addSublayer(bar);return bar;});
+ pause.setFrame(NSMakeRect((box-8)/2,(box-10)/2,8,10));
+ for(const layer of [halo,core,pause])view.layer().addSublayer(layer);
+ return {view,halo,core,pause,bars};
 }
-// While paused the light stays put but goes still and grey, like a recording light switched off,
-// because the Resume button beside it already says it is paused. When the pill shrinks to the dot
-// alone there is no button, so pause bars show instead: colour alone is too weak a cue.
+// While paused the light goes still and grey. When the light is shown alone
+// there is no Resume button beside it, so pause bars show instead: colour alone is too weak a cue.
 function pillGlyph(state,layout){
  if(state!=='paused')return 'red-dot';
  return layout.toggle?'grey-dot':'pause-bars';
 }
-// The grey matches macOS's secondary label colour. Layers hold a fixed CGColor, so a dynamic
-// NSColor would stay in whichever mode was current when it was set: pick the shade per appearance
-// and set it again whenever the pill's appearance changes.
-function pausedGrey(dark){return dark?{white:1,alpha:0.55}:{white:0,alpha:0.5};}
+// Layers hold fixed CGColors, so a dynamic NSColor would stay in whichever mode was current when it was
+// set: every colour is picked per appearance and set again whenever the indicator's appearance changes.
+function rgb(r,g,b,a=1){return NSColor.colorWithSRGBRed_green_blue_alpha(r/255,g/255,b/255,a);}
+function lightRed(dark){return dark?[255,66,69]:[255,56,60];}
+// Translucent rather than solid grey, so the glass's colour shows through it like the rest of the group.
+// On a plain light toolbar black at 30% comes out close to the mockup's #B3B3B3.
+function pausedGrey(dark){return dark?{white:1,alpha:0.4}:{white:0,alpha:0.3};}
+// Etched divider: a dark hairline beside a light one.
+function dividerTones(dark){return dark?[{white:0,alpha:0.35},{white:1,alpha:0.08}]:[{white:0,alpha:0.1},{white:1,alpha:0.5}];}
+// Icons and count: black at 70% like Sketch's own toolbar icons (white at 70% in dark mode).
+function inkTone(dark){return {white:dark?1:0,alpha:INDICATOR.ink};}
+function grey(t){return NSColor.colorWithWhite_alpha(t.white,t.alpha);}
 function isDark(view){
  try{return String(view.effectiveAppearance().bestMatchFromAppearancesWithNames(['NSAppearanceNameAqua','NSAppearanceNameDarkAqua']))==='NSAppearanceNameDarkAqua';}
  catch(_){return false;}
 }
-function setGlyphColors(glyphs,paused,dark){
- const grey=pausedGrey(dark),greyColor=NSColor.colorWithWhite_alpha(grey.white,grey.alpha).CGColor();
- const light=paused?greyColor:NSColor.systemRedColor().CGColor();
- glyphs.core.setBackgroundColor(light);glyphs.halo.setBackgroundColor(light);
- for(const bar of glyphs.bars)bar.setBackgroundColor(greyColor);
+function setLightColors(light,paused,dark){
+ const [r,g,b]=lightRed(dark),greyColor=grey(pausedGrey(dark)).CGColor();
+ light.core.setBackgroundColor(paused?greyColor:rgb(r,g,b).CGColor());light.halo.setBackgroundColor(rgb(r,g,b).CGColor());
+ for(const bar of light.bars)bar.setBackgroundColor(greyColor);
 }
-// Toolbar-style icon button (SF Symbols), highlighted on hover like Sketch's own tool buttons.
+function etchedDivider(){
+ const view=layerView(INDICATOR.divider.w,INDICATOR.divider.h),lines=[0,1].map(x=>{const line=CALayer.layer();line.setFrame(NSMakeRect(x,0,1,INDICATOR.divider.h));view.layer().addSublayer(line);return line;});
+ return {view,lines};
+}
+function setDividerColors(divider,dark){dividerTones(dark).forEach((tone,index)=>divider.lines[index].setBackgroundColor(grey(tone).CGColor()));}
+// Hover like Sketch's own toolbar items (MSContextualToolbar.Item): a round fill behind the icon,
+// black at 4.7% in light mode and white at 4.7% in dark mode, shown while the pointer is over it.
+// Here it is a 32 x 28 capsule, the buttons' size in the mockup.
+const HOVER={alpha:0.047};
+function hoverFill(dark){return {white:dark?1:0,alpha:HOVER.alpha};}
+// AppKit reports the pointer entering and leaving to an Objective-C object, so register one small
+// class per plugin load. Each tracking area names its button in userInfo.
+let hoverTracker=null;const hoverTargets={},resizeTargets={};let hoverKeys=0;
+function tracker(){
+ if(hoverTracker)return hoverTracker;
+ const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLPillHover'+Date.now()+Math.floor(Math.random()*1e6),NSObject);
+ const target=event=>{try{return hoverTargets[String(event.trackingArea().userInfo().objectForKey('key'))];}catch(_){return null;}};
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseEntered:'),function(event){const t=target(event);if(t)t(true);});
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseExited:'),function(event){const t=target(event);if(t)t(false);});
+ // The document window posts its resizes here, live resizes and full-screen changes included.
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('atlWindowDidResize:'),function(note){
+  for(const f of Object.values(resizeTargets))try{f(note.object());}catch(_){}
+ });
+ hoverTracker=d.registerClass().new();return hoverTracker;
+}
+// Follow the pointer in and out of a view: entered/exited (1), always active even when Sketch isn't
+// frontmost (64), following the view's bounds (512). Returns the key to release, or null.
+function trackHover(view,onHover){
+ try{const key='b'+(++hoverKeys);hoverTargets[key]=onHover;view.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0,0,0,0),1|64|512,tracker(),{key}));return key;}
+ catch(_){return null;}
+}
 function controlButton(){
- const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,PILL.item,PILL.item));
- button.setBezelStyle(11);button.setShowsBorderOnlyWhileMouseInside(true);button.setTitle('');button.setImagePosition(1);
- try{button.setContentTintColor(NSColor.labelColor());}catch(_){}
- return button;
+ const {w,h}=INDICATOR.button,button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,h));
+ button.setTitle('');button.setImagePosition(1);
+ try{
+  button.setBordered(false);button.setWantsLayer(true);
+  const hover=CALayer.layer();hover.setFrame(NSMakeRect(0,0,w,h));hover.setCornerRadius(h/2);hover.setHidden(true);
+  button.layer().insertSublayer_atIndex(hover,0);
+  return {button,hover,key:null,show(inside){hover.setHidden(!inside||button.isHidden());}};
+ }catch(_){
+  button.setBezelStyle(11);
+  return {button,hover:null,key:null,show(){}};
+ }
 }
+function setButtonColors(control,dark){try{control.button.setContentTintColor(grey(inkTone(dark)));}catch(_){}setHoverColor(control,dark);}
+function setHoverColor(control,dark){if(!control.hover)return;const c=hoverFill(dark);control.hover.setBackgroundColor(NSColor.colorWithWhite_alpha(c.white,c.alpha).CGColor());}
+function releaseHover(control){const key=control&&(control.key||control);if(typeof key==='string')delete hoverTargets[key];}
 function symbol(name,description,{size=PILL.symbol,weight=0.23}={}){
  try{
   const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,description);
   const config=NSImageSymbolConfiguration.configurationWithPointSize_weight(size,weight);
   return image.imageWithSymbolConfiguration(config)||image;
  }catch(_){return null;}
+}
+// Play, pause and stop come from Central Icon System v1.35, as placed in the user's Sketch mockup
+// (16 pt: play and pause filled, stroke 1.5, radius 2; stop filled, stroke 2, radius 1). Drawn as
+// template images so they take the button's tint.
+const PILL_ICONS={
+ play:'<path d="M5.36049333,1.54839333 C4.47198,1.00696 3.33333333,1.6465 3.33333333,2.68698 L3.33333333,13.3130667 C3.33333333,14.3536 4.47198667,14.9931333 5.36049333,14.4516667 L14.0793333,9.1386 C14.932,8.619 14.932,7.38106667 14.0793333,6.86146667 L5.36049333,1.54839333 Z"/>',
+ pause:'<g transform="translate(2.6667 2)"><path d="M0,1.33333333 C0,0.596953333 0.596953333,0 1.33333333,0 L2.66666667,0 C3.40304667,0 4,0.596953333 4,1.33333333 L4,10.6666667 C4,11.4030667 3.40304667,12 2.66666667,12 L1.33333333,12 C0.596953333,12 0,11.4030667 0,10.6666667 L0,1.33333333 Z"/><path d="M6.66666667,1.33333333 C6.66666667,0.596953333 7.2636,0 8,0 L9.33333333,0 C10.0697333,0 10.6666667,0.596953333 10.6666667,1.33333333 L10.6666667,10.6666667 C10.6666667,11.4030667 10.0697333,12 9.33333333,12 L8,12 C7.2636,12 6.66666667,11.4030667 6.66666667,10.6666667 L6.66666667,1.33333333 Z"/></g>',
+ stop:'<path d="M3.71207333,1.99999832 C3.54382,1.99999832 3.37995333,1.99999832 3.24118667,2.0113 C3.08878667,2.02375333 2.90896667,2.05312667 2.72801333,2.14532667 C2.47713333,2.27316 2.27316,2.47713333 2.14532667,2.72801333 C2.05312667,2.90896667 2.02375333,3.08878667 2.0113,3.24118667 C1.99999832,3.37995333 1.99999832,3.54381333 1.99999832,3.71206 L1.99999832,12.2879333 C1.99999832,12.4562 1.99999832,12.6200667 2.0113,12.7588 C2.02375333,12.9112 2.05312667,13.0910667 2.14532667,13.272 C2.27316,13.5228667 2.47713333,13.7268667 2.72801333,13.8546667 C2.90896667,13.9468667 3.08878667,13.9762667 3.24118667,13.9887333 C3.37993333,13.9999983 3.54376,13.9999983 3.71198,13.9999983 L12.2879333,13.9999983 C12.4562,13.9999983 12.6200667,13.9999983 12.7588,13.9887333 C12.9112,13.9762667 13.0910667,13.9468667 13.272,13.8546667 C13.5228667,13.7268667 13.7268667,13.5228667 13.8546667,13.272 C13.9468667,13.0910667 13.9762667,12.9112 13.9887333,12.7588 C13.9999983,12.6200667 13.9999983,12.4562667 13.9999983,12.288 L13.9999983,3.71206 C13.9999983,3.54383333 13.9999983,3.37993333 13.9887333,3.24118667 C13.9762667,3.08878667 13.9468667,2.90896667 13.8546667,2.72801333 C13.7268667,2.47713333 13.5228667,2.27316 13.272,2.14532667 C13.0910667,2.05312667 12.9112,2.02375333 12.7588,2.0113 C12.6200667,1.99999832 12.4562,1.99999832 12.2879333,1.99999832 L3.71207333,1.99999832 Z"/>'
+};
+function pillIconSVG(name){
+ const body=PILL_ICONS[name];if(!body)return null;
+ return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="black">'+body+'</g></svg>';
+}
+// NSImage reads SVG from macOS 14. Falls back to the matching SF Symbol if it can't.
+function pillIcon(name,description,fallback){
+ try{
+  const data=NSString.stringWithString(pillIconSVG(name)).dataUsingEncoding(4),image=NSImage.alloc().initWithData(data);
+  if(image){image.setSize(NSMakeSize(INDICATOR.icon,INDICATOR.icon));image.setTemplate(true);image.setAccessibilityDescription(description);return image;}
+ }catch(_){}
+ return symbol(fallback,description);
 }
 // Stop ends the recording for good, so it asks first. The menu's Finish item does not.
 function confirmFinish(status){
@@ -294,8 +391,8 @@ function savedBanner({window,text,onReveal,showFor=BANNER.showMs}){
 function reduceMotion(){try{return !!NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion();}catch(_){return false;}}
 // Core Animation runs this in the render server, so it costs Sketch's main thread nothing.
 // Skipped when Reduce Motion is on, and removed while paused.
-function setPulse(glyphs,on){
- const {halo,core}=glyphs;
+function setPulse(light,on){
+ const {halo,core}=light;
  if(!on||reduceMotion()){halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');return;}
  if(halo.animationForKey('ripple')&&core.animationForKey('beat'))return;
  const forever=Number.MAX_VALUE,ease=name=>CAMediaTimingFunction.functionWithName(name);
@@ -309,24 +406,171 @@ function setPulse(glyphs,on){
  halo.removeAnimationForKey('ripple');core.removeAnimationForKey('beat');
  halo.addAnimation_forKey(ripple,'ripple');core.addAnimation_forKey(beat,'beat');
 }
+// The count's text: SF Mono Medium 13 pt with 1 pt tracking, as in the mockup. Built by editing a mutable string,
+// since Sketch's bridge can't call NSAttributedString's initWithString:attributes:.
+function countString(text,font,color){
+ const title=NSMutableAttributedString.alloc().init();
+ title.replaceCharactersInRange_withString(NSMakeRange(0,0),text);
+ title.addAttribute_value_range('NSFont',font,NSMakeRange(0,text.length));
+ title.addAttribute_value_range('NSKern',INDICATOR.kern,NSMakeRange(0,text.length));
+ title.addAttribute_value_range('NSColor',color,NSMakeRange(0,text.length));
+ return title;
+}
+// The tooltip's capsule: a blur of what's behind it in the window (the canvas, mostly), lightened by a
+// white tint, with the hairlines on top. Its shadow follows the capsule's outline only, so the text
+// doesn't cast one.
+// Sketch's own tooltip, as built in its MSQuickTooltipViewController: regular liquid glass in a pill,
+// two shadows kept outside the pill (a sharp 0.5 pt edge and a soft drop), and in dark mode a 0.5 pt
+// quaternary-label border. The shadows are masked off the inside so they don't dim the glass.
+function tooltipBox(){
+ const h=TOOLTIP.height,r=h/2,view=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));
+ view.setWantsLayer(true);view.layer().setMasksToBounds(false);
+ const shade=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));shade.setWantsLayer(true);shade.layer().setMasksToBounds(false);view.addSubview(shade);
+ const shadows=TOOLTIP.shadows.map(sh=>{
+  const l=CALayer.layer();l.setShadowColor(NSColor.blackColor().CGColor());l.setShadowOpacity(sh.opacity);
+  l.setShadowOffset(NSMakeSize(0,sh.y));l.setShadowRadius(sh.radius);shade.layer().addSublayer(l);return l;
+ });
+ const mask=CAShapeLayer.layer();mask.setFillRule('even-odd');shade.layer().setMask(mask);
+ const pill=pillContainer({width:60,height:h,radius:r});view.addSubview(pill.view);
+ if(!pill.glass){shade.setHidden(true);}
+ const edge=NSView.alloc().initWithFrame(NSMakeRect(0,0,60,h));edge.setWantsLayer(true);edge.layer().setCornerRadius(r);view.addSubview(edge);
+ return {view,content:pill.content,style(width,dark){
+  const rect=NSMakeRect(0,0,width,h),room=TOOLTIP.room;
+  for(const v of [shade,pill.view,edge])v.setFrame(rect);pill.content.setFrame(rect);
+  const path=NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect,r,r);
+  for(const l of shadows){l.setFrame(rect);try{l.setShadowPath(path.CGPath());}catch(_){}}
+  // Everything around the pill, and nothing inside it.
+  const around=NSBezierPath.bezierPathWithRect(NSMakeRect(-room,-room,width+room*2,h+room*2));around.appendBezierPath(path);
+  mask.setFrame(rect);try{mask.setPath(around.CGPath());}catch(_){shade.layer().setMask(null);}
+  edge.layer().setBorderWidth(dark?0.5:0);edge.layer().setBorderColor(NSColor.quaternaryLabelColor().CGColor());
+ }};
+}
+// Small borderless panels attached to the document window. Sketch darkens the top of the canvas while
+// the pointer is in its header row, except over its own toolbar groups; our indicator, a view inside
+// the window, counts as empty header and sets off that fade. So an invisible panel lies exactly over
+// the indicator and takes the pointer instead: over another window the pointer has left Sketch's, so
+// the fade stays off, as it does over Sketch's groups. The indicator itself stays inside the window,
+// because liquid glass takes its light from its own window and looks flat grey in an empty panel.
+// Child windows move with the document window; a non-activating panel never takes the keyboard.
+function overlayPanel({margin=0,passThrough=false}={}){
+ const panel=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,10,10),128,2,false);
+ panel.setOpaque(false);panel.setBackgroundColor(NSColor.clearColor());panel.setHasShadow(false);panel.setReleasedWhenClosed(false);
+ panel.setBecomesKeyOnlyIfNeeded(true);panel.setHidesOnDeactivate(false);try{panel.setAnimationBehavior(2);}catch(_){}
+ panel.setIgnoresMouseEvents(passThrough);
+ const root=NSView.alloc().initWithFrame(NSMakeRect(0,0,10,10));panel.setContentView(root);
+ let parent=null,shown=false;
+ return {panel,root,margin,
+  attach(window){
+   if(parent&&parent.isEqual(window))return false;
+   if(parent)parent.removeChildWindow(panel);
+   parent=window;window.addChildWindow_ordered(panel,1);
+   return true;
+  },
+  // Follow the window's appearance: a panel would otherwise take the app's.
+  match(window){try{const a=window.effectiveAppearance();if(!panel.appearance()||String(panel.appearance().name())!==String(a.name()))panel.setAppearance(a);}catch(_){}},
+  // Place the panel over a rect given in the window's content-view coordinates, plus the margin.
+  place(window,rect){
+   const r=NSMakeRect(Number(rect.origin.x)-margin,Number(rect.origin.y)-margin,Number(rect.size.width)+margin*2,Number(rect.size.height)+margin*2);
+   panel.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r,null)),true);
+   root.setFrame(NSMakeRect(0,0,Number(r.size.width),Number(r.size.height)));
+   if(!shown){panel.setAlphaValue(1);panel.setIgnoresMouseEvents(passThrough);shown=true;}
+  },
+  hide(){if(shown){panel.setAlphaValue(0);panel.setIgnoresMouseEvents(true);shown=false;}},
+  isShown(){return shown;},
+  close(){if(parent)parent.removeChildWindow(panel);parent=null;panel.orderOut(null);panel.close();}
+ };
+}
+// A view's rect in the document window's content-view coordinates, wherever the view's own window is.
+function rectInContent(view,window){
+ const own=view.window();if(!own)return null;
+ const screen=own.convertRectToScreen(view.convertRect_toView(view.bounds(),null));
+ return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen),null);
+}
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
- const container=pillContainer(),box=container.view,content=container.content;
- box.setIdentifier('timelapse-indicator');box.setAutoresizingMask(1|4|8);
- const font=NSFont.systemFontOfSize(PILL.font),label=NSTextField.labelWithString('');
- label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);
- const glyphs=recordingGlyphs();
- // A transparent button over the status opens the menu.
- const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,DOT_WIDTH,PILL_HEIGHT));
- button.setBordered(false);button.setTitle('');button.setTransparent(true);
- const toggleButton=controlButton(),stopButton=controlButton();
- stopButton.setImage(symbol('stop.fill','Finish'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
- for(const view of [glyphs.light,glyphs.pause,label,button,toggleButton,stopButton])content.addSubview(view);
- let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=COMPACT_WIDTH,closed=false,metrics=null,placed=null;
+ const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
+ holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);holder.setHidden(true);
+ // The invisible panel over the indicator: transparent buttons in the same places take the pointer and
+ // pass clicks and hover on to the indicator underneath. A window that doesn't ignore mouse events
+ // receives them even where it is fully transparent.
+ const shield=overlayPanel();shield.hide();
+ function shieldButton(onHover){
+  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,10,10));b.setBordered(false);b.setTitle('');b.setTransparent(true);
+  try{b.setAccessibilityElement(false);}catch(_){}
+  shield.root.addSubview(b);return {button:b,key:trackHover(b,onHover)};
+ }
+ const lightGroup=pillContainer({width:INDICATOR.light}),capsule=pillContainer({width:indicatorWidth('compact',0)-INDICATOR.light-INDICATOR.gap});
+ holder.addSubview(lightGroup.view);holder.addSubview(capsule.view);
+ let mono;try{mono=NSFont.monospacedSystemFontOfSize_weight(INDICATOR.font,INDICATOR.weight);}catch(_){}
+ if(!mono)mono=NSFont.systemFontOfSize(INDICATOR.font);
+ const count=NSTextField.labelWithString('');count.setLineBreakMode(4);count.setAlignment(1);count.setWantsLayer(true);
+ const light=recordingLight();lightGroup.content.addSubview(light.view);
+ // A transparent button over the light opens the menu.
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
+ button.setBordered(false);button.setTitle('');button.setTransparent(true);lightGroup.content.addSubview(button);
+ const tip=tooltipView();
+ const toggleControl=controlButton(),stopControl=controlButton(),toggleButton=toggleControl.button,stopButton=stopControl.button;
+ const shields={
+  light:shieldButton(()=>{}),
+  toggle:shieldButton(inside=>{toggleControl.show(inside);tip.hover('toggle',inside);}),
+  stop:shieldButton(inside=>{stopControl.show(inside);tip.hover('stop',inside);}),
+  count:shieldButton(inside=>tip.hover('count',inside))
+ };
+ stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setAccessibilityLabel('Finish and create the video');
+ // The light needs no tooltip: it says what it is, and clicking it opens the menu.
+ const tipKeys=Object.values(shields).map(s=>s.key);
+ const dividers=[etchedDivider(),etchedDivider()];
+ for(const view of [toggleButton,stopButton,...dividers.map(d=>d.view),count])capsule.content.addSubview(view);
+ let parentWindow=null,height=-1,status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=indicatorWidth('full',0),closed=false,textWidth=0,placed=null;
+ const views={toggle:toggleButton,stop:stopButton,count};
+ function tooltipView(){
+  // The tooltip needs no pointer events, so the pointer passes through it; its panel has room for the shadow.
+  // Like Sketch's, the tooltip is its own child window: glass that can't see into the document window
+  // frosts what is behind it on screen, which is Sketch's look. The pointer passes through it, and the
+  // margin leaves room for the soft shadow.
+  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;const tipPanel=overlayPanel({margin:TOOLTIP.margin+16,passThrough:true});tipPanel.hide();
+  const font=NSFont.systemFontOfSize(TOOLTIP.font);
+  function label(color){const field=NSTextField.labelWithString('');field.setFont(font);field.setTextColor(color);return field;}
+  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(tipPanel.isShown()){tipPanel.hide();lastHidden=Date.now();}}
+  function show(){
+   timer=undefined;
+   const view=views[target],window=parentWindow;
+   // A button inside a hidden capsule (light-only mode) is gone too: drop its tooltip rather than
+   // showing it under nothing.
+   if(closed||!status||!view||!window||view.isHiddenOrHasHiddenAncestor()){hide();target=null;return;}
+   const text=tooltipText(target,status);if(!text)return;
+   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);tipPanel.root.addSubview(box.view);}
+   tipPanel.attach(window);tipPanel.match(window);
+   title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
+   const pad=INDICATOR.fieldPad,content=window.contentView(),at=rectInContent(view,window),under=rectInContent(holder,window);if(!at||!under)return;
+   const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
+    centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
+   const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
+   tipPanel.place(window,NSMakeRect(layout.x,y,layout.width,h));box.view.setFrame(NSMakeRect(tipPanel.margin,tipPanel.margin,layout.width,h));box.style(layout.width,isDark(holder));
+   title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
+   detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
+  }
+  return {
+   // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
+   // tooltip straight away, as in Sketch.
+   hover(name,inside){
+    if(inside){hide();target=name;timer=timers.setTimeout(show,Date.now()-lastHidden<TOOLTIP.quick?0:TOOLTIP.delay);}
+    else if(target===name){hide();target=null;}
+   },
+   dismiss(){hide();target=null;},
+   // Shows a tooltip now, without waiting for the pointer: for rendering checks.
+   preview(name){hide();target=name;show();},
+   refresh(){if(tipPanel.isShown())show();},
+   close(){hide();tipPanel.close();}
+  };
+ }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
- toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
- stopButton.setCOSJSTargetFunction(()=>{if(status&&!closed&&confirm(status)&&!closed)onFinish();});
+ // A click hides the tooltip, like Sketch's; it comes back only after the pointer leaves and returns.
+ const doToggle=()=>{tip.dismiss();if(status&&!closed)onToggle();},doStop=()=>{tip.dismiss();if(status&&!closed&&confirm(status)&&!closed)onFinish();};
+ toggleButton.setCOSJSTargetFunction(doToggle);shields.toggle.button.setCOSJSTargetFunction(doToggle);
+ stopButton.setCOSJSTargetFunction(doStop);shields.stop.button.setCOSJSTargetFunction(doStop);
+ shields.light.button.setCOSJSTargetFunction(()=>button.performClick(null));
  button.setCOSJSTargetFunction(()=>{
-  if(!status||closed)return;
+  tip.dismiss();if(!status||closed)return;
   const menu=NSMenu.alloc().initWithTitle('Artboard Time-lapse');menu.setAutoenablesItems(false);
   for(const entry of menuModel(status)){
    if(entry.separator){menu.addItem(NSMenuItem.separatorItem());continue;}
@@ -334,54 +578,91 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(entry.action){const action=entry.action;item.setCOSJSTargetFunction(()=>run(action));}
    menu.addItem(item);
   }
-  menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-6),box);
+  menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-6),lightGroup.view);
  });
+ function colour(){
+  const paused=status.state==='paused';
+  setLightColors(light,paused,dark);for(const c of [toggleControl,stopControl])setButtonColors(c,dark);
+  for(const d of dividers)setDividerColors(d,dark);
+  // The text's colour lives in its attributed string, so set the string again in the new colour. A
+  // label draws its text twice, which would stack 70% ink to about 91%: draw it opaque and fade the
+  // whole field to 70% instead.
+  const ink=inkTone(dark);count.setAttributedStringValue(countString(countText(status),mono,grey({white:ink.white,alpha:1})));count.setAlphaValue(ink.alpha);
+ }
  function render(){
   const paused=status.state==='paused';
-  label.setStringValue(pillTitle(status));label.sizeToFit();
-  dark=isDark(box);setGlyphColors(glyphs,paused,dark);setPulse(glyphs,!paused);
-  button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”. Click for options.');
-  toggleButton.setImage(symbol(paused?'play.fill':'pause.fill',paused?'Resume':'Pause'));
-  toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
+  dark=isDark(holder);colour();count.sizeToFit();
+  textWidth=Number(count.frame().size.width)-INDICATOR.fieldPad*2;fullWidth=indicatorWidth('full',textWidth);
+  setPulse(light,!paused);
+  toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
+  toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
-  const size=label.frame().size;
-  metrics={labelWidth:Number(size.width),labelHeight:Number(size.height),ascender:Number(font.ascender()),capHeight:Number(font.capHeight())};
-  fullWidth=pillWidth(metrics.labelWidth);
+  count.setAccessibilityLabel(frameLabel(status.count)+', '+videoLength(status.count,status.fps||10,status.holdSeconds??2)+' of video');
+  tip.refresh();
  }
  function place(window){
   const bounds=window.contentView().frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
   // Keep the current spot unless the window was resized (then start again from the centre).
   const prefer=placed&&placed.windowWidth===w?{x:placed.x}:null;
   const spot=placePill({items,width:w,full:fullWidth,prefer});
-  if(spot.mode==='hidden'){box.setHidden(true);return;}
+  if(spot.mode==='hidden'){holder.setHidden(true);shield.hide();tip.dismiss();return;}
   placed={x:spot.x,windowWidth:w};
-  const layout=pillLayout({...metrics,mode:spot.mode}),g=PILL.glyph;
-  box.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
-  content.setFrame(NSMakeRect(0,0,layout.width,PILL_HEIGHT));
-  const spill=(LIGHT.box-g)/2;glyphs.light.setFrame(NSMakeRect(layout.glyph.x-spill,layout.glyph.y-spill,LIGHT.box,LIGHT.box));
-  glyphs.pause.setFrame(NSMakeRect(layout.glyph.x,layout.glyph.y-0.5,g,g+1));
-  const bars=pillGlyph(status.state,layout)==='pause-bars';glyphs.light.setHidden(bars);glyphs.pause.setHidden(!bars);
-  label.setHidden(!layout.label);
-  if(layout.label)label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
-  button.setFrame(NSMakeRect(layout.menu.x,0,layout.menu.w,PILL_HEIGHT));
-  for(const [view,spot] of [[toggleButton,layout.toggle],[stopButton,layout.stop]]){view.setHidden(!spot);if(spot)view.setFrame(NSMakeRect(spot.x,spot.y,PILL.item,PILL.item));}
-  box.setHidden(false);
+  const layout=indicatorLayout({mode:spot.mode,textWidth});
+  const frame=NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT);holder.setFrame(frame);
+  lightGroup.view.setFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
+  const bars=pillGlyph(status.state,layout)==='pause-bars';light.core.setHidden(bars);light.halo.setHidden(bars);light.pause.setHidden(!bars);
+  capsule.view.setHidden(!layout.capsule);
+  if(layout.capsule){
+   const cw=layout.capsule.w,{w:bw,h:bh}=INDICATOR.button;
+   capsule.view.setFrame(NSMakeRect(layout.capsule.x,0,cw,PILL_HEIGHT));capsule.content.setFrame(NSMakeRect(0,0,cw,PILL_HEIGHT));
+   toggleButton.setFrame(NSMakeRect(layout.toggle.x,layout.toggle.y,bw,bh));stopButton.setFrame(NSMakeRect(layout.stop.x,layout.stop.y,bw,bh));
+   dividers.forEach((d,index)=>{const at=layout.dividers[index];d.view.setHidden(!at);if(at)d.view.setFrame(NSMakeRect(at.x,at.y,INDICATOR.divider.w,INDICATOR.divider.h));});
+   count.setHidden(!layout.text);
+   if(layout.text){const fh=Number(count.frame().size.height),pad=INDICATOR.fieldPad;count.setFrame(NSMakeRect(layout.text.right-layout.text.w-pad,Math.round((PILL_HEIGHT-fh)/2),layout.text.w+pad*2,fh));}
+  }
+  for(const control of [toggleControl,stopControl])if(!layout.capsule&&control.hover)control.hover.setHidden(true);
+  holder.setHidden(false);
+  // The shield's buttons sit exactly over the indicator's.
+  shield.place(window,frame);
+  const cx=layout.capsule?layout.capsule.x:0,{w:bw,h:bh}=INDICATOR.button,cf=count.frame();
+  shields.light.button.setFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
+  shields.toggle.button.setHidden(!layout.capsule);shields.stop.button.setHidden(!layout.capsule);shields.count.button.setHidden(!layout.text);
+  if(layout.capsule){shields.toggle.button.setFrame(NSMakeRect(cx+layout.toggle.x,layout.toggle.y,bw,bh));shields.stop.button.setFrame(NSMakeRect(cx+layout.stop.x,layout.stop.y,bw,bh));}
+  if(layout.text)shields.count.button.setFrame(NSMakeRect(cx+Number(cf.origin.x),0,Number(cf.size.width),PILL_HEIGHT));
+  tip.refresh();
+ }
+ // The indicator follows a live resize through its autoresizing mask, between our 250 ms updates; move
+ // the shield along with it at once, so clicks keep landing on the right control, and drop any tooltip.
+ const resizeKey='r'+(++hoverKeys);let watched=null;
+ function watchResizes(window){
+  const center=NSNotificationCenter.defaultCenter();
+  if(watched){try{center.removeObserver_name_object(tracker(),'NSWindowDidResizeNotification',watched);}catch(_){}delete resizeTargets[resizeKey];watched=null;}
+  if(!window)return;
+  resizeTargets[resizeKey]=w=>{
+   if(closed||!parentWindow||!w||!parentWindow.isEqual(w)||holder.isHidden())return;
+   tip.dismiss();shield.place(parentWindow,holder.frame());
+  };
+  try{center.addObserver_selector_name_object(tracker(),NSSelectorFromString('atlWindowDidResize:'),'NSWindowDidResizeNotification',window);watched=window;}catch(_){delete resizeTargets[resizeKey];}
  }
  return {
   update(next){
    if(closed)return;
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
+   // Attach before colouring: until the indicator is in the window it reports the app's appearance,
+   // not the window's, and the first frame would be drawn in the wrong mode.
+   if(!holder.superview()||!holder.window()||!window.isEqual(holder.window())){holder.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(holder,1,null);parentWindow=window;scannedAt=-Infinity;setPulse(light,status.state!=='paused');}
+   if(shield.attach(window))watchResizes(window);
    if(textKey!==key){render();key=textKey;resized=true;}
-   else if(isDark(box)!==dark){dark=!dark;setGlyphColors(glyphs,status.state==='paused',dark);}
-   if(!box.superview()||!box.window()||!window.isEqual(box.window())){box.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box,1,null);scannedAt=-Infinity;setPulse(glyphs,status.state!=='paused');}
-   const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
+   else if(isDark(holder)!==dark){dark=!dark;colour();}
+   const now=clock(),size=window.contentView().frame().size,contentWidth=Number(size.width),contentHeight=Number(size.height);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
-    const current=box.isHidden()?null:{x:Number(box.frame().origin.x),w:Number(box.frame().size.width)};
-    items=toolbarItems(window,current);scannedAt=now;width=contentWidth;place(window);
-   }else if(resized)place(window);
+    const current=holder.isHidden()?null:{x:Number(holder.frame().origin.x),w:Number(holder.frame().size.width)};
+    items=toolbarItems(window,current);scannedAt=now;width=contentWidth;height=contentHeight;place(window);
+   }else if(resized||contentHeight!==height){height=contentHeight;place(window);}
   },
-  close(){if(closed)return;closed=true;box.removeFromSuperview();}
+  previewTooltip(name){tip.preview(name);},
+  close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,pillTitle,pillWidth,pillLayout,pillGlyph,pausedGrey,PILL,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

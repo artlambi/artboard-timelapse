@@ -2005,10 +2005,9 @@ var TimeLapse = (() => {
         const { alert, read } = buildSettings(options);
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
-      var PILL = { top: 8, height: 36, radius: 18, inset: 4, item: 28, font: 13, lead: 13, glyph: 8, gap: 6, split: 6, symbol: 12 };
-      var LIGHT = { period: 1.6, box: 20, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
-      var COMPACT_WIDTH = PILL.inset * 2 + PILL.item * 2;
-      var DOT_WIDTH = PILL.height;
+      var PILL = { top: 8, height: 36, radius: 18, symbol: 12 };
+      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
+      var LIGHT = { period: 1.6, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var ROW_BOTTOM = 52;
@@ -2016,7 +2015,7 @@ var TimeLapse = (() => {
       var RIGHT_RESERVED = 8;
       var GAP_PADDING = 12;
       var RESCAN_MS = 1e4;
-      function placePill({ items, width, full, compact = COMPACT_WIDTH, dot = DOT_WIDTH, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING, prefer = null }) {
+      function placePill({ items, width, full, compact = indicatorWidth("compact", 0), dot = INDICATOR.light, left = LEFT_RESERVED, right = RIGHT_RESERVED, pad = GAP_PADDING, prefer = null }) {
         const spans = items.filter((i) => i.w > 0 && i.x + i.w > left && i.x < width - right).map((i) => [i.x, i.x + i.w]).sort((a, b) => a[0] - b[0]);
         const gaps = [];
         let cursor = left;
@@ -2042,8 +2041,29 @@ var TimeLapse = (() => {
       function frameLabel(count) {
         return count === 1 ? "1 frame" : count + " frames";
       }
-      function pillTitle(status) {
-        return (status.state === "paused" ? "Paused" : "Recording") + " \xB7 " + status.count;
+      function countText(status) {
+        return String(status.count) + "f";
+      }
+      var TOOLTIP = { height: 25, shadows: [{ opacity: 0.2, radius: 0.5, y: 0 }, { opacity: 0.22, radius: 15, y: -5 }], room: 40, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
+      function videoLength(count, fps = 10, hold = 2) {
+        const seconds = count > 0 ? count / fps + hold : 0;
+        if (seconds < 10) return Math.round(seconds * 10) / 10 + " s";
+        if (seconds < 60) return Math.floor(seconds) + " s";
+        const whole = Math.floor(seconds);
+        return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+      }
+      function tooltipText(target, status) {
+        const paused = status.state === "paused";
+        if (target === "toggle") return { title: paused ? "Resume Recording" : "Pause Recording", detail: "" };
+        if (target === "stop") return { title: "Finish & Create Video", detail: "" };
+        if (target === "count") return { title: frameLabel(status.count), detail: videoLength(status.count, status.fps || 10, status.holdSeconds ?? 2) + " of video" };
+        return null;
+      }
+      function tooltipLayout({ titleWidth, detailWidth, centre, windowWidth }) {
+        const t = TOOLTIP, title = Math.ceil(titleWidth), detail = Math.ceil(detailWidth);
+        const width = t.pad * 2 + title + (detail ? t.gap + detail : 0);
+        const x = Math.round(Math.max(t.margin, Math.min(windowWidth - t.margin - width, centre - width / 2)));
+        return { x, width, title: { x: t.pad, w: title }, detail: detail ? { x: t.pad + title + t.gap, w: detail } : null };
       }
       function menuModel(status) {
         const paused = status.state === "paused";
@@ -2083,26 +2103,28 @@ var TimeLapse = (() => {
         walk(window.contentView(), 0);
         return items;
       }
-      function pillWidth(labelWidth) {
-        return Math.ceil(labelWidth) + PILL.lead + PILL.glyph + PILL.gap + PILL.split + PILL.item * 2 + PILL.inset;
+      function capsuleWidth(mode, textWidth) {
+        const i = INDICATOR, controls = i.inset + i.button.w + i.divider.w + i.button.w;
+        return mode === "full" ? controls + i.divider.w + i.textGap + Math.ceil(textWidth) + i.textRight : controls + i.inset;
       }
-      function pillLayout({ mode = "full", labelWidth, labelHeight, ascender, capHeight }) {
-        const h = PILL.height, g = PILL.glyph, i = PILL.inset, item = PILL.item;
-        if (mode === "dot") return { width: DOT_WIDTH, glyph: { x: (h - g) / 2, y: (h - g) / 2 }, label: null, menu: { x: 0, w: DOT_WIDTH }, toggle: null, stop: null };
-        if (mode === "compact") return { width: COMPACT_WIDTH, glyph: { x: i + (item - g) / 2, y: (h - g) / 2 }, label: null, menu: { x: 0, w: i + item }, toggle: { x: i + item, y: i }, stop: null };
-        const labelY = Math.round((h - labelHeight) / 2), labelTop = h - labelY - labelHeight;
-        const capCentre = labelTop + ascender - capHeight / 2, glyphY = Math.round((h - capCentre - g / 2) * 2) / 2;
-        const width = pillWidth(labelWidth), labelX = PILL.lead + g + PILL.gap, controls = width - i - item * 2;
+      function indicatorWidth(mode, textWidth) {
+        return mode === "dot" ? INDICATOR.light : INDICATOR.light + INDICATOR.gap + capsuleWidth(mode, textWidth);
+      }
+      function indicatorLayout({ mode, textWidth }) {
+        const i = INDICATOR, b = i.button, d = i.divider, h = PILL_HEIGHT;
+        if (mode === "dot") return { width: i.light, capsule: null, toggle: null, stop: null, dividers: [], text: null };
+        const w = capsuleWidth(mode, textWidth), dy = (h - d.h) / 2, by = (h - b.h) / 2;
+        const toggle = { x: i.inset, y: by }, first = { x: i.inset + b.w, y: dy }, stop = { x: first.x + d.w, y: by }, full = mode === "full";
         return {
-          width,
-          glyph: { x: PILL.lead, y: glyphY },
-          label: { x: labelX, y: labelY, w: Math.ceil(labelWidth), h: labelHeight },
-          menu: { x: 0, w: controls },
-          toggle: { x: controls, y: i },
-          stop: { x: controls + item, y: i }
+          width: i.light + i.gap + w,
+          capsule: { x: i.light + i.gap, w },
+          toggle,
+          stop,
+          dividers: full ? [first, { x: stop.x + b.w, y: dy }] : [first],
+          text: full ? { right: w - i.textRight, w: Math.ceil(textWidth) } : null
         };
       }
-      function pillContainer({ width = COMPACT_WIDTH, height = PILL_HEIGHT, radius = PILL.radius } = {}) {
+      function pillContainer({ width = INDICATOR.light, height = PILL_HEIGHT, radius = PILL.radius } = {}) {
         const rect = NSMakeRect(0, 0, width, height), Glass = NSClassFromString("NSGlassEffectView");
         if (Glass) {
           const glass = Glass.alloc().initWithFrame(rect), content = NSView.alloc().initWithFrame(rect);
@@ -2125,36 +2147,49 @@ var TimeLapse = (() => {
         view.setWantsLayer(true);
         return view;
       }
-      function circle(size, offset, color, opacity) {
-        const layer = CALayer.layer();
-        layer.setFrame(NSMakeRect(offset, offset, size, size));
-        layer.setCornerRadius(size / 2);
-        layer.setBackgroundColor(color.CGColor());
-        layer.setOpacity(opacity);
-        return layer;
-      }
-      function recordingGlyphs() {
-        const g = PILL.glyph, inset = (LIGHT.box - g) / 2, red = NSColor.systemRedColor();
-        const light = layerView(LIGHT.box, LIGHT.box), halo = circle(g, inset, red, 0), core = circle(g, inset, red, 1);
-        light.layer().setMasksToBounds(false);
-        light.layer().addSublayer(halo);
-        light.layer().addSublayer(core);
-        const pause = layerView(g, g + 1);
-        const bars = [0, 5].map((x) => {
+      function recordingLight() {
+        const i = INDICATOR, box = i.light, view = layerView(box, box);
+        view.layer().setMasksToBounds(false);
+        const dot = () => {
+          const layer = CALayer.layer();
+          layer.setFrame(NSMakeRect((box - i.dot) / 2, (box - i.dot) / 2, i.dot, i.dot));
+          layer.setCornerRadius(i.dot / 2);
+          return layer;
+        };
+        const halo = dot(), core = dot();
+        halo.setOpacity(0);
+        const pause = CALayer.layer(), bars = [0, 5].map((x) => {
           const bar = CALayer.layer();
-          bar.setFrame(NSMakeRect(x, 0, 3, g + 1));
+          bar.setFrame(NSMakeRect(x, 0, 3, 10));
           bar.setCornerRadius(1);
-          pause.layer().addSublayer(bar);
+          pause.addSublayer(bar);
           return bar;
         });
-        return { light, halo, core, pause, bars };
+        pause.setFrame(NSMakeRect((box - 8) / 2, (box - 10) / 2, 8, 10));
+        for (const layer of [halo, core, pause]) view.layer().addSublayer(layer);
+        return { view, halo, core, pause, bars };
       }
       function pillGlyph(state, layout) {
         if (state !== "paused") return "red-dot";
         return layout.toggle ? "grey-dot" : "pause-bars";
       }
+      function rgb(r, g, b, a = 1) {
+        return NSColor.colorWithSRGBRed_green_blue_alpha(r / 255, g / 255, b / 255, a);
+      }
+      function lightRed(dark) {
+        return dark ? [255, 66, 69] : [255, 56, 60];
+      }
       function pausedGrey(dark) {
-        return dark ? { white: 1, alpha: 0.55 } : { white: 0, alpha: 0.5 };
+        return dark ? { white: 1, alpha: 0.4 } : { white: 0, alpha: 0.3 };
+      }
+      function dividerTones(dark) {
+        return dark ? [{ white: 0, alpha: 0.35 }, { white: 1, alpha: 0.08 }] : [{ white: 0, alpha: 0.1 }, { white: 1, alpha: 0.5 }];
+      }
+      function inkTone(dark) {
+        return { white: dark ? 1 : 0, alpha: INDICATOR.ink };
+      }
+      function grey(t) {
+        return NSColor.colorWithWhite_alpha(t.white, t.alpha);
       }
       function isDark(view) {
         try {
@@ -2163,24 +2198,105 @@ var TimeLapse = (() => {
           return false;
         }
       }
-      function setGlyphColors(glyphs, paused, dark) {
-        const grey = pausedGrey(dark), greyColor = NSColor.colorWithWhite_alpha(grey.white, grey.alpha).CGColor();
-        const light = paused ? greyColor : NSColor.systemRedColor().CGColor();
-        glyphs.core.setBackgroundColor(light);
-        glyphs.halo.setBackgroundColor(light);
-        for (const bar of glyphs.bars) bar.setBackgroundColor(greyColor);
+      function setLightColors(light, paused, dark) {
+        const [r, g, b] = lightRed(dark), greyColor = grey(pausedGrey(dark)).CGColor();
+        light.core.setBackgroundColor(paused ? greyColor : rgb(r, g, b).CGColor());
+        light.halo.setBackgroundColor(rgb(r, g, b).CGColor());
+        for (const bar of light.bars) bar.setBackgroundColor(greyColor);
+      }
+      function etchedDivider() {
+        const view = layerView(INDICATOR.divider.w, INDICATOR.divider.h), lines = [0, 1].map((x) => {
+          const line = CALayer.layer();
+          line.setFrame(NSMakeRect(x, 0, 1, INDICATOR.divider.h));
+          view.layer().addSublayer(line);
+          return line;
+        });
+        return { view, lines };
+      }
+      function setDividerColors(divider, dark) {
+        dividerTones(dark).forEach((tone, index) => divider.lines[index].setBackgroundColor(grey(tone).CGColor()));
+      }
+      var HOVER = { alpha: 0.047 };
+      function hoverFill(dark) {
+        return { white: dark ? 1 : 0, alpha: HOVER.alpha };
+      }
+      var hoverTracker = null;
+      var hoverTargets = {};
+      var resizeTargets = {};
+      var hoverKeys = 0;
+      function tracker() {
+        if (hoverTracker) return hoverTracker;
+        const d = MOClassDescription.allocateDescriptionForClassWithName_superclass("ATLPillHover" + Date.now() + Math.floor(Math.random() * 1e6), NSObject);
+        const target = (event) => {
+          try {
+            return hoverTargets[String(event.trackingArea().userInfo().objectForKey("key"))];
+          } catch (_) {
+            return null;
+          }
+        };
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseEntered:"), function(event) {
+          const t = target(event);
+          if (t) t(true);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseExited:"), function(event) {
+          const t = target(event);
+          if (t) t(false);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("atlWindowDidResize:"), function(note) {
+          for (const f of Object.values(resizeTargets)) try {
+            f(note.object());
+          } catch (_) {
+          }
+        });
+        hoverTracker = d.registerClass().new();
+        return hoverTracker;
+      }
+      function trackHover(view, onHover) {
+        try {
+          const key = "b" + ++hoverKeys;
+          hoverTargets[key] = onHover;
+          view.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0, 0, 0, 0), 1 | 64 | 512, tracker(), { key }));
+          return key;
+        } catch (_) {
+          return null;
+        }
       }
       function controlButton() {
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, PILL.item, PILL.item));
-        button2.setBezelStyle(11);
-        button2.setShowsBorderOnlyWhileMouseInside(true);
+        const { w, h } = INDICATOR.button, button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, h));
         button2.setTitle("");
         button2.setImagePosition(1);
         try {
-          button2.setContentTintColor(NSColor.labelColor());
+          button2.setBordered(false);
+          button2.setWantsLayer(true);
+          const hover = CALayer.layer();
+          hover.setFrame(NSMakeRect(0, 0, w, h));
+          hover.setCornerRadius(h / 2);
+          hover.setHidden(true);
+          button2.layer().insertSublayer_atIndex(hover, 0);
+          return { button: button2, hover, key: null, show(inside) {
+            hover.setHidden(!inside || button2.isHidden());
+          } };
+        } catch (_) {
+          button2.setBezelStyle(11);
+          return { button: button2, hover: null, key: null, show() {
+          } };
+        }
+      }
+      function setButtonColors(control, dark) {
+        try {
+          control.button.setContentTintColor(grey(inkTone(dark)));
         } catch (_) {
         }
-        return button2;
+        setHoverColor(control, dark);
+      }
+      function setHoverColor(control, dark) {
+        if (!control.hover) return;
+        const c = hoverFill(dark);
+        control.hover.setBackgroundColor(NSColor.colorWithWhite_alpha(c.white, c.alpha).CGColor());
+      }
+      function releaseHover(control) {
+        const key = control && (control.key || control);
+        if (typeof key === "string") delete hoverTargets[key];
       }
       function symbol(name, description, { size = PILL.symbol, weight = 0.23 } = {}) {
         try {
@@ -2190,6 +2306,29 @@ var TimeLapse = (() => {
         } catch (_) {
           return null;
         }
+      }
+      var PILL_ICONS = {
+        play: '<path d="M5.36049333,1.54839333 C4.47198,1.00696 3.33333333,1.6465 3.33333333,2.68698 L3.33333333,13.3130667 C3.33333333,14.3536 4.47198667,14.9931333 5.36049333,14.4516667 L14.0793333,9.1386 C14.932,8.619 14.932,7.38106667 14.0793333,6.86146667 L5.36049333,1.54839333 Z"/>',
+        pause: '<g transform="translate(2.6667 2)"><path d="M0,1.33333333 C0,0.596953333 0.596953333,0 1.33333333,0 L2.66666667,0 C3.40304667,0 4,0.596953333 4,1.33333333 L4,10.6666667 C4,11.4030667 3.40304667,12 2.66666667,12 L1.33333333,12 C0.596953333,12 0,11.4030667 0,10.6666667 L0,1.33333333 Z"/><path d="M6.66666667,1.33333333 C6.66666667,0.596953333 7.2636,0 8,0 L9.33333333,0 C10.0697333,0 10.6666667,0.596953333 10.6666667,1.33333333 L10.6666667,10.6666667 C10.6666667,11.4030667 10.0697333,12 9.33333333,12 L8,12 C7.2636,12 6.66666667,11.4030667 6.66666667,10.6666667 L6.66666667,1.33333333 Z"/></g>',
+        stop: '<path d="M3.71207333,1.99999832 C3.54382,1.99999832 3.37995333,1.99999832 3.24118667,2.0113 C3.08878667,2.02375333 2.90896667,2.05312667 2.72801333,2.14532667 C2.47713333,2.27316 2.27316,2.47713333 2.14532667,2.72801333 C2.05312667,2.90896667 2.02375333,3.08878667 2.0113,3.24118667 C1.99999832,3.37995333 1.99999832,3.54381333 1.99999832,3.71206 L1.99999832,12.2879333 C1.99999832,12.4562 1.99999832,12.6200667 2.0113,12.7588 C2.02375333,12.9112 2.05312667,13.0910667 2.14532667,13.272 C2.27316,13.5228667 2.47713333,13.7268667 2.72801333,13.8546667 C2.90896667,13.9468667 3.08878667,13.9762667 3.24118667,13.9887333 C3.37993333,13.9999983 3.54376,13.9999983 3.71198,13.9999983 L12.2879333,13.9999983 C12.4562,13.9999983 12.6200667,13.9999983 12.7588,13.9887333 C12.9112,13.9762667 13.0910667,13.9468667 13.272,13.8546667 C13.5228667,13.7268667 13.7268667,13.5228667 13.8546667,13.272 C13.9468667,13.0910667 13.9762667,12.9112 13.9887333,12.7588 C13.9999983,12.6200667 13.9999983,12.4562667 13.9999983,12.288 L13.9999983,3.71206 C13.9999983,3.54383333 13.9999983,3.37993333 13.9887333,3.24118667 C13.9762667,3.08878667 13.9468667,2.90896667 13.8546667,2.72801333 C13.7268667,2.47713333 13.5228667,2.27316 13.272,2.14532667 C13.0910667,2.05312667 12.9112,2.02375333 12.7588,2.0113 C12.6200667,1.99999832 12.4562,1.99999832 12.2879333,1.99999832 L3.71207333,1.99999832 Z"/>'
+      };
+      function pillIconSVG(name) {
+        const body = PILL_ICONS[name];
+        if (!body) return null;
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="black">' + body + "</g></svg>";
+      }
+      function pillIcon(name, description, fallback) {
+        try {
+          const data = NSString.stringWithString(pillIconSVG(name)).dataUsingEncoding(4), image = NSImage.alloc().initWithData(data);
+          if (image) {
+            image.setSize(NSMakeSize(INDICATOR.icon, INDICATOR.icon));
+            image.setTemplate(true);
+            image.setAccessibilityDescription(description);
+            return image;
+          }
+        } catch (_) {
+        }
+        return symbol(fallback, description);
       }
       function confirmFinish(status) {
         const alert = NSAlert.alloc().init();
@@ -2356,8 +2495,8 @@ var TimeLapse = (() => {
           return false;
         }
       }
-      function setPulse(glyphs, on) {
-        const { halo, core } = glyphs;
+      function setPulse(light, on) {
+        const { halo, core } = light;
         if (!on || reduceMotion()) {
           halo.removeAnimationForKey("ripple");
           core.removeAnimationForKey("beat");
@@ -2389,37 +2528,310 @@ var TimeLapse = (() => {
         halo.addAnimation_forKey(ripple, "ripple");
         core.addAnimation_forKey(beat, "beat");
       }
+      function countString(text, font, color) {
+        const title = NSMutableAttributedString.alloc().init();
+        title.replaceCharactersInRange_withString(NSMakeRange(0, 0), text);
+        title.addAttribute_value_range("NSFont", font, NSMakeRange(0, text.length));
+        title.addAttribute_value_range("NSKern", INDICATOR.kern, NSMakeRange(0, text.length));
+        title.addAttribute_value_range("NSColor", color, NSMakeRange(0, text.length));
+        return title;
+      }
+      function tooltipBox() {
+        const h = TOOLTIP.height, r = h / 2, view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        view.setWantsLayer(true);
+        view.layer().setMasksToBounds(false);
+        const shade = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        shade.setWantsLayer(true);
+        shade.layer().setMasksToBounds(false);
+        view.addSubview(shade);
+        const shadows = TOOLTIP.shadows.map((sh) => {
+          const l = CALayer.layer();
+          l.setShadowColor(NSColor.blackColor().CGColor());
+          l.setShadowOpacity(sh.opacity);
+          l.setShadowOffset(NSMakeSize(0, sh.y));
+          l.setShadowRadius(sh.radius);
+          shade.layer().addSublayer(l);
+          return l;
+        });
+        const mask = CAShapeLayer.layer();
+        mask.setFillRule("even-odd");
+        shade.layer().setMask(mask);
+        const pill = pillContainer({ width: 60, height: h, radius: r });
+        view.addSubview(pill.view);
+        if (!pill.glass) {
+          shade.setHidden(true);
+        }
+        const edge = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+        edge.setWantsLayer(true);
+        edge.layer().setCornerRadius(r);
+        view.addSubview(edge);
+        return { view, content: pill.content, style(width, dark) {
+          const rect = NSMakeRect(0, 0, width, h), room = TOOLTIP.room;
+          for (const v of [shade, pill.view, edge]) v.setFrame(rect);
+          pill.content.setFrame(rect);
+          const path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect, r, r);
+          for (const l of shadows) {
+            l.setFrame(rect);
+            try {
+              l.setShadowPath(path.CGPath());
+            } catch (_) {
+            }
+          }
+          const around = NSBezierPath.bezierPathWithRect(NSMakeRect(-room, -room, width + room * 2, h + room * 2));
+          around.appendBezierPath(path);
+          mask.setFrame(rect);
+          try {
+            mask.setPath(around.CGPath());
+          } catch (_) {
+            shade.layer().setMask(null);
+          }
+          edge.layer().setBorderWidth(dark ? 0.5 : 0);
+          edge.layer().setBorderColor(NSColor.quaternaryLabelColor().CGColor());
+        } };
+      }
+      function overlayPanel({ margin = 0, passThrough = false } = {}) {
+        const panel2 = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 10, 10), 128, 2, false);
+        panel2.setOpaque(false);
+        panel2.setBackgroundColor(NSColor.clearColor());
+        panel2.setHasShadow(false);
+        panel2.setReleasedWhenClosed(false);
+        panel2.setBecomesKeyOnlyIfNeeded(true);
+        panel2.setHidesOnDeactivate(false);
+        try {
+          panel2.setAnimationBehavior(2);
+        } catch (_) {
+        }
+        panel2.setIgnoresMouseEvents(passThrough);
+        const root = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 10, 10));
+        panel2.setContentView(root);
+        let parent = null, shown = false;
+        return {
+          panel: panel2,
+          root,
+          margin,
+          attach(window) {
+            if (parent && parent.isEqual(window)) return false;
+            if (parent) parent.removeChildWindow(panel2);
+            parent = window;
+            window.addChildWindow_ordered(panel2, 1);
+            return true;
+          },
+          // Follow the window's appearance: a panel would otherwise take the app's.
+          match(window) {
+            try {
+              const a = window.effectiveAppearance();
+              if (!panel2.appearance() || String(panel2.appearance().name()) !== String(a.name())) panel2.setAppearance(a);
+            } catch (_) {
+            }
+          },
+          // Place the panel over a rect given in the window's content-view coordinates, plus the margin.
+          place(window, rect) {
+            const r = NSMakeRect(Number(rect.origin.x) - margin, Number(rect.origin.y) - margin, Number(rect.size.width) + margin * 2, Number(rect.size.height) + margin * 2);
+            panel2.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r, null)), true);
+            root.setFrame(NSMakeRect(0, 0, Number(r.size.width), Number(r.size.height)));
+            if (!shown) {
+              panel2.setAlphaValue(1);
+              panel2.setIgnoresMouseEvents(passThrough);
+              shown = true;
+            }
+          },
+          hide() {
+            if (shown) {
+              panel2.setAlphaValue(0);
+              panel2.setIgnoresMouseEvents(true);
+              shown = false;
+            }
+          },
+          isShown() {
+            return shown;
+          },
+          close() {
+            if (parent) parent.removeChildWindow(panel2);
+            parent = null;
+            panel2.orderOut(null);
+            panel2.close();
+          }
+        };
+      }
+      function rectInContent(view, window) {
+        const own = view.window();
+        if (!own) return null;
+        const screen = own.convertRectToScreen(view.convertRect_toView(view.bounds(), null));
+        return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen), null);
+      }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish }) {
-        const container = pillContainer(), box = container.view, content = container.content;
-        box.setIdentifier("timelapse-indicator");
-        box.setAutoresizingMask(1 | 4 | 8);
-        const font = NSFont.systemFontOfSize(PILL.font), label2 = NSTextField.labelWithString("");
-        label2.setFont(font);
-        label2.setTextColor(NSColor.labelColor());
-        label2.setLineBreakMode(4);
-        const glyphs = recordingGlyphs();
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, DOT_WIDTH, PILL_HEIGHT));
+        const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
+        holder.setIdentifier("timelapse-indicator");
+        holder.setAutoresizingMask(1 | 4 | 8);
+        holder.setHidden(true);
+        const shield = overlayPanel();
+        shield.hide();
+        function shieldButton(onHover) {
+          const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, 10, 10));
+          b.setBordered(false);
+          b.setTitle("");
+          b.setTransparent(true);
+          try {
+            b.setAccessibilityElement(false);
+          } catch (_) {
+          }
+          shield.root.addSubview(b);
+          return { button: b, key: trackHover(b, onHover) };
+        }
+        const lightGroup = pillContainer({ width: INDICATOR.light }), capsule = pillContainer({ width: indicatorWidth("compact", 0) - INDICATOR.light - INDICATOR.gap });
+        holder.addSubview(lightGroup.view);
+        holder.addSubview(capsule.view);
+        let mono;
+        try {
+          mono = NSFont.monospacedSystemFontOfSize_weight(INDICATOR.font, INDICATOR.weight);
+        } catch (_) {
+        }
+        if (!mono) mono = NSFont.systemFontOfSize(INDICATOR.font);
+        const count = NSTextField.labelWithString("");
+        count.setLineBreakMode(4);
+        count.setAlignment(1);
+        count.setWantsLayer(true);
+        const light = recordingLight();
+        lightGroup.content.addSubview(light.view);
+        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         button2.setBordered(false);
         button2.setTitle("");
         button2.setTransparent(true);
-        const toggleButton = controlButton(), stopButton = controlButton();
-        stopButton.setImage(symbol("stop.fill", "Finish"));
-        stopButton.setToolTip("Finish and create the video");
+        lightGroup.content.addSubview(button2);
+        const tip = tooltipView();
+        const toggleControl = controlButton(), stopControl = controlButton(), toggleButton = toggleControl.button, stopButton = stopControl.button;
+        const shields = {
+          light: shieldButton(() => {
+          }),
+          toggle: shieldButton((inside) => {
+            toggleControl.show(inside);
+            tip.hover("toggle", inside);
+          }),
+          stop: shieldButton((inside) => {
+            stopControl.show(inside);
+            tip.hover("stop", inside);
+          }),
+          count: shieldButton((inside) => tip.hover("count", inside))
+        };
+        stopButton.setImage(pillIcon("stop", "Finish", "stop.fill"));
         stopButton.setAccessibilityLabel("Finish and create the video");
-        for (const view of [glyphs.light, glyphs.pause, label2, button2, toggleButton, stopButton]) content.addSubview(view);
-        let status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = COMPACT_WIDTH, closed = false, metrics = null, placed = null;
+        const tipKeys = Object.values(shields).map((s) => s.key);
+        const dividers = [etchedDivider(), etchedDivider()];
+        for (const view of [toggleButton, stopButton, ...dividers.map((d) => d.view), count]) capsule.content.addSubview(view);
+        let parentWindow = null, height = -1, status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = indicatorWidth("full", 0), closed = false, textWidth = 0, placed = null;
+        const views = { toggle: toggleButton, stop: stopButton, count };
+        function tooltipView() {
+          let box = null, title = null, detail = null, target = null, timer, lastHidden = -Infinity;
+          const tipPanel = overlayPanel({ margin: TOOLTIP.margin + 16, passThrough: true });
+          tipPanel.hide();
+          const font = NSFont.systemFontOfSize(TOOLTIP.font);
+          function label2(color) {
+            const field = NSTextField.labelWithString("");
+            field.setFont(font);
+            field.setTextColor(color);
+            return field;
+          }
+          function hide() {
+            if (timer !== void 0) {
+              timers.clearTimeout(timer);
+              timer = void 0;
+            }
+            if (tipPanel.isShown()) {
+              tipPanel.hide();
+              lastHidden = Date.now();
+            }
+          }
+          function show() {
+            timer = void 0;
+            const view = views[target], window = parentWindow;
+            if (closed || !status || !view || !window || view.isHiddenOrHasHiddenAncestor()) {
+              hide();
+              target = null;
+              return;
+            }
+            const text = tooltipText(target, status);
+            if (!text) return;
+            if (!box) {
+              box = tooltipBox();
+              title = label2(NSColor.labelColor());
+              detail = label2(NSColor.secondaryLabelColor());
+              box.content.addSubview(title);
+              box.content.addSubview(detail);
+              tipPanel.root.addSubview(box.view);
+            }
+            tipPanel.attach(window);
+            tipPanel.match(window);
+            title.setStringValue(text.title);
+            detail.setStringValue(text.detail);
+            title.sizeToFit();
+            detail.sizeToFit();
+            const pad = INDICATOR.fieldPad, content = window.contentView(), at = rectInContent(view, window), under = rectInContent(holder, window);
+            if (!at || !under) return;
+            const layout = tooltipLayout({
+              titleWidth: text.title ? Number(title.frame().size.width) - pad * 2 : 0,
+              detailWidth: text.detail ? Number(detail.frame().size.width) - pad * 2 : 0,
+              centre: Number(at.origin.x) + Number(at.size.width) / 2,
+              windowWidth: Number(content.frame().size.width)
+            });
+            const h = TOOLTIP.height, y = Number(under.origin.y) - TOOLTIP.below - h, fh = Number(title.frame().size.height), ty = Math.round((h - fh) / 2);
+            tipPanel.place(window, NSMakeRect(layout.x, y, layout.width, h));
+            box.view.setFrame(NSMakeRect(tipPanel.margin, tipPanel.margin, layout.width, h));
+            box.style(layout.width, isDark(holder));
+            title.setFrame(NSMakeRect(layout.title.x - pad, ty, layout.title.w + pad * 2, fh));
+            detail.setHidden(!layout.detail);
+            if (layout.detail) detail.setFrame(NSMakeRect(layout.detail.x - pad, ty, layout.detail.w + pad * 2, fh));
+          }
+          return {
+            // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
+            // tooltip straight away, as in Sketch.
+            hover(name, inside) {
+              if (inside) {
+                hide();
+                target = name;
+                timer = timers.setTimeout(show, Date.now() - lastHidden < TOOLTIP.quick ? 0 : TOOLTIP.delay);
+              } else if (target === name) {
+                hide();
+                target = null;
+              }
+            },
+            dismiss() {
+              hide();
+              target = null;
+            },
+            // Shows a tooltip now, without waiting for the pointer: for rendering checks.
+            preview(name) {
+              hide();
+              target = name;
+              show();
+            },
+            refresh() {
+              if (tipPanel.isShown()) show();
+            },
+            close() {
+              hide();
+              tipPanel.close();
+            }
+          };
+        }
         function run(action) {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
           if (action === "folder") onShowFolder();
         }
-        toggleButton.setCOSJSTargetFunction(() => {
+        const doToggle = () => {
+          tip.dismiss();
           if (status && !closed) onToggle();
-        });
-        stopButton.setCOSJSTargetFunction(() => {
+        }, doStop = () => {
+          tip.dismiss();
           if (status && !closed && confirm(status) && !closed) onFinish();
-        });
+        };
+        toggleButton.setCOSJSTargetFunction(doToggle);
+        shields.toggle.button.setCOSJSTargetFunction(doToggle);
+        stopButton.setCOSJSTargetFunction(doStop);
+        shields.stop.button.setCOSJSTargetFunction(doStop);
+        shields.light.button.setCOSJSTargetFunction(() => button2.performClick(null));
         button2.setCOSJSTargetFunction(() => {
+          tip.dismiss();
           if (!status || closed) return;
           const menu = NSMenu.alloc().initWithTitle("Artboard Time-lapse");
           menu.setAutoenablesItems(false);
@@ -2436,50 +2848,107 @@ var TimeLapse = (() => {
             }
             menu.addItem(item);
           }
-          menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -6), box);
+          menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -6), lightGroup.view);
         });
+        function colour() {
+          const paused = status.state === "paused";
+          setLightColors(light, paused, dark);
+          for (const c of [toggleControl, stopControl]) setButtonColors(c, dark);
+          for (const d of dividers) setDividerColors(d, dark);
+          const ink = inkTone(dark);
+          count.setAttributedStringValue(countString(countText(status), mono, grey({ white: ink.white, alpha: 1 })));
+          count.setAlphaValue(ink.alpha);
+        }
         function render() {
           const paused = status.state === "paused";
-          label2.setStringValue(pillTitle(status));
-          label2.sizeToFit();
-          dark = isDark(box);
-          setGlyphColors(glyphs, paused, dark);
-          setPulse(glyphs, !paused);
-          button2.setToolTip("Artboard Time-lapse is " + (paused ? "paused" : "recording") + " \u201C" + status.name + "\u201D. Click for options.");
-          toggleButton.setImage(symbol(paused ? "play.fill" : "pause.fill", paused ? "Resume" : "Pause"));
-          toggleButton.setToolTip(paused ? "Resume recording" : "Pause recording");
+          dark = isDark(holder);
+          colour();
+          count.sizeToFit();
+          textWidth = Number(count.frame().size.width) - INDICATOR.fieldPad * 2;
+          fullWidth = indicatorWidth("full", textWidth);
+          setPulse(light, !paused);
+          toggleButton.setImage(paused ? pillIcon("play", "Resume", "play.fill") : pillIcon("pause", "Pause", "pause.fill"));
           toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
-          const size = label2.frame().size;
-          metrics = { labelWidth: Number(size.width), labelHeight: Number(size.height), ascender: Number(font.ascender()), capHeight: Number(font.capHeight()) };
-          fullWidth = pillWidth(metrics.labelWidth);
+          count.setAccessibilityLabel(frameLabel(status.count) + ", " + videoLength(status.count, status.fps || 10, status.holdSeconds ?? 2) + " of video");
+          tip.refresh();
         }
         function place(window) {
           const bounds = window.contentView().frame(), w = Number(bounds.size.width), h = Number(bounds.size.height);
           const prefer = placed && placed.windowWidth === w ? { x: placed.x } : null;
           const spot = placePill({ items, width: w, full: fullWidth, prefer });
           if (spot.mode === "hidden") {
-            box.setHidden(true);
+            holder.setHidden(true);
+            shield.hide();
+            tip.dismiss();
             return;
           }
           placed = { x: spot.x, windowWidth: w };
-          const layout = pillLayout({ ...metrics, mode: spot.mode }), g = PILL.glyph;
-          box.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
-          content.setFrame(NSMakeRect(0, 0, layout.width, PILL_HEIGHT));
-          const spill = (LIGHT.box - g) / 2;
-          glyphs.light.setFrame(NSMakeRect(layout.glyph.x - spill, layout.glyph.y - spill, LIGHT.box, LIGHT.box));
-          glyphs.pause.setFrame(NSMakeRect(layout.glyph.x, layout.glyph.y - 0.5, g, g + 1));
+          const layout = indicatorLayout({ mode: spot.mode, textWidth });
+          const frame = NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT);
+          holder.setFrame(frame);
+          lightGroup.view.setFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
           const bars = pillGlyph(status.state, layout) === "pause-bars";
-          glyphs.light.setHidden(bars);
-          glyphs.pause.setHidden(!bars);
-          label2.setHidden(!layout.label);
-          if (layout.label) label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
-          button2.setFrame(NSMakeRect(layout.menu.x, 0, layout.menu.w, PILL_HEIGHT));
-          for (const [view, spot2] of [[toggleButton, layout.toggle], [stopButton, layout.stop]]) {
-            view.setHidden(!spot2);
-            if (spot2) view.setFrame(NSMakeRect(spot2.x, spot2.y, PILL.item, PILL.item));
+          light.core.setHidden(bars);
+          light.halo.setHidden(bars);
+          light.pause.setHidden(!bars);
+          capsule.view.setHidden(!layout.capsule);
+          if (layout.capsule) {
+            const cw = layout.capsule.w, { w: bw2, h: bh2 } = INDICATOR.button;
+            capsule.view.setFrame(NSMakeRect(layout.capsule.x, 0, cw, PILL_HEIGHT));
+            capsule.content.setFrame(NSMakeRect(0, 0, cw, PILL_HEIGHT));
+            toggleButton.setFrame(NSMakeRect(layout.toggle.x, layout.toggle.y, bw2, bh2));
+            stopButton.setFrame(NSMakeRect(layout.stop.x, layout.stop.y, bw2, bh2));
+            dividers.forEach((d, index) => {
+              const at = layout.dividers[index];
+              d.view.setHidden(!at);
+              if (at) d.view.setFrame(NSMakeRect(at.x, at.y, INDICATOR.divider.w, INDICATOR.divider.h));
+            });
+            count.setHidden(!layout.text);
+            if (layout.text) {
+              const fh = Number(count.frame().size.height), pad = INDICATOR.fieldPad;
+              count.setFrame(NSMakeRect(layout.text.right - layout.text.w - pad, Math.round((PILL_HEIGHT - fh) / 2), layout.text.w + pad * 2, fh));
+            }
           }
-          box.setHidden(false);
+          for (const control of [toggleControl, stopControl]) if (!layout.capsule && control.hover) control.hover.setHidden(true);
+          holder.setHidden(false);
+          shield.place(window, frame);
+          const cx = layout.capsule ? layout.capsule.x : 0, { w: bw, h: bh } = INDICATOR.button, cf = count.frame();
+          shields.light.button.setFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
+          shields.toggle.button.setHidden(!layout.capsule);
+          shields.stop.button.setHidden(!layout.capsule);
+          shields.count.button.setHidden(!layout.text);
+          if (layout.capsule) {
+            shields.toggle.button.setFrame(NSMakeRect(cx + layout.toggle.x, layout.toggle.y, bw, bh));
+            shields.stop.button.setFrame(NSMakeRect(cx + layout.stop.x, layout.stop.y, bw, bh));
+          }
+          if (layout.text) shields.count.button.setFrame(NSMakeRect(cx + Number(cf.origin.x), 0, Number(cf.size.width), PILL_HEIGHT));
+          tip.refresh();
+        }
+        const resizeKey = "r" + ++hoverKeys;
+        let watched = null;
+        function watchResizes(window) {
+          const center = NSNotificationCenter.defaultCenter();
+          if (watched) {
+            try {
+              center.removeObserver_name_object(tracker(), "NSWindowDidResizeNotification", watched);
+            } catch (_) {
+            }
+            delete resizeTargets[resizeKey];
+            watched = null;
+          }
+          if (!window) return;
+          resizeTargets[resizeKey] = (w) => {
+            if (closed || !parentWindow || !w || !parentWindow.isEqual(w) || holder.isHidden()) return;
+            tip.dismiss();
+            shield.place(parentWindow, holder.frame());
+          };
+          try {
+            center.addObserver_selector_name_object(tracker(), NSSelectorFromString("atlWindowDidResize:"), "NSWindowDidResizeNotification", window);
+            watched = window;
+          } catch (_) {
+            delete resizeTargets[resizeKey];
+          }
         }
         return {
           update(next) {
@@ -2489,37 +2958,51 @@ var TimeLapse = (() => {
             const textKey = [next.state, next.count].join("|");
             status = next;
             let resized = false;
+            if (!holder.superview() || !holder.window() || !window.isEqual(holder.window())) {
+              holder.removeFromSuperview();
+              window.contentView().addSubview_positioned_relativeTo(holder, 1, null);
+              parentWindow = window;
+              scannedAt = -Infinity;
+              setPulse(light, status.state !== "paused");
+            }
+            if (shield.attach(window)) watchResizes(window);
             if (textKey !== key) {
               render();
               key = textKey;
               resized = true;
-            } else if (isDark(box) !== dark) {
+            } else if (isDark(holder) !== dark) {
               dark = !dark;
-              setGlyphColors(glyphs, status.state === "paused", dark);
+              colour();
             }
-            if (!box.superview() || !box.window() || !window.isEqual(box.window())) {
-              box.removeFromSuperview();
-              window.contentView().addSubview_positioned_relativeTo(box, 1, null);
-              scannedAt = -Infinity;
-              setPulse(glyphs, status.state !== "paused");
-            }
-            const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
+            const now = clock(), size = window.contentView().frame().size, contentWidth = Number(size.width), contentHeight = Number(size.height);
             if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
-              const current = box.isHidden() ? null : { x: Number(box.frame().origin.x), w: Number(box.frame().size.width) };
+              const current = holder.isHidden() ? null : { x: Number(holder.frame().origin.x), w: Number(holder.frame().size.width) };
               items = toolbarItems(window, current);
               scannedAt = now;
               width = contentWidth;
+              height = contentHeight;
               place(window);
-            } else if (resized) place(window);
+            } else if (resized || contentHeight !== height) {
+              height = contentHeight;
+              place(window);
+            }
+          },
+          previewTooltip(name) {
+            tip.preview(name);
           },
           close() {
             if (closed) return;
             closed = true;
-            box.removeFromSuperview();
+            watchResizes(null);
+            tip.close();
+            for (const k of [toggleControl, stopControl, ...tipKeys]) releaseHover(k);
+            setPulse(light, false);
+            shield.close();
+            holder.removeFromSuperview();
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, pillTitle, pillWidth, pillLayout, pillGlyph, pausedGrey, PILL, LIGHT };
+      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
