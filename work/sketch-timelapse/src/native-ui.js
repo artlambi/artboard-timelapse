@@ -60,7 +60,7 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // Glass geometry matches Sketch 2026.4's toolbar: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, groups 8 pt apart. The rest follows the user's Sketch mockup.
 const PILL={top:8,height:36,radius:18,symbol:12};
-const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,ring:28,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
+const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
 // The light's pulse: the dot beats slightly while a soft halo grows from its edge and fades, once per
 // period (after LottieFiles' "Dot recording light red"). Still while paused and with Reduce Motion.
 const LIGHT={period:1.6,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
@@ -148,23 +148,19 @@ function pillContainer({width=INDICATOR.light,height=PILL_HEIGHT,radius=PILL.rad
  return {view:box,content:box.contentView(),glass:false};
 }
 function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
-// The light, 36 pt square: a 10 pt dot inside a 28 pt ring that glows red from its edge inward (the
-// mockup's 0.5 pt border at 24% and inner glow at 50%, painted as a radial gradient image), with the halo
-// rippling out from the dot while recording. Pause bars stand in
-// for the dot when the light is shown alone and paused.
+// The light, 36 pt square: a 10 pt red dot that beats while a halo ripples out from it. Pause bars
+// stand in for the dot when the light is shown alone and paused.
 function recordingLight(){
  const i=INDICATOR,box=i.light,view=layerView(box,box);view.layer().setMasksToBounds(false);
- const ring=CALayer.layer();ring.setFrame(NSMakeRect((box-i.ring)/2,(box-i.ring)/2,i.ring,i.ring));
- ring.setCornerRadius(i.ring/2);ring.setMasksToBounds(true);ring.setBorderWidth(0.5);
  // Plain sublayers scale about their centre (a view's own layer scales from its corner).
  const dot=()=>{const layer=CALayer.layer();layer.setFrame(NSMakeRect((box-i.dot)/2,(box-i.dot)/2,i.dot,i.dot));layer.setCornerRadius(i.dot/2);return layer;};
  const halo=dot(),core=dot();halo.setOpacity(0);
  const pause=CALayer.layer(),bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,10));bar.setCornerRadius(1);pause.addSublayer(bar);return bar;});
  pause.setFrame(NSMakeRect((box-8)/2,(box-10)/2,8,10));
- for(const layer of [ring,halo,core,pause])view.layer().addSublayer(layer);
- return {view,ring,halo,core,pause,bars};
+ for(const layer of [halo,core,pause])view.layer().addSublayer(layer);
+ return {view,halo,core,pause,bars};
 }
-// While paused the light goes still and grey and its ring disappears. When the light is shown alone
+// While paused the light goes still and grey. When the light is shown alone
 // there is no Resume button beside it, so pause bars show instead: colour alone is too weak a cue.
 function pillGlyph(state,layout){
  if(state!=='paused')return 'red-dot';
@@ -187,20 +183,7 @@ function isDark(view){
 function setLightColors(light,paused,dark){
  const [r,g,b]=lightRed(dark),greyColor=grey(pausedGrey(dark)).CGColor();
  light.core.setBackgroundColor(paused?greyColor:rgb(r,g,b).CGColor());light.halo.setBackgroundColor(rgb(r,g,b).CGColor());
- light.ring.setContents(glowImage(INDICATOR.ring,[r,g,b]));
- light.ring.setBorderColor(rgb(r,g,b,0.24).CGColor());light.ring.setHidden(paused);
  for(const bar of light.bars)bar.setBackgroundColor(greyColor);
-}
-// The ring's inner glow: red, clear at the centre and strongest at the edge, like the mockup's inner
-// shadow (red at 50%, blur 10). Painted into an image because CAGradientLayer's colours don't cross
-// Sketch's script bridge.
-const GLOW=[0.03,0.04,0.07,0.15,0.32];
-function glowImage(size,[r,g,b]){
- const image=NSImage.alloc().initWithSize(NSMakeSize(size,size)),centre=NSMakePoint(size/2,size/2);
- image.lockFocus();
- NSGradient.alloc().initWithColors(GLOW.map(a=>rgb(r,g,b,a))).drawFromCenter_radius_toCenter_radius_options(centre,0,centre,size/2,0);
- image.unlockFocus();
- return image;
 }
 function etchedDivider(){
  const view=layerView(INDICATOR.divider.w,INDICATOR.divider.h),lines=[0,1].map(x=>{const line=CALayer.layer();line.setFrame(NSMakeRect(x,0,1,INDICATOR.divider.h));view.layer().addSublayer(line);return line;});

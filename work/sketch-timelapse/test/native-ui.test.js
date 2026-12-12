@@ -89,11 +89,10 @@ test('the indicator matches Sketch 2026.4\'s glass groups and the mockup: a 36 p
  const wider=indicatorLayout({mode:'full',textWidth:46});
  assert.deepEqual([wider.toggle.x,wider.stop.x],[4,38]);assert.equal(wider.text.right-wider.text.w,full.text.right-full.text.w);
 });
-test('the light\'s halo stays inside its ring, and the mockup\'s 10 pt dot sits in a 28 pt ring',()=>{
+test('the light\'s 10 pt dot and its rippling halo stay inside the 36 pt circle',()=>{
  const {INDICATOR,LIGHT}=fixture().ui;
- assert.deepEqual([INDICATOR.dot,INDICATOR.ring],[10,28]);
- assert.ok(INDICATOR.dot*LIGHT.halo.to<=INDICATOR.ring,'the halo stays inside the ring');
- assert.ok(INDICATOR.dot*Math.max(...LIGHT.beat.values)<INDICATOR.ring);
+ assert.equal(INDICATOR.dot,10);
+ assert.ok(INDICATOR.dot*LIGHT.halo.to<INDICATOR.light,'the halo stays inside the circle');
  for(const track of [LIGHT.beat,LIGHT.halo.fade]){assert.equal(track.values.length,track.keyTimes.length);assert.equal(track.keyTimes.at(-1),1);}
  assert.equal(LIGHT.halo.fade.values.at(-1),0,'the halo fully fades before the next beat');
 });
