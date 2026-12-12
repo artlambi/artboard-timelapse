@@ -184,8 +184,7 @@ test('the pill buttons hover like Sketch\'s toolbar items: a faint circle, black
 });
 test('tooltips name each control, and the frame count says how long the video will be',()=>{
  const {tooltipText,videoLength}=fixture().ui,rec={state:'recording',count:120,name:'Home'},paused={...rec,state:'paused'};
- assert.deepEqual({...tooltipText('light',rec)},{title:'Recording',detail:'Home'});
- assert.deepEqual({...tooltipText('light',paused)},{title:'Paused',detail:'Home'});
+ assert.equal(tooltipText('light',rec),null,'the light has no tooltip');
  assert.equal(tooltipText('toggle',rec).title,'Pause Recording');assert.equal(tooltipText('toggle',paused).title,'Resume Recording');
  assert.equal(tooltipText('stop',rec).title,'Finish & Create Video');
  assert.deepEqual({...tooltipText('count',rec)},{title:'120 frames',detail:'12 s of video'});

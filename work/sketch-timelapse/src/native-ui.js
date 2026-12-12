@@ -103,7 +103,6 @@ function videoLength(count,fps=10){
 }
 function tooltipText(target,status){
  const paused=status.state==='paused';
- if(target==='light')return {title:paused?'Paused':'Recording',detail:status.name||''};
  if(target==='toggle')return {title:paused?'Resume Recording':'Pause Recording',detail:''};
  if(target==='stop')return {title:'Finish & Create Video',detail:''};
  if(target==='count')return {title:frameLabel(status.count),detail:videoLength(status.count,status.fps||10)+' of video'};
@@ -425,11 +424,12 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const tip=tooltipView();
  const toggleControl=controlButton(inside=>tip.hover('toggle',inside)),stopControl=controlButton(inside=>tip.hover('stop',inside)),toggleButton=toggleControl.button,stopButton=stopControl.button;
  stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setAccessibilityLabel('Finish and create the video');
- const tipKeys=[trackHover(button,inside=>tip.hover('light',inside)),trackHover(count,inside=>tip.hover('count',inside))];
+ // The light needs no tooltip: it says what it is, and clicking it opens the menu.
+ const tipKeys=[trackHover(count,inside=>tip.hover('count',inside))];
  const dividers=[etchedDivider(),etchedDivider()];
  for(const view of [toggleButton,stopButton,...dividers.map(d=>d.view),count])capsule.content.addSubview(view);
  let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=indicatorWidth('full',0),closed=false,textWidth=0,placed=null;
- const views={light:button,toggle:toggleButton,stop:stopButton,count};
+ const views={toggle:toggleButton,stop:stopButton,count};
  function tooltipView(){
   let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;
   const font=NSFont.systemFontOfSize(TOOLTIP.font);
