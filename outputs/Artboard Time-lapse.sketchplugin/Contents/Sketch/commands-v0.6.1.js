@@ -2006,8 +2006,8 @@ var TimeLapse = (() => {
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
       var PILL = { top: 8, height: 36, radius: 18, symbol: 12 };
-      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
-      var LIGHT = { period: 1.6, halo: { from: 1, to: 2.4, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
+      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 8, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
+      var LIGHT = { period: 1.6, halo: { from: 1, to: 3, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var ROW_BOTTOM = 52;
