@@ -2047,7 +2047,7 @@ var TimeLapse = (() => {
       var TOOLTIP = { height: 25, shadow: { opacity: 0.16, radius: 6, y: -2 }, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
       var TOOLTIP_MATERIAL = 6;
       function tooltipTones(dark) {
-        return dark ? { tint: { white: 1, alpha: 0.04 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { tint: { white: 1, alpha: 0.32 }, edge: { white: 0, alpha: 0.22 }, highlight: { white: 1, alpha: 0 } };
+        return dark ? { tint: { white: 1, alpha: 0.04 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { tint: { white: 1, alpha: 0.32 }, edge: { white: 0, alpha: 0.28 }, highlight: { white: 1, alpha: 0 } };
       }
       function videoLength(count, fps = 10) {
         const seconds = count / fps;

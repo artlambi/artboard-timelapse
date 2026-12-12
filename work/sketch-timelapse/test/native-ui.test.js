@@ -195,7 +195,7 @@ test('a tooltip matches Sketch\'s: a solid 25 pt capsule with a hairline, 11 pt 
  assert.deepEqual([TOOLTIP.height,TOOLTIP.pad,TOOLTIP.below,TOOLTIP.font],[25,11,4,11]);
  const light=tooltipTones(false),dark=tooltipTones(true);
  for(const t of [light,dark])assert.ok(t.tint.white===1&&t.tint.alpha>0&&t.tint.alpha<1,'a see-through white over the blur, not an opaque fill');
- assert.deepEqual({...light.edge},{white:0,alpha:0.22});assert.ok(dark.highlight.alpha>0,'dark mode has a light inner line');assert.equal(light.highlight.alpha,0,'light mode does not');
+ assert.deepEqual({...light.edge},{white:0,alpha:0.28});assert.ok(dark.highlight.alpha>0,'dark mode has a light inner line');assert.equal(light.highlight.alpha,0,'light mode does not');
  const both=JSON.parse(JSON.stringify(tooltipLayout({titleWidth:50,detailWidth:60,centre:300,windowWidth:1000})));
  assert.deepEqual(both,{x:232,width:137,title:{x:11,w:50},detail:{x:66,w:60}});
  const single=tooltipLayout({titleWidth:50,detailWidth:0,centre:300,windowWidth:1000});
