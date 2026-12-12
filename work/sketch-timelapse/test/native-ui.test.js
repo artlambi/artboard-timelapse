@@ -182,3 +182,22 @@ test('the pill buttons hover like Sketch\'s toolbar items: a faint circle, black
  const {hoverFill}=fixture().ui;
  assert.deepEqual({...hoverFill(false)},{white:0,alpha:0.047});assert.deepEqual({...hoverFill(true)},{white:1,alpha:0.047});
 });
+test('tooltips name each control, and the frame count says how long the video will be',()=>{
+ const {tooltipText,videoLength}=fixture().ui,rec={state:'recording',count:120,name:'Home'},paused={...rec,state:'paused'};
+ assert.deepEqual({...tooltipText('light',rec)},{title:'Recording',detail:'Home'});
+ assert.deepEqual({...tooltipText('light',paused)},{title:'Paused',detail:'Home'});
+ assert.equal(tooltipText('toggle',rec).title,'Pause Recording');assert.equal(tooltipText('toggle',paused).title,'Resume Recording');
+ assert.equal(tooltipText('stop',rec).title,'Finish & Create Video');
+ assert.deepEqual({...tooltipText('count',rec)},{title:'120 frames',detail:'12 s of video'});
+ assert.deepEqual([videoLength(1),videoLength(25),videoLength(125),videoLength(600),videoLength(6150)],['0.1 s','2.5 s','12 s','1:00','10:15']);
+});
+test('a tooltip matches Sketch\'s: 26 pt glass, 11 pt padding, centred under its item and kept inside the window',()=>{
+ const {tooltipLayout,TOOLTIP}=fixture().ui;
+ assert.deepEqual([TOOLTIP.height,TOOLTIP.pad,TOOLTIP.below,TOOLTIP.font],[26,11,4,11]);
+ const both=JSON.parse(JSON.stringify(tooltipLayout({titleWidth:50,detailWidth:60,centre:300,windowWidth:1000})));
+ assert.deepEqual(both,{x:232,width:137,title:{x:11,w:50},detail:{x:66,w:60}});
+ const single=tooltipLayout({titleWidth:50,detailWidth:0,centre:300,windowWidth:1000});
+ assert.equal(single.width,72);assert.equal(single.detail,null);
+ assert.equal(tooltipLayout({titleWidth:50,detailWidth:0,centre:10,windowWidth:1000}).x,8,'clamped at the left');
+ assert.equal(tooltipLayout({titleWidth:50,detailWidth:0,centre:995,windowWidth:1000}).x,1000-8-72,'clamped at the right');
+});

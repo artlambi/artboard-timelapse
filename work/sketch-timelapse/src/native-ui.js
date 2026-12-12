@@ -90,6 +90,32 @@ function placePill({items,width,full,compact=indicatorWidth('compact',0),dot=IND
 function frameLabel(count){return count===1?'1 frame':count+' frames';}
 // "120f": the frame count, with f for frames as animators write it.
 function countText(status){return String(status.count)+'f';}
+// Hover tooltips in the style of Sketch's toolbar: a small glass capsule 4 pt below the group, the name
+// in the label colour and a detail in grey after it (where Sketch shows the tool's shortcut). Measured
+// from Sketch 2026.4: 26 pt tall, 11 pt text, about 11 pt of padding at each end.
+const TOOLTIP={height:26,pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
+// How long the video will run: recordings are 10 frames a second.
+function videoLength(count,fps=10){
+ const seconds=count/fps;
+ if(seconds<10)return (Math.round(seconds*10)/10)+' s';
+ if(seconds<60)return Math.floor(seconds)+' s';
+ const whole=Math.floor(seconds);return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
+}
+function tooltipText(target,status){
+ const paused=status.state==='paused';
+ if(target==='light')return {title:paused?'Paused':'Recording',detail:status.name||''};
+ if(target==='toggle')return {title:paused?'Resume Recording':'Pause Recording',detail:''};
+ if(target==='stop')return {title:'Finish & Create Video',detail:''};
+ if(target==='count')return {title:frameLabel(status.count),detail:videoLength(status.count,status.fps||10)+' of video'};
+ return null;
+}
+// Centred under the item it describes, kept inside the window.
+function tooltipLayout({titleWidth,detailWidth,centre,windowWidth}){
+ const t=TOOLTIP,title=Math.ceil(titleWidth),detail=Math.ceil(detailWidth);
+ const width=t.pad*2+title+(detail?t.gap+detail:0);
+ const x=Math.round(Math.max(t.margin,Math.min(windowWidth-t.margin-width,centre-width/2)));
+ return {x,width,title:{x:t.pad,w:title},detail:detail?{x:t.pad+title+t.gap,w:detail}:null};
+}
 function menuModel(status){
  const paused=status.state==='paused';
  return [
@@ -206,16 +232,21 @@ function tracker(){
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseExited:'),function(event){const t=target(event);if(t)t(false);});
  hoverTracker=d.registerClass().new();return hoverTracker;
 }
-function controlButton(){
+// Follow the pointer in and out of a view: entered/exited (1), always active even when Sketch isn't
+// frontmost (64), following the view's bounds (512). Returns the key to release, or null.
+function trackHover(view,onHover){
+ try{const key='b'+(++hoverKeys);hoverTargets[key]=onHover;view.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0,0,0,0),1|64|512,tracker(),{key}));return key;}
+ catch(_){return null;}
+}
+function controlButton(onHover=()=>{}){
  const {w,h}=INDICATOR.button,button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,h));
  button.setTitle('');button.setImagePosition(1);
  try{
   button.setBordered(false);button.setWantsLayer(true);
   const hover=CALayer.layer();hover.setFrame(NSMakeRect(0,0,w,h));hover.setCornerRadius(h/2);hover.setHidden(true);
   button.layer().insertSublayer_atIndex(hover,0);
-  const key='b'+(++hoverKeys);hoverTargets[key]=inside=>{hover.setHidden(!inside||button.isHidden());};
-  // Entered/exited (1), always active even when Sketch isn't frontmost (64), following the button's bounds (512).
-  button.addTrackingArea(NSTrackingArea.alloc().initWithRect_options_owner_userInfo(NSMakeRect(0,0,0,0),1|64|512,tracker(),{key}));
+  const key=trackHover(button,inside=>{hover.setHidden(!inside||button.isHidden());onHover(inside);});
+  if(!key)throw Error('no hover tracking');
   return {button,hover,key};
  }catch(_){
   // Without a hover tracker, fall back to AppKit's own hover border.
@@ -225,7 +256,7 @@ function controlButton(){
 }
 function setButtonColors(control,dark){try{control.button.setContentTintColor(grey(inkTone(dark)));}catch(_){}setHoverColor(control,dark);}
 function setHoverColor(control,dark){if(!control.hover)return;const c=hoverFill(dark);control.hover.setBackgroundColor(NSColor.colorWithWhite_alpha(c.white,c.alpha).CGColor());}
-function releaseHover(control){if(control.key)delete hoverTargets[control.key];}
+function releaseHover(control){const key=control&&(control.key||control);if(typeof key==='string')delete hoverTargets[key];}
 function symbol(name,description,{size=PILL.symbol,weight=0.23}={}){
  try{
   const image=NSImage.imageWithSystemSymbolName_accessibilityDescription(name,description);
@@ -391,16 +422,56 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  // A transparent button over the light opens the menu.
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);lightGroup.content.addSubview(button);
- const toggleControl=controlButton(),stopControl=controlButton(),toggleButton=toggleControl.button,stopButton=stopControl.button;
- stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setToolTip('Finish and create the video');stopButton.setAccessibilityLabel('Finish and create the video');
+ const tip=tooltipView();
+ const toggleControl=controlButton(inside=>tip.hover('toggle',inside)),stopControl=controlButton(inside=>tip.hover('stop',inside)),toggleButton=toggleControl.button,stopButton=stopControl.button;
+ stopButton.setImage(pillIcon('stop','Finish','stop.fill'));stopButton.setAccessibilityLabel('Finish and create the video');
+ const tipKeys=[trackHover(button,inside=>tip.hover('light',inside)),trackHover(count,inside=>tip.hover('count',inside))];
  const dividers=[etchedDivider(),etchedDivider()];
  for(const view of [toggleButton,stopButton,...dividers.map(d=>d.view),count])capsule.content.addSubview(view);
  let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=indicatorWidth('full',0),closed=false,textWidth=0,placed=null;
+ const views={light:button,toggle:toggleButton,stop:stopButton,count};
+ function tooltipView(){
+  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;
+  const font=NSFont.systemFontOfSize(TOOLTIP.font);
+  function label(color){const field=NSTextField.labelWithString('');field.setFont(font);field.setTextColor(color);return field;}
+  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(box&&!box.view.isHidden()){box.view.setHidden(true);lastHidden=Date.now();}}
+  function show(){
+   timer=undefined;
+   const view=views[target],window=holder.window();
+   if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
+   const text=tooltipText(target,status);if(!text)return;
+   if(!box){box=pillContainer({width:60,height:TOOLTIP.height,radius:TOOLTIP.height/2});title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
+   if(!box.view.superview()||!window.isEqual(box.view.window())){box.view.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box.view,1,null);}
+   title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
+   const pad=INDICATOR.fieldPad,content=window.contentView(),at=view.convertRect_toView(view.bounds(),content),under=holder.convertRect_toView(holder.bounds(),content);
+   const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
+    centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
+   const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
+   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.content.setFrame(NSMakeRect(0,0,layout.width,h));
+   title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
+   detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
+   box.view.setHidden(false);
+  }
+  return {
+   // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
+   // tooltip straight away, as in Sketch.
+   hover(name,inside){
+    if(inside){hide();target=name;timer=timers.setTimeout(show,Date.now()-lastHidden<TOOLTIP.quick?0:TOOLTIP.delay);}
+    else if(target===name){hide();target=null;}
+   },
+   dismiss(){hide();target=null;},
+   // Shows a tooltip now, without waiting for the pointer: for rendering checks.
+   preview(name){hide();target=name;show();},
+   refresh(){if(box&&!box.view.isHidden())show();},
+   close(){hide();if(box)box.view.removeFromSuperview();}
+  };
+ }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
- toggleButton.setCOSJSTargetFunction(()=>{if(status&&!closed)onToggle();});
- stopButton.setCOSJSTargetFunction(()=>{if(status&&!closed&&confirm(status)&&!closed)onFinish();});
+ // A click hides the tooltip, like Sketch's; it comes back only after the pointer leaves and returns.
+ toggleButton.setCOSJSTargetFunction(()=>{tip.dismiss();if(status&&!closed)onToggle();});
+ stopButton.setCOSJSTargetFunction(()=>{tip.dismiss();if(status&&!closed&&confirm(status)&&!closed)onFinish();});
  button.setCOSJSTargetFunction(()=>{
-  if(!status||closed)return;
+  tip.dismiss();if(!status||closed)return;
   const menu=NSMenu.alloc().initWithTitle('Artboard Time-lapse');menu.setAutoenablesItems(false);
   for(const entry of menuModel(status)){
    if(entry.separator){menu.addItem(NSMenuItem.separatorItem());continue;}
@@ -424,18 +495,18 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   dark=isDark(holder);colour();count.sizeToFit();
   textWidth=Number(count.frame().size.width)-INDICATOR.fieldPad*2;fullWidth=indicatorWidth('full',textWidth);
   setPulse(light,!paused);
-  button.setToolTip('Artboard Time-lapse is '+(paused?'paused':'recording')+' “'+status.name+'”, '+frameLabel(status.count)+'. Click for options.');
   toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
-  toggleButton.setToolTip(paused?'Resume recording':'Pause recording');toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
+  toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
-  count.setToolTip(frameLabel(status.count));
+  count.setAccessibilityLabel(frameLabel(status.count)+', '+videoLength(status.count,status.fps||10)+' of video');
+  tip.refresh();
  }
  function place(window){
   const bounds=window.contentView().frame(),w=Number(bounds.size.width),h=Number(bounds.size.height);
   // Keep the current spot unless the window was resized (then start again from the centre).
   const prefer=placed&&placed.windowWidth===w?{x:placed.x}:null;
   const spot=placePill({items,width:w,full:fullWidth,prefer});
-  if(spot.mode==='hidden'){holder.setHidden(true);return;}
+  if(spot.mode==='hidden'){holder.setHidden(true);tip.dismiss();return;}
   placed={x:spot.x,windowWidth:w};
   const layout=indicatorLayout({mode:spot.mode,textWidth});
   holder.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
@@ -451,7 +522,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(layout.text){const fh=Number(count.frame().size.height),pad=INDICATOR.fieldPad;count.setFrame(NSMakeRect(layout.text.right-layout.text.w-pad,Math.round((PILL_HEIGHT-fh)/2),layout.text.w+pad*2,fh));}
   }
   for(const control of [toggleControl,stopControl])if(!layout.capsule&&control.hover)control.hover.setHidden(true);
-  holder.setHidden(false);
+  holder.setHidden(false);tip.refresh();
  }
  return {
   update(next){
@@ -469,7 +540,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
     items=toolbarItems(window,current);scannedAt=now;width=contentWidth;place(window);
    }else if(resized)place(window);
   },
-  close(){if(closed)return;closed=true;releaseHover(toggleControl);releaseHover(stopControl);holder.removeFromSuperview();}
+  previewTooltip(name){tip.preview(name);},
+  close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
