@@ -42,7 +42,7 @@ exports.jank=guard(context=>{
   if(now-started>=seconds*1000){timers.clearInterval(timer);write({seconds,maxGapMs:max,stalls,exports:exportsLog().filter(e=>e.at>=started)});fiber.cleanup();}},16);
 });
 exports.inspect=guard(()=>{
- const d=doc(),active=settings.sessionVariable('recorder');let pill=null;
+ const d=doc(),active=Object.values(settings.sessionVariable('recordingsV2')||{}).pop();let pill=null;
  const win=d&&d.sketchObject.windowForSheet();
  if(win){const subs=win.contentView().subviews();for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())==='timelapse-indicator'){const f=v.frame(),b=v.contentView().subviews().objectAtIndex(0);pill={x:Number(f.origin.x),y:Number(f.origin.y),w:Number(f.size.width),h:Number(f.size.height),hidden:!!v.isHidden(),title:String(b.title()),contentWidth:Number(win.contentView().frame().size.width),contentHeight:Number(win.contentView().frame().size.height)};}}}
  let frames=null;try{frames=JSON.parse(String(NSString.stringWithContentsOfFile_encoding_error(active.folder+'/session.json',4,null))).frames.length;}catch(_){}

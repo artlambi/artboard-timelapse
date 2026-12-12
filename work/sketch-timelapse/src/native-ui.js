@@ -60,10 +60,10 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // Glass geometry matches Sketch 2026.4's toolbar: NSGlassEffectView, 36 pt tall, 8 pt from the top,
 // corner radius 18, groups 8 pt apart. The rest follows the user's Sketch mockup.
 const PILL={top:8,height:36,radius:18,symbol:12};
-const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
+const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:8,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
 // The light's pulse: the dot beats slightly while a soft halo grows from its edge and fades, once per
 // period (after LottieFiles' "Dot recording light red"). Still while paused and with Reduce Motion.
-const LIGHT={period:1.6,halo:{from:1,to:1.9,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
+const LIGHT={period:1.6,halo:{from:1,to:3,fade:{values:[0.5,0.4,0],keyTimes:[0,0.45,1]}},beat:{values:[1,1.15,1,1],keyTimes:[0,0.15,0.4,1]}};
 // Narrower fallbacks: the light and a capsule with just Pause and Stop, then the light alone.
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
@@ -177,7 +177,7 @@ function pillContainer({width=INDICATOR.light,height=PILL_HEIGHT,radius=PILL.rad
  return {view:box,content:box.contentView(),glass:false};
 }
 function layerView(w,h){const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,w,h));view.setWantsLayer(true);return view;}
-// The light, 36 pt square: a 10 pt red dot that beats while a halo ripples out from it. Pause bars
+// The light, 36 pt square: an 8 pt red dot that beats while a halo ripples out from it. Pause bars
 // stand in for the dot when the light is shown alone and paused.
 function recordingLight(){
  const i=INDICATOR,box=i.light,view=layerView(box,box);view.layer().setMasksToBounds(false);

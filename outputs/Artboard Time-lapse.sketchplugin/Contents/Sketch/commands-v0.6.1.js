@@ -1463,32 +1463,74 @@ var TimeLapse = (() => {
   // src/control.js
   var require_control = __commonJS({
     "src/control.js"(exports, module) {
-      var KEY = "recorder";
-      var QUEUE = "requests";
-      function claim(settings, token) {
-        const active = settings.sessionVariable(KEY);
-        if (active && !["stopped", "error", "suspended"].includes(active.state)) throw Error("A time-lapse is already running. Finish it before starting another.");
-        settings.setSessionVariable(KEY, { token, state: "starting", count: 0 });
-        settings.setSessionVariable(QUEUE, []);
+      var KEY = "recordingsV2";
+      var QUEUE = "requestsV2";
+      var TERMINAL = ["stopped", "error", "suspended"];
+      function live(status) {
+        return !!status && !TERMINAL.includes(status.state);
       }
-      function enqueue(settings, action, target) {
-        const active = settings.sessionVariable(KEY);
-        if (!active || ["stopped", "error", "suspended"].includes(active.state)) throw Error("No active recording. Use Export Saved Session for previous frames.");
-        const requests = settings.sessionVariable(QUEUE) || [];
+      function recordings(settings) {
+        return settings.sessionVariable(KEY) || {};
+      }
+      var LEGACY = { key: "recorder", queue: "requests" };
+      function legacy(settings) {
+        const status = settings.sessionVariable(LEGACY.key);
+        return live(status) && status.token ? { ...status, legacy: true } : null;
+      }
+      function setStatus(settings, token, status) {
+        settings.setSessionVariable(KEY, { ...recordings(settings), [token]: status });
+      }
+      function recordingFor(settings, documentId) {
+        const all = Object.values(recordings(settings)).filter((s) => s && s.documentId === documentId);
+        return all.find(live) || all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
+      }
+      function latestEnded(settings) {
+        return Object.values(recordings(settings)).filter((s) => s && ["suspended", "error"].includes(s.state) && s.folder).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0] || null;
+      }
+      function liveFor(settings, documentId) {
+        const status = recordingFor(settings, documentId);
+        if (live(status)) return status;
+        const old = legacy(settings);
+        return old && old.documentId === documentId ? old : null;
+      }
+      function liveRecordings(settings) {
+        const old = legacy(settings);
+        return [...Object.values(recordings(settings)).filter(live), ...old ? [old] : []];
+      }
+      function claim(settings, token, documentId) {
+        if (liveFor(settings, documentId)) throw Error("This document is already recording. Pause or finish it from its indicator first.");
+        const kept = {};
+        for (const [key, status] of Object.entries(recordings(settings))) if (!(status && status.documentId === documentId)) kept[key] = status;
+        settings.setSessionVariable(KEY, { ...kept, [token]: { token, state: "starting", count: 0, documentId, updatedAt: Date.now() } });
+        const queues = settings.sessionVariable(QUEUE) || {};
+        settings.setSessionVariable(QUEUE, { ...queues, [token]: [] });
+      }
+      function enqueue(settings, token, action, target) {
+        const old = legacy(settings);
+        if (old && old.token === token) {
+          const list = settings.sessionVariable(LEGACY.queue) || [];
+          settings.setSessionVariable(LEGACY.queue, [...list, { token, action, ...target ? { target } : {} }]);
+          return;
+        }
+        const status = recordings(settings)[token];
+        if (!live(status)) throw Error("No active recording. Use Export Saved Session for previous frames.");
+        const queues = settings.sessionVariable(QUEUE) || {}, requests = (queues[token] || []).slice();
         const previous = requests[requests.length - 1];
         if (action === "follow" && previous && previous.action === "follow" && previous.target.layerId === target.layerId) return;
-        requests.push({ token: active.token, action, ...target ? { target } : {} });
-        settings.setSessionVariable(QUEUE, requests);
+        requests.push({ token, action, ...target ? { target } : {} });
+        settings.setSessionVariable(QUEUE, { ...queues, [token]: requests });
       }
       function drain(settings, token) {
-        const active = settings.sessionVariable(KEY);
-        if (!active || active.token !== token) return [];
-        const requests = settings.sessionVariable(QUEUE) || [];
+        if (!live(recordings(settings)[token])) return [];
+        const queues = settings.sessionVariable(QUEUE) || {}, requests = queues[token] || [];
         if (!requests.length) return [];
-        settings.setSessionVariable(QUEUE, []);
+        settings.setSessionVariable(QUEUE, { ...queues, [token]: [] });
         return requests.filter((r) => r.token === token);
       }
-      module.exports = { claim, enqueue, drain, KEY };
+      function pending(settings) {
+        return Object.values(settings.sessionVariable(QUEUE) || {}).reduce((n, list) => n + (list ? list.length : 0), 0);
+      }
+      module.exports = { claim, enqueue, drain, setStatus, recordings, recordingFor, liveFor, liveRecordings, latestEnded, pending, live, KEY, QUEUE, TERMINAL };
     }
   });
 
@@ -1499,17 +1541,17 @@ var TimeLapse = (() => {
       var path = __require("path");
       var { loadSession, setSessionState, uniquePath, safeName } = require_session();
       var { stamp, recordingTitle, LEGACY_FOLDER, LEGACY_VIDEO } = require_naming();
-      var { KEY } = require_control();
+      var { recordings, setStatus } = require_control();
       var INDEX = "documentRecordingsV1";
       function videoAge(name) {
         return parseInt(name.split("-")[1], 36) || 0;
       }
-      function tidyLegacyNames(settings, { activeFolder = null, log = () => {
+      function tidyLegacyNames(settings, { activeFolders = [], log = () => {
       } } = {}) {
         const index = settings.settingForKey(INDEX) || {}, renamed = {};
         const folders = [...new Set(Object.values(index).filter((r) => r && r.folder).map((r) => r.folder))];
         for (const folder of folders) {
-          if (folder === activeFolder || !LEGACY_FOLDER.test(path.basename(folder))) continue;
+          if (activeFolders.includes(folder) || !LEGACY_FOLDER.test(path.basename(folder))) continue;
           try {
             if (!fs.existsSync(path.join(folder, "session.json"))) continue;
             const session = loadSession(folder), m = session.manifest;
@@ -1531,8 +1573,9 @@ var TimeLapse = (() => {
           settings.setSettingForKey(INDEX, updated);
           const last = settings.settingForKey("lastSession");
           if (renamed[last]) settings.setSettingForKey("lastSession", renamed[last]);
-          const active = settings.sessionVariable && settings.sessionVariable(KEY);
-          if (active && renamed[active.folder]) settings.setSessionVariable(KEY, { ...active, folder: renamed[active.folder] });
+          if (settings.sessionVariable) {
+            for (const [token, status] of Object.entries(recordings(settings))) if (status && renamed[status.folder]) setStatus(settings, token, { ...status, folder: renamed[status.folder] });
+          }
         }
         return renamed;
       }
@@ -2006,8 +2049,8 @@ var TimeLapse = (() => {
         return Number(alert.runModal()) === 1e3 ? read() : null;
       }
       var PILL = { top: 8, height: 36, radius: 18, symbol: 12 };
-      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
-      var LIGHT = { period: 1.6, halo: { from: 1, to: 1.9, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
+      var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 8, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
+      var LIGHT = { period: 1.6, halo: { from: 1, to: 3, fade: { values: [0.5, 0.4, 0], keyTimes: [0, 0.45, 1] } }, beat: { values: [1, 1.15, 1, 1], keyTimes: [0, 0.15, 0.4, 1] } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var ROW_BOTTOM = 52;
@@ -3023,22 +3066,22 @@ var TimeLapse = (() => {
       var { tidyLegacyNames } = require_tidy();
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
-      var { claim, enqueue, drain, KEY } = require_control();
+      var { claim, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings, latestEnded } = require_control();
       var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
-      var CHANGED = "lastArtworkChange";
+      var CHANGED = "lastArtworkChangeV2";
       function report(error) {
         sketch.UI.alert("Artboard Time-lapse", String(error.message || error));
       }
       function getDocument(documentId) {
         return sketch.getDocuments().find((doc) => doc.id === documentId);
       }
-      function busy() {
-        const active = settings.sessionVariable(KEY);
-        return !!active && !terminal.includes(active.state);
+      function recordingIn(doc) {
+        return doc ? liveFor(settings, doc.id) : null;
       }
+      var ALREADY = "This document is already recording. Pause or finish it from its indicator first.";
       function documentKey(doc) {
         return settings.documentSettingForKey(doc, "recordingIdentity") || doc.id;
       }
@@ -3088,9 +3131,8 @@ var TimeLapse = (() => {
       function tidyNames() {
         if (settings.sessionVariable("legacyNamesTidied")) return;
         settings.setSessionVariable("legacyNamesTidied", true);
-        const active = settings.sessionVariable(KEY);
         try {
-          tidyLegacyNames(settings, { activeFolder: active && !terminal.includes(active.state) ? active.folder : null, log: (message) => console.error("Time-lapse: " + message) });
+          tidyLegacyNames(settings, { activeFolders: liveRecordings(settings).map((s) => s.folder).filter(Boolean), log: (message) => console.error("Time-lapse: " + message) });
         } catch (e) {
           console.error("Time-lapse tidy-up: " + String(e.message || e));
         }
@@ -3213,7 +3255,7 @@ var TimeLapse = (() => {
           let publish2 = function(extra = {}) {
             const status2 = recorder.status(), value = { token, ...status2, ...extra }, serial = JSON.stringify(value);
             if (serial !== published) {
-              settings.setSessionVariable(KEY, value);
+              setStatus(settings, token, { ...value, updatedAt: Date.now() });
               published = serial;
             }
             if (controls && !terminal.includes(status2.state)) controls.update(status2);
@@ -3227,19 +3269,20 @@ var TimeLapse = (() => {
             if (!getDocument(doc.id)) settings.setSessionVariable(seenKey(doc), null);
           };
           var publish = publish2, cleanup = cleanup2;
-          if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
           const doc = getDocument(session.manifest.documentId);
           if (!doc) throw Error("Open the recorded document first.");
+          if (recordingIn(doc)) throw Error(ALREADY);
           validateSavedTarget(doc, session);
-          token = id();
-          claim(settings, token);
+          const claimed = id();
+          claim(settings, claimed, doc.id);
+          token = claimed;
           bindDocument(session, doc.id, ensureDocumentKey(doc, session.manifest.documentKey));
           rememberSession(settings, session, doc.path);
           settings.setSettingForKey("lastSession", session.folder);
           settings.setSessionVariable(seenKey(doc), true);
           const lastChangeAt = () => {
-            const change = settings.sessionVariable(CHANGED);
-            return change && change.documentId === session.manifest.documentId ? change.at : 0;
+            const changes = settings.sessionVariable(CHANGED) || {};
+            return changes[session.manifest.documentId] || 0;
           };
           fiber = asyncAPI.createFiber();
           recorder = createRecorder({ session, ...adapter, capture: (target) => adapter.capture(target, frameFormat(session.manifest)), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
@@ -3304,7 +3347,14 @@ var TimeLapse = (() => {
               fiber.cleanup();
               return;
             }
-            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: toggle, onFinish: finish, onShowFolder: () => reveal(recordingFolder(session)) });
+            const ask = (action) => {
+              try {
+                enqueue(settings, token, action);
+              } catch (e) {
+                report(e);
+              }
+            };
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onShowFolder: () => reveal(recordingFolder(session)) });
             publish2();
             sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
             timer = timers.setInterval(run, 250);
@@ -3315,7 +3365,7 @@ var TimeLapse = (() => {
           });
           return true;
         } catch (e) {
-          if (token) settings.setSessionVariable(KEY, { token, state: "error", error: String(e.message || e) });
+          if (token) setStatus(settings, token, { token, state: "error", error: String(e.message || e), documentId: session.manifest.documentId, folder: session.folder, updatedAt: Date.now() });
           if (fiber) fiber.cleanup();
           report(e);
           return false;
@@ -3326,8 +3376,8 @@ var TimeLapse = (() => {
         return recordingTitle(doc && doc.path, target.name);
       }
       function startRecording(target, folder) {
-        if (busy()) {
-          report(Error("A time-lapse is already running. Close that document or Finish it first."));
+        if (liveFor(settings, target.documentId)) {
+          report(Error(ALREADY));
           return false;
         }
         try {
@@ -3371,7 +3421,7 @@ var TimeLapse = (() => {
         return picked;
       }
       function beginNew(doc, target, automatic = false) {
-        if (busy() || !getDocument(doc.id)) return false;
+        if (recordingIn(doc) || !getDocument(doc.id)) return false;
         try {
           target = selectedTarget(doc);
         } catch (_) {
@@ -3389,9 +3439,9 @@ var TimeLapse = (() => {
       function start() {
         try {
           tidyNames();
-          if (busy()) throw Error("A time-lapse is already running. Close that document or Finish it first.");
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
+          if (recordingIn(doc)) throw Error(ALREADY);
           if (recoverMoved(doc, null)) return;
           const session = savedFor(doc);
           if (session && !session.manifest.finishedAt && session.manifest.state !== "stopped") {
@@ -3408,13 +3458,14 @@ var TimeLapse = (() => {
           tidyNames();
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
+          if (recordingIn(doc)) throw Error(ALREADY);
           beginNew(doc, null);
         } catch (e) {
           report(e);
         }
       }
       function considerDocument(doc, event, target) {
-        if (!doc || busy() || settings.sessionVariable(seenKey(doc))) return;
+        if (!doc || recordingIn(doc) || settings.sessionVariable(seenKey(doc))) return;
         const record = recordFor(doc);
         let session = null;
         try {
@@ -3448,7 +3499,7 @@ var TimeLapse = (() => {
         ui.offer({
           resume,
           name: session ? session.manifest.name : target && target.name || "This document",
-          isAvailable: () => !!getDocument(doc.id) && !busy(),
+          isAvailable: () => !!getDocument(doc.id) && !recordingIn(doc),
           isVisible: () => visible(doc),
           onDismiss: () => {
             if (!resume) {
@@ -3458,7 +3509,7 @@ var TimeLapse = (() => {
             }
           },
           onAccept: (automatic) => {
-            if (busy() || !getDocument(doc.id)) return;
+            if (!getDocument(doc.id) || recordingIn(doc)) return;
             const success = resume ? launch(session, true) : beginNew(doc, target, automatic);
             if (success && automatic) settings.setSettingForKey("recordingMode", "auto");
           }
@@ -3469,11 +3520,11 @@ var TimeLapse = (() => {
           const doc = sketch.getSelectedDocument();
           if (!doc) return;
           const changes = Array.from(context.actionContext || []).map((change) => ({ path: String(change.fullPath()), type: Number(change.type()) }));
-          const target = findEditedTarget(doc, changes), active = settings.sessionVariable(KEY);
-          if (active && ["recording", "paused"].includes(active.state)) {
-            if (doc.id !== active.documentId) return;
-            if (hasArtworkChange(changes)) settings.setSessionVariable(CHANGED, { documentId: doc.id, at: Date.now() });
-            if (target && target.width === active.width && target.height === active.height) enqueue(settings, "follow", target);
+          const target = findEditedTarget(doc, changes), active = recordingIn(doc);
+          if (active) {
+            if (!["recording", "paused"].includes(active.state)) return;
+            if (hasArtworkChange(changes)) settings.setSessionVariable(CHANGED, { ...settings.sessionVariable(CHANGED) || {}, [doc.id]: Date.now() });
+            if (target && target.width === active.width && target.height === active.height) enqueue(settings, active.token, "follow", target);
             return;
           }
           if (target) considerDocument(doc, "edit", target);
@@ -3508,30 +3559,33 @@ var TimeLapse = (() => {
         const doc = actionDocument(context);
         if (!doc) return;
         settings.setSessionVariable(seenKey(doc), null);
-        const active = settings.sessionVariable(KEY);
-        if (active && active.documentId === doc.id && ["recording", "paused"].includes(active.state)) enqueue(settings, "suspend");
+        const active = recordingIn(doc);
+        if (active && ["recording", "paused"].includes(active.state)) enqueue(settings, active.token, "suspend");
       }
       function toggle() {
         try {
-          enqueue(settings, "toggle");
+          const active = recordingIn(sketch.getSelectedDocument());
+          if (!active) throw Error("This document isn\u2019t recording. Choose Start / Continue to record an artboard.");
+          enqueue(settings, active.token, "toggle");
         } catch (e) {
           report(e);
         }
       }
       function finish() {
-        const active = settings.sessionVariable(KEY);
-        if (active && !terminal.includes(active.state)) {
+        const doc = sketch.getSelectedDocument(), running = recordingIn(doc);
+        if (running) {
           try {
-            enqueue(settings, "finish");
+            enqueue(settings, running.token, "finish");
           } catch (e) {
             report(e);
           }
           return;
         }
+        const active = doc && recordingFor(settings, doc.id) || latestEnded(settings);
         try {
-          const doc = sketch.getSelectedDocument();
           if (doc && recoverMoved(doc, null, { finishing: true })) return;
           const session = doc && savedFor(doc);
+          if (session && liveRecordings(settings).length && !ui.confirmFinish({ name: session.manifest.name, count: session.manifest.frames.length })) return;
           if (session) {
             setSessionState(session, "stopped", null, { finishedAt: Date.now(), resumeState: null });
             settings.setSessionVariable(seenKey(doc), true);
@@ -3548,14 +3602,15 @@ var TimeLapse = (() => {
         }
       }
       function status() {
-        const active = settings.sessionVariable(KEY);
-        if (!active) {
+        const doc = sketch.getSelectedDocument(), mine = doc && recordingFor(settings, doc.id);
+        const list = [...mine ? [mine] : [], ...liveRecordings(settings).filter((s) => !mine || s.token !== mine.token)];
+        if (!list.length) {
           sketch.UI.alert("Artboard Time-lapse", "No active recording. Choose Start / Continue to record an artboard.");
           return;
         }
-        sketch.UI.alert("Artboard Time-lapse", `${active.name || "Artboard"}
+        sketch.UI.alert("Artboard Time-lapse", list.map((active) => `${active.name || "Artboard"}
 ${active.state} \xB7 ${active.count || 0} saved frames
-${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`);
+${active.folder || ""}${active.error ? "\n\n" + active.error : ""}`).join("\n\n"));
       }
       function preferences() {
         try {

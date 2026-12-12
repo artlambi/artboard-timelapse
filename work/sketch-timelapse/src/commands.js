@@ -4,13 +4,15 @@ const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{find
 const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
-const {claim,enqueue,drain,KEY}=require('./control');
+const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
-const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChange';
+const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2';
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
-function busy(){const active=settings.sessionVariable(KEY);return !!active&&!terminal.includes(active.state);}
+// One recording per document: each open document can record at the same time.
+function recordingIn(doc){return doc?liveFor(settings,doc.id):null;}
+const ALREADY='This document is already recording. Pause or finish it from its indicator first.';
 function documentKey(doc){return settings.documentSettingForKey(doc,'recordingIdentity')||doc.id;}
 function ensureDocumentKey(doc,preferred){let key=settings.documentSettingForKey(doc,'recordingIdentity');const linked=key&&lookup(settings,key);if(!key||linked&&linked.path&&doc.path&&linked.path!==doc.path){key=preferred||id();settings.setDocumentSettingForKey(doc,'recordingIdentity',key);}return key;}
 function seenKey(doc){return 'entrySeen:'+documentKey(doc);}
@@ -27,8 +29,7 @@ function pickFolder(message){
 // Renames pre-0.5.0 recording folders and videos to readable names, once per Sketch session.
 function tidyNames(){
  if(settings.sessionVariable('legacyNamesTidied'))return;settings.setSessionVariable('legacyNamesTidied',true);
- const active=settings.sessionVariable(KEY);
- try{tidyLegacyNames(settings,{activeFolder:active&&!terminal.includes(active.state)?active.folder:null,log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
+ try{tidyLegacyNames(settings,{activeFolders:liveRecordings(settings).map(s=>s.folder).filter(Boolean),log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
 }
 function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].find(p=>fs.existsSync(p));}
 // Frames are deleted only by Finish, never by Export Saved Session re-exporting a recording.
@@ -107,16 +108,16 @@ function validateSavedTarget(doc,session){
 function launch(session,restore=false){
  let fiber,recorder,token;
  try{
-  if(busy())throw Error('A time-lapse is already running. Close that document or Finish it first.');
   const doc=getDocument(session.manifest.documentId);if(!doc)throw Error('Open the recorded document first.');
-  validateSavedTarget(doc,session);token=id();claim(settings,token);bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
+  if(recordingIn(doc))throw Error(ALREADY);
+  validateSavedTarget(doc,session);const claimed=id();claim(settings,claimed,doc.id);token=claimed;bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
   rememberSession(settings,session,doc.path);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
-  const lastChangeAt=()=>{const change=settings.sessionVariable(CHANGED);return change&&change.documentId===session.manifest.documentId?change.at:0;};
+  const lastChangeAt=()=>{const changes=settings.sessionVariable(CHANGED)||{};return changes[session.manifest.documentId]||0;};
   fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,capture:target=>adapter.capture(target,frameFormat(session.manifest)),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
   let timer,busyTick=false,cleaned=false,controls,published='';
   function publish(extra={}){
    const status=recorder.status(),value={token,...status,...extra},serial=JSON.stringify(value);
-   if(serial!==published){settings.setSessionVariable(KEY,value);published=serial;}
+   if(serial!==published){setStatus(settings,token,{...value,updatedAt:Date.now()});published=serial;}
    if(controls&&!terminal.includes(status.state))controls.update(status);
   }
   function cleanup(){if(cleaned)return;cleaned=true;if(timer!==undefined)timers.clearInterval(timer);if(controls)controls.close();recorder.dispose();publish();if(!getDocument(doc.id))settings.setSessionVariable(seenKey(doc),null);}
@@ -141,16 +142,18 @@ function launch(session,restore=false){
   }
   (restore?recorder.restore():recorder.start()).then(()=>{
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
-   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:toggle,onFinish:finish,onShowFolder:()=>reveal(recordingFolder(session))});publish();
+   // The indicator's buttons belong to this recording, whichever document is in front.
+   const ask=action=>{try{enqueue(settings,token,action);}catch(e){report(e);}};
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onShowFolder:()=>reveal(recordingFolder(session))});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});
   return true;
- }catch(e){if(token)settings.setSessionVariable(KEY,{token,state:'error',error:String(e.message||e)});if(fiber)fiber.cleanup();report(e);return false;}
+ }catch(e){if(token)setStatus(settings,token,{token,state:'error',error:String(e.message||e),documentId:session.manifest.documentId,folder:session.folder,updatedAt:Date.now()});if(fiber)fiber.cleanup();report(e);return false;}
 }
 function recordingName(target){const doc=getDocument(target.documentId);return recordingTitle(doc&&doc.path,target.name);}
 function startRecording(target,folder){
- if(busy()){report(Error('A time-lapse is already running. Close that document or Finish it first.'));return false;}
+ if(liveFor(settings,target.documentId)){report(Error(ALREADY));return false;}
  try{
   const session=createSession(folder,target,{title:recordingName(target),stamp:stamp(),frameFormat:flag('losslessFrames')?'png':'jpg'});
   const result=launch(session);if(result)settings.setSettingForKey('captureRoot',folder);return result;
@@ -181,7 +184,7 @@ function askForTarget(doc){
  return picked;
 }
 function beginNew(doc,target,automatic=false){
- if(busy()||!getDocument(doc.id))return false;
+ if(recordingIn(doc)||!getDocument(doc.id))return false;
  try{target=selectedTarget(doc);}catch(_){target=target||null;}
  if(!target){
   if(automatic)return false;
@@ -193,17 +196,17 @@ function beginNew(doc,target,automatic=false){
 }
 function start(){
  try{tidyNames();
-  if(busy())throw Error('A time-lapse is already running. Close that document or Finish it first.');
   const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');
+  if(recordingIn(doc))throw Error(ALREADY);
   if(recoverMoved(doc,null))return;
   const session=savedFor(doc);
   if(session&&!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return;}
   beginNew(doc,null);
  }catch(e){report(e);}
 }
-function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');beginNew(doc,null);}catch(e){report(e);}}
+function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');if(recordingIn(doc))throw Error(ALREADY);beginNew(doc,null);}catch(e){report(e);}}
 function considerDocument(doc,event,target){
- if(!doc||busy()||settings.sessionVariable(seenKey(doc)))return;
+ if(!doc||recordingIn(doc)||settings.sessionVariable(seenKey(doc)))return;
  const record=recordFor(doc);let session=null;
  try{session=savedFor(doc);}catch(_){}
  const action=entryAction({event,hasTarget:!!target,mode:mode(),record,manifest:session&&session.manifest});
@@ -217,10 +220,10 @@ function considerDocument(doc,event,target){
  if(action==='start-new'&&savedRoot()){beginNew(doc,target,true);return;}
  const resume=action==='prompt-resume';
  ui.offer({resume,name:session?session.manifest.name:(target&&target.name)||'This document',
-  isAvailable:()=>!!getDocument(doc.id)&&!busy(),isVisible:()=>visible(doc),
+  isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
   onDismiss:()=>{if(!resume){const key=ensureDocumentKey(doc);rememberDismissal(settings,key,doc.path);settings.setSessionVariable(seenKey(doc),true);}},
   onAccept:automatic=>{
-   if(busy()||!getDocument(doc.id))return;
+   if(!getDocument(doc.id)||recordingIn(doc))return;
    const success=resume?launch(session,true):beginNew(doc,target,automatic);
    if(success&&automatic)settings.setSettingForKey('recordingMode','auto');
   }
@@ -230,11 +233,11 @@ function onDocumentChanged(context){
  try{
   const doc=sketch.getSelectedDocument();if(!doc)return;
   const changes=Array.from(context.actionContext||[]).map(change=>({path:String(change.fullPath()),type:Number(change.type())}));
-  const target=findEditedTarget(doc,changes),active=settings.sessionVariable(KEY);
-  if(active&&['recording','paused'].includes(active.state)){
-   if(doc.id!==active.documentId)return;
-   if(hasArtworkChange(changes))settings.setSessionVariable(CHANGED,{documentId:doc.id,at:Date.now()});
-   if(target&&target.width===active.width&&target.height===active.height)enqueue(settings,'follow',target);
+  const target=findEditedTarget(doc,changes),active=recordingIn(doc);
+  if(active){
+   if(!['recording','paused'].includes(active.state))return;
+   if(hasArtworkChange(changes))settings.setSessionVariable(CHANGED,{...(settings.sessionVariable(CHANGED)||{}),[doc.id]:Date.now()});
+   if(target&&target.width===active.width&&target.height===active.height)enqueue(settings,active.token,'follow',target);
    return;
   }
   if(target)considerDocument(doc,'edit',target);
@@ -253,26 +256,36 @@ function onOpenDocument(context){
 function onCloseDocument(context){
  const doc=actionDocument(context);if(!doc)return;
  settings.setSessionVariable(seenKey(doc),null);
- const active=settings.sessionVariable(KEY);
- if(active&&active.documentId===doc.id&&['recording','paused'].includes(active.state))enqueue(settings,'suspend');
+ const active=recordingIn(doc);
+ if(active&&['recording','paused'].includes(active.state))enqueue(settings,active.token,'suspend');
 }
-function toggle(){try{enqueue(settings,'toggle');}catch(e){report(e);}}
+// The menu's Pause / Resume and Finish act on the front document's recording.
+function toggle(){
+ try{const active=recordingIn(sketch.getSelectedDocument());if(!active)throw Error('This document isn’t recording. Choose Start / Continue to record an artboard.');enqueue(settings,active.token,'toggle');}catch(e){report(e);}
+}
 function finish(){
- const active=settings.sessionVariable(KEY);
- if(active&&!terminal.includes(active.state)){try{enqueue(settings,'finish');}catch(e){report(e);}return;}
+ const doc=sketch.getSelectedDocument(),running=recordingIn(doc);
+ if(running){try{enqueue(settings,running.token,'finish');}catch(e){report(e);}return;}
+ // Otherwise the front document's own recording; failing that, the last recording that ended when
+ // its document closed, which can still be finished from anywhere.
+ const active=doc&&recordingFor(settings,doc.id)||latestEnded(settings);
  try{
-  const doc=sketch.getSelectedDocument();
   if(doc&&recoverMoved(doc,null,{finishing:true}))return;
   const session=doc&&savedFor(doc);
+  // Another document is recording: Finish may have been meant for it, so ask before ending this
+  // document's saved recording for good.
+  if(session&&liveRecordings(settings).length&&!ui.confirmFinish({name:session.manifest.name,count:session.manifest.frames.length}))return;
   if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return;}
   if(active&&active.folder){exportFolder(active.folder,{finishing:true});return;}
   throw Error('No recording for this document. Use Export Saved Session to choose one.');
  }catch(e){report(e);}
 }
 function status(){
- const active=settings.sessionVariable(KEY);
- if(!active){sketch.UI.alert('Artboard Time-lapse','No active recording. Choose Start / Continue to record an artboard.');return;}
- sketch.UI.alert('Artboard Time-lapse',`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`);
+ // The front document's recording first, then any others.
+ const doc=sketch.getSelectedDocument(),mine=doc&&recordingFor(settings,doc.id);
+ const list=[...(mine?[mine]:[]),...liveRecordings(settings).filter(s=>!mine||s.token!==mine.token)];
+ if(!list.length){sketch.UI.alert('Artboard Time-lapse','No active recording. Choose Start / Continue to record an artboard.');return;}
+ sketch.UI.alert('Artboard Time-lapse',list.map(active=>`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`).join('\n\n'));
 }
 function preferences(){
  try{tidyNames();

@@ -19,7 +19,7 @@ exports.edit=()=>{
 };
 exports.close=()=>{const d=doc();if(d)d.close();console.log('closed');};
 exports.reopen=()=>{const fiber=require('sketch/async').createFiber();sketch.Document.open(file,(error,d)=>{console.log(JSON.stringify({error:error&&String(error),id:d&&d.id}));fiber.cleanup();});};
-exports.inspect=()=>console.log(JSON.stringify({active:settings.sessionVariable('recorder'),index:settings.settingForKey('documentRecordingsV1'),mode:settings.settingForKey('recordingMode'),seen:doc()&&settings.sessionVariable('entrySeen:'+(settings.documentSettingForKey(doc(),'recordingIdentity')||doc().id))}));
+exports.inspect=()=>console.log(JSON.stringify({active:Object.values(settings.sessionVariable('recordingsV2')||{}).pop(),index:settings.settingForKey('documentRecordingsV1'),mode:settings.settingForKey('recordingMode'),seen:doc()&&settings.sessionVariable('entrySeen:'+(settings.documentSettingForKey(doc(),'recordingIdentity')||doc().id))}));
 exports.auto=()=>settings.setSettingForKey('recordingMode','auto');
 exports.ask=()=>settings.setSettingForKey('recordingMode','ask');
 exports.onDocumentChanged=context=>{const d=sketch.getSelectedDocument();if(d&&doc()&&d.id===doc().id)commands.onDocumentChanged(context);};

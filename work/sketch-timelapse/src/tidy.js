@@ -1,17 +1,17 @@
 // One-time tidy-up for recordings made before 0.5.0, whose folders and videos ended in a random
 // identifier. Renames "signal-visual-mx7mgu86-36gd42oh" to "signal visual — 4 Dec 2026 10.12" and
 // "timelapse-mx7nbifr-bkstv9yx.mp4" to "signal visual.mp4", then points the document index at the
-// new folder so continuing and exporting keep working. The running recording is never touched.
+// new folder so continuing and exporting keep working. Running recordings are never touched.
 const fs=require('fs'),path=require('path');
 const {loadSession,setSessionState,uniquePath,safeName}=require('./session');
-const {stamp,recordingTitle,LEGACY_FOLDER,LEGACY_VIDEO}=require('./naming'),{KEY}=require('./control');
+const {stamp,recordingTitle,LEGACY_FOLDER,LEGACY_VIDEO}=require('./naming'),{recordings,setStatus}=require('./control');
 const INDEX='documentRecordingsV1';
 function videoAge(name){return parseInt(name.split('-')[1],36)||0;}
-function tidyLegacyNames(settings,{activeFolder=null,log=()=>{}}={}){
+function tidyLegacyNames(settings,{activeFolders=[],log=()=>{}}={}){
  const index=settings.settingForKey(INDEX)||{},renamed={};
  const folders=[...new Set(Object.values(index).filter(r=>r&&r.folder).map(r=>r.folder))];
  for(const folder of folders){
-  if(folder===activeFolder||!LEGACY_FOLDER.test(path.basename(folder)))continue;
+  if(activeFolders.includes(folder)||!LEGACY_FOLDER.test(path.basename(folder)))continue;
   try{
    if(!fs.existsSync(path.join(folder,'session.json')))continue;
    const session=loadSession(folder),m=session.manifest;
@@ -30,8 +30,7 @@ function tidyLegacyNames(settings,{activeFolder=null,log=()=>{}}={}){
   settings.setSettingForKey(INDEX,updated);
   const last=settings.settingForKey('lastSession');if(renamed[last])settings.setSettingForKey('lastSession',renamed[last]);
   // A suspended recording's status still names its folder; Finish falls back to it.
-  const active=settings.sessionVariable&&settings.sessionVariable(KEY);
-  if(active&&renamed[active.folder])settings.setSessionVariable(KEY,{...active,folder:renamed[active.folder]});
+  if(settings.sessionVariable)for(const [token,status] of Object.entries(recordings(settings)))if(status&&renamed[status.folder])setStatus(settings,token,{...status,folder:renamed[status.folder]});
  }
  return renamed;
 }

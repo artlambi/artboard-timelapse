@@ -5,22 +5,23 @@ const {root,png,jpeg,target}=require('./helpers');
 const {createSession,loadSession}=require('../src/session');
 
 function fixture(t){
- const values={},metadata={},alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null},ui={settings:null};
- let open=true,interval,captures=0,panels=0;
+ const values={},metadata={};
+ const alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null},ui={settings:null};
+ let open=true,interval,captures=0,panels=0,selected=null;const intervals=[],others=[],indicators=[];
  const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
  const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v,
   settingForKey:k=>values[k],setSettingForKey:(k,v)=>values[k]=v,
-  documentSettingForKey:(_doc,k)=>metadata[k],setDocumentSettingForKey:(_doc,k,v)=>metadata[k]=v};
- const sketch={getDocuments:()=>open?[doc]:[],getSelectedDocument:()=>open?doc:null,fromNative:x=>x,
+  documentSettingForKey:(d,k)=>d===doc?metadata[k]:(d.meta||(d.meta={}))[k],setDocumentSettingForKey:(d,k,v)=>{if(d===doc)metadata[k]=v;else (d.meta||(d.meta={}))[k]=v;}};
+ const sketch={getDocuments:()=>open?[doc,...others]:others,getSelectedDocument:()=>selected||(open?doc:null),fromNative:x=>x,
   UI:{message(){},alert:(_title,message)=>alerts.push(message),INPUT_TYPE:{selection:'selection'},
    getInputFromUser(message,options,callback){prompts.push({message,options});picker.answer===null?callback('cancelled'):callback(null,picker.answer(options));}}};
  const mocks={'sketch':sketch,'sketch/settings':settings,
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
-  'timers':{setInterval:fn=>(interval=fn,1),clearInterval(){}},
-  './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:null,
+  'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
+  './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
    capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
-   documentIsOpen:documentId=>open&&documentId===doc.id},
-  './native-ui':{recordingIndicator:()=>({update(){},close(){}}),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
+   documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
+  './native-ui':{recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
@@ -29,11 +30,15 @@ function fixture(t){
    runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
  const commands=module.exports,session=createSession(root(t),target);
- return {commands,session,doc,values,metadata,alerts,exports,offers,prompts,picker,ui,
+ // The newest recording, and every pending request.
+ return {get latest(){const all=Object.values(values.recordingsV2||{});return all[all.length-1];},get pending(){return Object.values(values.requestsV2||{}).flat();},
+  commands,session,doc,values,metadata,alerts,exports,offers,prompts,picker,ui,
   async start(){assert.equal(commands.launch(session),true);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof interval,'function');},
   close(){open=false;commands.onCloseDocument({actionContext:{document:doc}});},
   reopen(){open=true;},
-  tick:()=>interval(),captures:()=>captures,panels:()=>panels};
+  tick:()=>interval(),tickAll:()=>Promise.all(intervals.filter(Boolean).map(fn=>fn())),indicators,
+  addDocument(id,docPath){const other={id,path:docPath,getLayerWithID:()=>({isFrame:true}),target:{...target,documentId:id}};others.push(other);return other;},
+  select(d){selected=d;},captures:()=>captures,panels:()=>panels};
 }
 
 test('Finish queued immediately before closing is committed and exported without a closed-document capture',async t=>{
@@ -41,7 +46,7 @@ test('Finish queued immediately before closing is committed and exported without
  const saved=loadSession(f.session.folder).manifest;
  assert.equal(saved.state,'stopped');assert.ok(saved.finishedAt);assert.equal(saved.resumeState,null);
  assert.equal(f.exports.length,1);assert.equal(f.exports[0].state,'stopped');assert.equal(f.captures(),1);
- assert.deepEqual(f.alerts,[]);assert.equal(f.values.requests.length,0);
+ assert.deepEqual(f.alerts,[]);assert.equal(f.pending.length,0);
 });
 
 test('Pause queued immediately before closing preserves paused intent',async t=>{
@@ -66,10 +71,10 @@ test('a copied document cannot resume the original session and gets a separate r
  f.doc.id='copied-document';f.doc.path='/copied-design.sketch';f.reopen();
  f.values.recordingMode='auto';f.values.captureRoot=path.dirname(f.session.folder);
  f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
- assert.equal(f.values.recorder.state,'suspended');assert.equal(f.captures(),1);
+ assert.equal(f.latest.state,'suspended');assert.equal(f.captures(),1);
  assert.equal(loadSession(f.session.folder).manifest.documentId,target.documentId);
  f.commands.considerDocument(f.doc,'edit',{...target,documentId:f.doc.id});await new Promise(resolve=>setImmediate(resolve));
- assert.equal(f.values.recorder.state,'recording');assert.notEqual(f.values.recorder.folder,f.session.folder);
+ assert.equal(f.latest.state,'recording');assert.notEqual(f.latest.folder,f.session.folder);
  assert.notEqual(f.metadata.recordingIdentity,originalIdentity);
  assert.equal(f.values.documentRecordingsV1[originalIdentity].folder,f.session.folder);
  assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].folder,f.session.folder);
@@ -81,7 +86,7 @@ test('reopening the same saved path restores its session after unsaved identity 
  const f=fixture(t);await f.start();const identity=f.metadata.recordingIdentity;
  f.close();await f.tick();delete f.metadata.recordingIdentity;f.doc.id='reopened-document';f.reopen();
  f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
- assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,f.session.folder);
+ assert.equal(f.latest.state,'recording');assert.equal(f.latest.folder,f.session.folder);
  assert.equal(f.metadata.recordingIdentity,identity);
  const saved=loadSession(f.session.folder).manifest;
  assert.equal(saved.documentId,f.doc.id);assert.equal(saved.documentKey,identity);assert.equal(saved.frames.length,1);
@@ -100,7 +105,7 @@ test('Not now remains dismissed at the same saved path when identity metadata wa
 test('an idle recording keeps ticking without exporting the artboard again',async t=>{
  const f=fixture(t);await f.start();
  for(let i=0;i<40;i++)await f.tick();
- assert.equal(f.captures(),1);assert.equal(f.values.recorder.state,'recording');assert.deepEqual(f.alerts,[]);
+ assert.equal(f.captures(),1);assert.equal(f.latest.state,'recording');assert.deepEqual(f.alerts,[]);
  f.close();await f.tick();
 });
 
@@ -108,9 +113,9 @@ test('only artwork edits in the recorded document mark it as changed',async t=>{
  const f=fixture(t);await f.start();f.doc.pages=[{layers:[]}];
  const edit=(...paths)=>f.commands.onDocumentChanged({actionContext:paths.map(p=>({fullPath:()=>p,type:()=>1}))});
  edit('pages[0].layers[0].isSelected','pages[0].layers[0].name');
- assert.equal(f.values.lastArtworkChange,undefined);
+ assert.equal(f.values.lastArtworkChangeV2,undefined);
  const before=Date.now();edit('pages[0].layers[0].layers[3].style.fills[0].color');
- assert.equal(f.values.lastArtworkChange.documentId,f.doc.id);assert.ok(f.values.lastArtworkChange.at>=before);
+ assert.ok(f.values.lastArtworkChangeV2[f.doc.id]>=before);
  f.close();await f.tick();
 });
 test('Start with nothing selected asks which artboard to record instead of refusing',async t=>{
@@ -121,7 +126,7 @@ test('Start with nothing selected asks which artboard to record instead of refus
  f.commands.start();
  assert.equal(f.prompts.length,1);assert.match(f.prompts[0].message,/which artboard/i);
  assert.deepEqual(Array.from(f.prompts[0].options.possibleValues),['Footer  ·  3×3','Header  ·  3×3']);
- assert.deepEqual(f.alerts,[],'cancelling the picker is silent');assert.equal(f.values.recorder,undefined);
+ assert.deepEqual(f.alerts,[],'cancelling the picker is silent');assert.equal(f.latest,undefined);
  f.picker.answer=options=>options.possibleValues[1];f.picker.folder=root(t);
  f.commands.start();await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);
@@ -138,10 +143,10 @@ test('later recordings go straight into the remembered folder without asking',as
  Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
  f.values.captureRoot=root(t);
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
- assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');
- assert.equal(path.basename(f.values.recorder.folder),'Frames');
- assert.equal(path.dirname(path.dirname(f.values.recorder.folder)),f.values.captureRoot);
- assert.match(fs.readdirSync(f.values.recorder.folder).join(','),/frame-000001\.jpg/);
+ assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.latest.state,'recording');
+ assert.equal(path.basename(f.latest.folder),'Frames');
+ assert.equal(path.dirname(path.dirname(f.latest.folder)),f.values.captureRoot);
+ assert.match(fs.readdirSync(f.latest.folder).join(','),/frame-000001\.jpg/);
  f.close();await f.tick();
 });
 test('a missing remembered folder asks again, and Lossless keeps PNG frames',async t=>{
@@ -151,7 +156,7 @@ test('a missing remembered folder asks again, and Lossless keeps PNG frames',asy
  f.values.captureRoot='/nowhere/time-lapses';f.values.losslessFrames=true;f.picker.folder=root(t);
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.panels(),1);assert.equal(f.values.captureRoot,f.picker.folder);
- assert.equal(loadSession(f.values.recorder.folder).manifest.frameFormat,'png');
+ assert.equal(loadSession(f.latest.folder).manifest.frameFormat,'png');
  f.close();await f.tick();
 });
 test('Finish with Delete frames on keeps only the video and the document is not flagged for recovery',async t=>{
@@ -160,7 +165,7 @@ test('Finish with Delete frames on keeps only the video and the document is not 
  Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
  f.values.captureRoot=root(t);f.values.deleteFrames=true;
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
- const frames=f.values.recorder.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.latest.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);assert.equal(fs.existsSync(frames),false);assert.equal(fs.existsSync(path.dirname(frames)),true);
  assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
  f.values.recordingMode='ask';f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
@@ -180,9 +185,9 @@ function oneArtboard(f){
 test('Automatic mode without a saved folder asks with the Record offer instead of opening a folder picker mid-edit',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.recordingMode='auto';
  f.commands.considerDocument(f.doc,'edit',{...target,layerId:'frame'});
- assert.equal(f.panels(),0,'no folder picker while drawing');assert.equal(f.values.recorder,undefined);assert.equal(f.offers.length,1);
+ assert.equal(f.panels(),0,'no folder picker while drawing');assert.equal(f.latest,undefined);assert.equal(f.offers.length,1);
  f.picker.folder=root(t);f.offers[0].onAccept(false);await new Promise(resolve=>setImmediate(resolve));
- assert.equal(f.panels(),1,'the folder is chosen after clicking Record');assert.equal(f.values.recorder.state,'recording');
+ assert.equal(f.panels(),1,'the folder is chosen after clicking Record');assert.equal(f.latest.state,'recording');
  f.close();await f.tick();
 });
 test('choosing Record automatically in Settings without a folder asks for one right away',t=>{
@@ -195,7 +200,7 @@ test('choosing Record automatically in Settings without a folder asks for one ri
 test('Export Saved Session never deletes frames, even with Delete frames on',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
- const frames=f.values.recorder.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.latest.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
  f.values.deleteFrames=true;f.commands.exportFolder(frames);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,2);assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
@@ -204,7 +209,7 @@ test('Export Saved Session never deletes frames, even with Delete frames on',asy
 test('if a frame cannot be removed, session.json is kept and lists the frames that are left',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);f.values.deleteFrames=true;
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
- const frames=f.values.recorder.folder,stuck=path.join(frames,'frame-000001.jpg');
+ const frames=f.latest.folder,stuck=path.join(frames,'frame-000001.jpg');
  fs.rmSync(stuck);fs.mkdirSync(stuck);fs.writeFileSync(path.join(stuck,'keep'),'x');
  f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);
@@ -222,14 +227,14 @@ test('Start / Continue finds a moved recording folder and carries on with it',as
  const {f,moved}=await movedRecording(t);f.ui.missing='find';f.picker.folder=moved;
  f.commands.start();await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);assert.equal(f.ui.asked.allowNew,true);
- assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,moved);
+ assert.equal(f.latest.state,'recording');assert.equal(f.latest.folder,moved);
  assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].folder,moved);
  f.close();await f.tick();
 });
 test('a moved recording can be left behind to start a new one, and is not asked about again',async t=>{
  const {f}=await movedRecording(t);f.ui.missing='new';f.values.captureRoot=root(t);
  f.commands.start();await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');assert.equal(path.basename(f.values.recorder.folder),'Frames');
+ assert.deepEqual(f.alerts,[]);assert.equal(f.latest.state,'recording');assert.equal(path.basename(f.latest.folder),'Frames');
  f.close();await f.tick();
  assert.notEqual(f.values.documentRecordingsV1['path:/design.sketch'].folder,undefined);
 });
@@ -247,7 +252,7 @@ test('opening a document whose recording was moved asks to find it instead of re
  const {f,moved}=await movedRecording(t);f.ui.missing='find';f.picker.folder=moved;
  f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
  f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.folder,moved);assert.equal(f.values.recorder.state,'recording');
+ assert.deepEqual(f.alerts,[]);assert.equal(f.latest.folder,moved);assert.equal(f.latest.state,'recording');
  f.close();await f.tick();
 });
 
@@ -262,14 +267,54 @@ test('Finish shows the saved banner in the document window, and its arrow select
 test('a moved recording is named by its recording folder, and choosing that folder (not Frames) relinks it',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
- const recording=path.dirname(f.values.recorder.folder);f.close();await f.tick();
+ const recording=path.dirname(f.latest.folder);f.close();await f.tick();
  const moved=path.join(root(t),path.basename(recording));fs.renameSync(recording,moved);f.reopen();
  f.ui.missing='find';f.picker.folder=moved;f.commands.start();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.ui.asked.name,path.basename(recording),'names the recording, not “Frames”');
- assert.deepEqual(f.alerts,[]);assert.equal(f.values.recorder.state,'recording');assert.equal(f.values.recorder.folder,path.join(moved,'Frames'));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.latest.state,'recording');assert.equal(f.latest.folder,path.join(moved,'Frames'));
  f.close();await f.tick();
 });
 test('Find Folder explains when the chosen folder is not a recording',async t=>{
  const {f}=await movedRecording(t);f.ui.missing='find';f.picker.folder=root(t);
  f.commands.start();assert.match(f.alerts[0],/isn’t a time-lapse recording/);
+});
+
+test('two open documents record at the same time, each with its own controls',async t=>{
+ const f=fixture(t);await f.start();
+ const other=f.addDocument('second-document','/other.sketch'),second=createSession(root(t),other.target);
+ assert.equal(f.commands.launch(second),true,'a second document can start while the first records');
+ await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(f.alerts,[]);
+ const live=()=>Object.values(f.values.recordingsV2).filter(s=>['recording','paused'].includes(s.state));
+ assert.equal(live().length,2);assert.equal(f.indicators.length,2);
+ // The second document's indicator pauses only its own recording.
+ f.indicators[1].onToggle();await f.tickAll();
+ const state=id=>live().find(s=>s.documentId===id)?.state;
+ assert.equal(state(other.id),'paused');assert.equal(state(f.doc.id),'recording');
+ // The menu acts on the front document.
+ f.select(f.doc);f.commands.toggle();await f.tickAll();
+ assert.equal(state(f.doc.id),'paused');assert.equal(state(other.id),'paused');
+ // Still one recording per document.
+ f.commands.start();assert.match(f.alerts.pop(),/already recording/);
+ f.indicators[1].onFinish();await f.tickAll();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(state(other.id),undefined,'the second recording finished');assert.equal(state(f.doc.id),'paused');
+ assert.equal(loadSession(second.folder).manifest.state,'stopped');assert.equal(f.exports.length,1);
+ f.close();await f.tickAll();
+});
+
+test('Finish still exports a recording whose document was closed, from anywhere',async t=>{
+ const f=fixture(t);await f.start();f.close();await f.tick();
+ assert.equal(f.latest.state,'suspended');
+ f.commands.finish();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.exports.length,1);assert.equal(f.exports[0].documentId,target.documentId);
+});
+test('Finish asks before ending the front document\'s saved recording while another document records',async t=>{
+ const f=fixture(t);await f.start();f.close();await f.tick();f.reopen();
+ const other=f.addDocument('second-document','/other.sketch');
+ assert.equal(f.commands.launch(createSession(root(t),other.target)),true);await new Promise(resolve=>setImmediate(resolve));
+ f.select(f.doc);f.ui.confirm=false;f.commands.finish();
+ assert.equal(f.ui.confirmed.length,1,'asked first');assert.equal(loadSession(f.session.folder).manifest.finishedAt,undefined,'declining keeps it resumable');
+ assert.equal(f.exports.length,0);
+ f.ui.confirm=true;f.commands.finish();await new Promise(resolve=>setImmediate(resolve));
+ assert.ok(loadSession(f.session.folder).manifest.finishedAt);assert.equal(f.exports.length,1);
+ f.close();await f.tickAll();
 });
