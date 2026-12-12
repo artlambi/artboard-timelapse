@@ -7,10 +7,10 @@ exports.start=()=>{
 };
 exports.toggle=commands.toggle;
 exports.finish=commands.finish;
-exports.status=()=>console.log(JSON.stringify(settings.sessionVariable('recorder')));
+exports.status=()=>console.log(JSON.stringify(settings.sessionVariable('recordingsV2')));
 
 exports.onDocumentChanged=commands.onDocumentChanged;
 exports.followThird=()=>{
  const doc=sketch.getDocuments().find(d=>d.id===docId),layer=doc.getLayerWithID('A40239EE-F142-432B-AED8-BE0F417550DC');
- require('../src/control').enqueue(settings,'follow',{documentId:doc.id,layerId:layer.id,name:layer.name,width:layer.frame.width,height:layer.frame.height});
+ const control=require('../src/control');control.enqueue(settings,control.liveFor(settings,doc.id).token,'follow',{documentId:doc.id,layerId:layer.id,name:layer.name,width:layer.frame.width,height:layer.frame.height});
 };

@@ -17,9 +17,9 @@ test('older folders and videos with random identifiers get readable names, and t
  fs.writeFileSync(path.join(old.folder,'timelapse-mx7qdr70-f93hy3jt.mp4'),'second');
  fs.writeFileSync(path.join(old.folder,'timelapse-mx7nbifr-bkstv9yx.mp4'),'first');
  const running=createSession(base,{...target,name:'Running'});
- const settings=store({documentRecordingsV1:{key:{folder:old.folder,path:'/Projects/Brand.sketch'},'path:/Projects/Brand.sketch':{folder:old.folder,path:'/Projects/Brand.sketch'},other:{folder:running.folder,path:null}},lastSession:old.folder,'session:recorder':{state:'suspended',folder:old.folder,count:1}});
+ const settings=store({documentRecordingsV1:{key:{folder:old.folder,path:'/Projects/Brand.sketch'},'path:/Projects/Brand.sketch':{folder:old.folder,path:'/Projects/Brand.sketch'},other:{folder:running.folder,path:null}},lastSession:old.folder,'session:recordingsV2':{t1:{token:'t1',state:'suspended',folder:old.folder,count:1}}});
  assert.match(path.basename(old.folder),/-[0-9a-z]+-[0-9a-z]+$/);
- const renamed=tidyLegacyNames(settings,{activeFolder:running.folder});
+ const renamed=tidyLegacyNames(settings,{activeFolders:[running.folder]});
  const next=renamed[old.folder];
  assert.match(path.basename(next),/^Brand — email header - instagram — \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}\.\d{2}$/);
  assert.equal(fs.existsSync(old.folder),false);assert.equal(fs.existsSync(running.folder),true,'the running recording is left alone');
@@ -27,7 +27,7 @@ test('older folders and videos with random identifiers get readable names, and t
  assert.equal(fs.readFileSync(path.join(next,'Brand — email header - instagram 2.mp4'),'utf8'),'second');
  assert.equal(settings.values.documentRecordingsV1.key.folder,next);assert.equal(settings.values.documentRecordingsV1['path:/Projects/Brand.sketch'].folder,next);
  assert.equal(settings.values.documentRecordingsV1.other.folder,running.folder);assert.equal(settings.values.lastSession,next);
- assert.deepEqual(settings.values['session:recorder'],{state:'suspended',folder:next,count:1},'Finish falls back to the renamed folder');
+ assert.deepEqual(settings.values['session:recordingsV2'].t1,{token:'t1',state:'suspended',folder:next,count:1},'Finish falls back to the renamed folder');
  const saved=loadSession(next).manifest;assert.equal(saved.frames.length,1);assert.equal(saved.title,'Brand — email header / instagram');
- assert.deepEqual(tidyLegacyNames(settings,{activeFolder:running.folder}),{},'readable folders are not renamed again');
+ assert.deepEqual(tidyLegacyNames(settings,{activeFolders:[running.folder]}),{},'readable folders are not renamed again');
 });

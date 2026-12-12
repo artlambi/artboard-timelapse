@@ -1,7 +1,7 @@
 const test=require('node:test'); const assert=require('node:assert/strict');
 const {root,png,target}=require('./helpers'); const {createSession,loadSession}=require('../src/session');
 const {createRecorder}=require('../src/recorder');
-const {claim,enqueue,drain}=require('../src/control');
+const {claim,enqueue,drain,setStatus,liveFor,recordingFor,liveRecordings}=require('../src/control');
 function fixture(t,options={}) {
  let now=0, color=[255,0,0,255], live={...target}; const session=createSession(root(t),target);
  const recorder=createRecorder({session,capture:options.capture||(()=>png(color)),resolveTarget:(doc,id)=>{assert.equal(doc,'doc');assert.equal(id,'frame');return live;},clock:()=>now,notify:()=>{}});
@@ -74,10 +74,24 @@ test('finish waits for pending capture and never overlaps exports',async t=>{
  await f.recorder.tick();assert.equal(calls,1);release(png());await started;await finished;
  assert.equal(calls,2);assert.equal(f.recorder.status().state,'stopped');assert.equal(f.session.manifest.frames.length,2);
 });
-test('runtime ownership prevents duplicate Start and ignores stale controls',()=>{
+test('runtime ownership allows one recording per document and ignores stale controls',()=>{
  const values={};const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v};
- claim(settings,'first');assert.throws(()=>claim(settings,'second'),/already/i);
- enqueue(settings,'pause');assert.equal(drain(settings,'stale').length,0);
+ claim(settings,'first','doc-a');assert.throws(()=>claim(settings,'second','doc-a'),/already recording/i);
+ enqueue(settings,'first','pause');assert.equal(drain(settings,'stale').length,0);
  assert.deepEqual(drain(settings,'first').map(r=>r.action),['pause']);
  assert.equal(drain(settings,'first').length,0);
+});
+test('two documents record side by side, each with its own requests',()=>{
+ const values={};const settings={sessionVariable:k=>values[k],setSessionVariable:(k,v)=>values[k]=v};
+ claim(settings,'a','doc-a');claim(settings,'b','doc-b');
+ assert.deepEqual(liveRecordings(settings).map(s=>s.token).sort(),['a','b']);
+ assert.equal(liveFor(settings,'doc-a').token,'a');assert.equal(liveFor(settings,'doc-b').token,'b');assert.equal(liveFor(settings,'doc-c'),null);
+ enqueue(settings,'a','toggle');enqueue(settings,'b','finish');
+ assert.deepEqual(drain(settings,'b').map(r=>r.action),['finish']);assert.deepEqual(drain(settings,'a').map(r=>r.action),['toggle']);
+ // An ended recording frees its document and is still found for Finish's fallback.
+ setStatus(settings,'a',{token:'a',state:'suspended',documentId:'doc-a',folder:'/a'});
+ assert.equal(liveFor(settings,'doc-a'),null);assert.equal(recordingFor(settings,'doc-a').folder,'/a');
+ assert.throws(()=>enqueue(settings,'a','toggle'),/No active recording/);
+ // Starting again in the same document replaces its ended recording; the other is untouched.
+ claim(settings,'a2','doc-a');assert.deepEqual(Object.keys(values.recordingsV2).sort(),['a2','b']);
 });
