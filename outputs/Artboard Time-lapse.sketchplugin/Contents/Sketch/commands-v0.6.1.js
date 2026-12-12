@@ -2007,7 +2007,7 @@ var TimeLapse = (() => {
       }
       var PILL = { top: 8, height: 36, radius: 18, symbol: 12 };
       var INDICATOR = { gap: 8, light: 36, inset: 4, button: { w: 32, h: 28 }, divider: { w: 2, h: 16 }, textGap: 5, textRight: 13, fieldPad: 2, dot: 10, ring: 24, ringWidth: 2, icon: 14, ink: 0.7, kern: 1, font: 13, weight: 0.23 };
-      var LIGHT = { breathe: { from: 1, to: 0.5, half: 1.25 } };
+      var LIGHT = { breathe: { from: 1, to: 0.5, half: 1 } };
       var PILL_TOP = PILL.top;
       var PILL_HEIGHT = PILL.height;
       var ROW_BOTTOM = 52;

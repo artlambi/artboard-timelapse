@@ -93,7 +93,7 @@ test('the light is the mockup\'s 10 pt dot in a 24 pt ring, and it breathes betw
  const {INDICATOR,LIGHT,ringTone}=fixture().ui;
  assert.deepEqual([INDICATOR.dot,INDICATOR.ring,INDICATOR.ringWidth],[10,24,2]);
  assert.ok(INDICATOR.ring+INDICATOR.ringWidth<INDICATOR.light,'the ring fits inside the circle');
- assert.deepEqual({...LIGHT.breathe},{from:1,to:0.5,half:1.25});
+ assert.deepEqual({...LIGHT.breathe},{from:1,to:0.5,half:1});
  assert.deepEqual(Array.from(ringTone(false,false).rgb),[255,56,60]);assert.equal(ringTone(false,false).alpha,0.24);
  assert.deepEqual({...ringTone(true,false)},{white:0,alpha:0.06},'paused: black at 6%');
  assert.equal(ringTone(true,true).white,1,'paused in dark mode: a faint white ring');

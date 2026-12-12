@@ -61,9 +61,9 @@ function settingsWindow(options){const {alert,read}=buildSettings(options);retur
 // corner radius 18, groups 8 pt apart. The rest follows the user's Sketch mockup.
 const PILL={top:8,height:36,radius:18,symbol:12};
 const INDICATOR={gap:8,light:36,inset:4,button:{w:32,h:28},divider:{w:2,h:16},textGap:5,textRight:13,fieldPad:2,dot:10,ring:24,ringWidth:2,icon:14,ink:0.7,kern:1,font:13,weight:0.23};
-// The light breathes: while recording, the red dot slowly dims to half and comes back, a calm 2.5 s
+// The light breathes: while recording, the red dot slowly dims to half and comes back, a calm 2 s
 // cycle eased at both ends rather than a blink. Still while paused and with Reduce Motion.
-const LIGHT={breathe:{from:1,to:0.5,half:1.25}};
+const LIGHT={breathe:{from:1,to:0.5,half:1}};
 // Narrower fallbacks: the light and a capsule with just Pause and Stop, then the light alone.
 const PILL_TOP=PILL.top,PILL_HEIGHT=PILL.height,ROW_BOTTOM=52,LEFT_RESERVED=90,RIGHT_RESERVED=8,GAP_PADDING=12,RESCAN_MS=10000;
 // Where the pill goes. Sketch's toolbar is contextual (selecting layers adds tool groups), so the
