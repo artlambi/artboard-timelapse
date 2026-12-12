@@ -432,7 +432,7 @@ function tooltipBox(){
  layer.setShadowColor(NSColor.blackColor().CGColor());layer.setShadowOpacity(sh.opacity);layer.setShadowRadius(sh.radius);layer.setShadowOffset(NSMakeSize(0,sh.y));
  let blur=null;
  try{
-  blur=NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0,0,60,h));blur.setMaterial(TOOLTIP_MATERIAL);blur.setBlendingMode(1);blur.setState(1);
+  blur=NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0,0,60,h));blur.setMaterial(TOOLTIP_MATERIAL);blur.setBlendingMode(0);blur.setState(1);
   blur.setWantsLayer(true);blur.layer().setCornerRadius(h/2);blur.layer().setMasksToBounds(true);view.addSubview(blur);
  }catch(_){blur=null;}
  // Tint and edges in one plain view above the blur; the inner highlight is a second hairline just inside.
@@ -447,9 +447,52 @@ function tooltipBox(){
   try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect,h/2,h/2).CGPath());}catch(_){}
  }};
 }
+// The indicator and its tooltips live in small borderless panels attached to the document window,
+// not inside it. Sketch darkens the top of the canvas while the pointer is in its header row, except
+// over its own toolbar groups; a view of ours inside the window would count as empty header and set off
+// that fade. Over a separate window the pointer has left Sketch's window, so the fade stays off, as it
+// does over Sketch's groups. Child windows move with the document window; a non-activating panel never
+// takes the keyboard from Sketch.
+function overlayPanel({margin=0,passThrough=false}={}){
+ const panel=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,10,10),128,2,false);
+ panel.setOpaque(false);panel.setBackgroundColor(NSColor.clearColor());panel.setHasShadow(false);panel.setReleasedWhenClosed(false);
+ panel.setBecomesKeyOnlyIfNeeded(true);panel.setHidesOnDeactivate(false);try{panel.setAnimationBehavior(2);}catch(_){}
+ panel.setIgnoresMouseEvents(passThrough);
+ const root=NSView.alloc().initWithFrame(NSMakeRect(0,0,10,10));panel.setContentView(root);
+ let parent=null,shown=false;
+ return {panel,root,margin,
+  attach(window){
+   if(parent&&parent.isEqual(window))return false;
+   if(parent)parent.removeChildWindow(panel);
+   parent=window;window.addChildWindow_ordered(panel,1);
+   return true;
+  },
+  // Follow the window's appearance: a panel would otherwise take the app's.
+  match(window){try{const a=window.effectiveAppearance();if(!panel.appearance()||String(panel.appearance().name())!==String(a.name()))panel.setAppearance(a);}catch(_){}},
+  // Place the panel over a rect given in the window's content-view coordinates, plus the margin.
+  place(window,rect){
+   const r=NSMakeRect(Number(rect.origin.x)-margin,Number(rect.origin.y)-margin,Number(rect.size.width)+margin*2,Number(rect.size.height)+margin*2);
+   panel.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r,null)),true);
+   root.setFrame(NSMakeRect(0,0,Number(r.size.width),Number(r.size.height)));
+   if(!shown){panel.setAlphaValue(1);panel.setIgnoresMouseEvents(passThrough);shown=true;}
+  },
+  hide(){if(shown){panel.setAlphaValue(0);panel.setIgnoresMouseEvents(true);shown=false;}},
+  isShown(){return shown;},
+  close(){if(parent)parent.removeChildWindow(panel);parent=null;panel.orderOut(null);panel.close();}
+ };
+}
+// A view's rect in the document window's content-view coordinates, wherever the view's own window is.
+function rectInContent(view,window){
+ const own=view.window();if(!own)return null;
+ const screen=own.convertRectToScreen(view.convertRect_toView(view.bounds(),null));
+ return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen),null);
+}
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
- holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);
+ holder.setIdentifier('timelapse-indicator');
+ // A few points of transparent margin keep the glass's rim from being clipped; the pointer passes
+ // through fully transparent pixels to Sketch's window.
+ const overlay=overlayPanel({margin:4});overlay.root.addSubview(holder);overlay.hide();
  const lightGroup=pillContainer({width:INDICATOR.light}),capsule=pillContainer({width:indicatorWidth('compact',0)-INDICATOR.light-INDICATOR.gap});
  holder.addSubview(lightGroup.view);holder.addSubview(capsule.view);
  let mono;try{mono=NSFont.monospacedSystemFontOfSize_weight(INDICATOR.font,INDICATOR.weight);}catch(_){}
@@ -466,29 +509,29 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const tipKeys=[trackHover(count,inside=>tip.hover('count',inside))];
  const dividers=[etchedDivider(),etchedDivider()];
  for(const view of [toggleButton,stopButton,...dividers.map(d=>d.view),count])capsule.content.addSubview(view);
- let status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=indicatorWidth('full',0),closed=false,textWidth=0,placed=null;
+ let parentWindow=null,height=-1,status=null,dark=null,items=[],scannedAt=-Infinity,width=-1,key='',fullWidth=indicatorWidth('full',0),closed=false,textWidth=0,placed=null;
  const views={toggle:toggleButton,stop:stopButton,count};
  function tooltipView(){
-  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;
+  // The tooltip needs no pointer events, so the pointer passes through it; its panel has room for the shadow.
+  let box=null,title=null,detail=null,target=null,timer,lastHidden=-Infinity;const tipPanel=overlayPanel({margin:12,passThrough:true});tipPanel.hide();
   const font=NSFont.systemFontOfSize(TOOLTIP.font);
   function label(color){const field=NSTextField.labelWithString('');field.setFont(font);field.setTextColor(color);return field;}
-  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(box&&!box.view.isHidden()){box.view.setHidden(true);lastHidden=Date.now();}}
+  function hide(){if(timer!==undefined){timers.clearTimeout(timer);timer=undefined;}if(tipPanel.isShown()){tipPanel.hide();lastHidden=Date.now();}}
   function show(){
    timer=undefined;
-   const view=views[target],window=holder.window();
-   if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
+   const view=views[target],window=parentWindow;
+   if(closed||!status||!view||!window||view.isHidden()||!overlay.isShown())return;
    const text=tooltipText(target,status);if(!text)return;
-   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);}
-   if(!box.view.superview()||!window.isEqual(box.view.window())){box.view.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(box.view,1,null);}
+   if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);tipPanel.root.addSubview(box.view);}
+   tipPanel.attach(window);tipPanel.match(window);
    title.setStringValue(text.title);detail.setStringValue(text.detail);title.sizeToFit();detail.sizeToFit();
-   const pad=INDICATOR.fieldPad,content=window.contentView(),at=view.convertRect_toView(view.bounds(),content),under=holder.convertRect_toView(holder.bounds(),content);
+   const pad=INDICATOR.fieldPad,content=window.contentView(),at=rectInContent(view,window),under=rectInContent(holder,window);if(!at||!under)return;
    const layout=tooltipLayout({titleWidth:text.title?Number(title.frame().size.width)-pad*2:0,detailWidth:text.detail?Number(detail.frame().size.width)-pad*2:0,
     centre:Number(at.origin.x)+Number(at.size.width)/2,windowWidth:Number(content.frame().size.width)});
    const h=TOOLTIP.height,y=Number(under.origin.y)-TOOLTIP.below-h,fh=Number(title.frame().size.height),ty=Math.round((h-fh)/2);
-   box.view.setFrame(NSMakeRect(layout.x,y,layout.width,h));box.style(layout.width,isDark(holder));
+   tipPanel.place(window,NSMakeRect(layout.x,y,layout.width,h));box.view.setFrame(NSMakeRect(tipPanel.margin,tipPanel.margin,layout.width,h));box.style(layout.width,isDark(holder));
    title.setFrame(NSMakeRect(layout.title.x-pad,ty,layout.title.w+pad*2,fh));
    detail.setHidden(!layout.detail);if(layout.detail)detail.setFrame(NSMakeRect(layout.detail.x-pad,ty,layout.detail.w+pad*2,fh));
-   box.view.setHidden(false);
   }
   return {
    // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -500,8 +543,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    dismiss(){hide();target=null;},
    // Shows a tooltip now, without waiting for the pointer: for rendering checks.
    preview(name){hide();target=name;show();},
-   refresh(){if(box&&!box.view.isHidden())show();},
-   close(){hide();if(box)box.view.removeFromSuperview();}
+   refresh(){if(tipPanel.isShown())show();},
+   close(){hide();tipPanel.close();}
   };
  }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
@@ -544,10 +587,10 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   // Keep the current spot unless the window was resized (then start again from the centre).
   const prefer=placed&&placed.windowWidth===w?{x:placed.x}:null;
   const spot=placePill({items,width:w,full:fullWidth,prefer});
-  if(spot.mode==='hidden'){holder.setHidden(true);tip.dismiss();return;}
+  if(spot.mode==='hidden'){overlay.hide();tip.dismiss();return;}
   placed={x:spot.x,windowWidth:w};
   const layout=indicatorLayout({mode:spot.mode,textWidth});
-  holder.setFrame(NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));
+  overlay.place(window,NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT));holder.setFrame(NSMakeRect(overlay.margin,overlay.margin,layout.width,PILL_HEIGHT));
   lightGroup.view.setFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
   const bars=pillGlyph(status.state,layout)==='pause-bars';light.core.setHidden(bars);light.halo.setHidden(bars);light.pause.setHidden(!bars);
   capsule.view.setHidden(!layout.capsule);
@@ -560,26 +603,27 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(layout.text){const fh=Number(count.frame().size.height),pad=INDICATOR.fieldPad;count.setFrame(NSMakeRect(layout.text.right-layout.text.w-pad,Math.round((PILL_HEIGHT-fh)/2),layout.text.w+pad*2,fh));}
   }
   for(const control of [toggleControl,stopControl])if(!layout.capsule&&control.hover)control.hover.setHidden(true);
-  holder.setHidden(false);tip.refresh();
+  tip.refresh();
  }
  return {
   update(next){
    if(closed)return;
    const window=getWindow();if(!window)return;
    const textKey=[next.state,next.count].join('|');status=next;let resized=false;
-   // Attach before colouring: until the indicator is in the window it reports the app's appearance,
-   // not the window's, and the first frame would be drawn in the wrong mode.
-   if(!holder.superview()||!holder.window()||!window.isEqual(holder.window())){holder.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(holder,1,null);scannedAt=-Infinity;setPulse(light,status.state!=='paused');}
+   // Attach and take the window's appearance before colouring, or the first frame would be drawn in the
+   // app's mode rather than the window's.
+   if(overlay.attach(window)){parentWindow=window;scannedAt=-Infinity;setPulse(light,status.state!=='paused');}
+   overlay.match(window);
    if(textKey!==key){render();key=textKey;resized=true;}
    else if(isDark(holder)!==dark){dark=!dark;colour();}
-   const now=clock(),contentWidth=Number(window.contentView().frame().size.width);
+   const now=clock(),size=window.contentView().frame().size,contentWidth=Number(size.width),contentHeight=Number(size.height);
    if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
-    const current=holder.isHidden()?null:{x:Number(holder.frame().origin.x),w:Number(holder.frame().size.width)};
-    items=toolbarItems(window,current);scannedAt=now;width=contentWidth;place(window);
-   }else if(resized)place(window);
+    const current=overlay.isShown()&&placed?{x:placed.x,w:Number(holder.frame().size.width)}:null;
+    items=toolbarItems(window,current);scannedAt=now;width=contentWidth;height=contentHeight;place(window);
+   }else if(resized||contentHeight!==height){height=contentHeight;place(window);}
   },
   previewTooltip(name){tip.preview(name);},
-  close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);holder.removeFromSuperview();}
+  close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);overlay.close();}
  };
 }
 module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipTones,tooltipText,tooltipLayout,videoLength};

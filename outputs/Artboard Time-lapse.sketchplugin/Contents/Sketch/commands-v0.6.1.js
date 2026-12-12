@@ -2548,7 +2548,7 @@ var TimeLapse = (() => {
         try {
           blur = NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
           blur.setMaterial(TOOLTIP_MATERIAL);
-          blur.setBlendingMode(1);
+          blur.setBlendingMode(0);
           blur.setState(1);
           blur.setWantsLayer(true);
           blur.layer().setCornerRadius(h / 2);
@@ -2579,10 +2579,82 @@ var TimeLapse = (() => {
           }
         } };
       }
+      function overlayPanel({ margin = 0, passThrough = false } = {}) {
+        const panel2 = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 10, 10), 128, 2, false);
+        panel2.setOpaque(false);
+        panel2.setBackgroundColor(NSColor.clearColor());
+        panel2.setHasShadow(false);
+        panel2.setReleasedWhenClosed(false);
+        panel2.setBecomesKeyOnlyIfNeeded(true);
+        panel2.setHidesOnDeactivate(false);
+        try {
+          panel2.setAnimationBehavior(2);
+        } catch (_) {
+        }
+        panel2.setIgnoresMouseEvents(passThrough);
+        const root = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 10, 10));
+        panel2.setContentView(root);
+        let parent = null, shown = false;
+        return {
+          panel: panel2,
+          root,
+          margin,
+          attach(window) {
+            if (parent && parent.isEqual(window)) return false;
+            if (parent) parent.removeChildWindow(panel2);
+            parent = window;
+            window.addChildWindow_ordered(panel2, 1);
+            return true;
+          },
+          // Follow the window's appearance: a panel would otherwise take the app's.
+          match(window) {
+            try {
+              const a = window.effectiveAppearance();
+              if (!panel2.appearance() || String(panel2.appearance().name()) !== String(a.name())) panel2.setAppearance(a);
+            } catch (_) {
+            }
+          },
+          // Place the panel over a rect given in the window's content-view coordinates, plus the margin.
+          place(window, rect) {
+            const r = NSMakeRect(Number(rect.origin.x) - margin, Number(rect.origin.y) - margin, Number(rect.size.width) + margin * 2, Number(rect.size.height) + margin * 2);
+            panel2.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r, null)), true);
+            root.setFrame(NSMakeRect(0, 0, Number(r.size.width), Number(r.size.height)));
+            if (!shown) {
+              panel2.setAlphaValue(1);
+              panel2.setIgnoresMouseEvents(passThrough);
+              shown = true;
+            }
+          },
+          hide() {
+            if (shown) {
+              panel2.setAlphaValue(0);
+              panel2.setIgnoresMouseEvents(true);
+              shown = false;
+            }
+          },
+          isShown() {
+            return shown;
+          },
+          close() {
+            if (parent) parent.removeChildWindow(panel2);
+            parent = null;
+            panel2.orderOut(null);
+            panel2.close();
+          }
+        };
+      }
+      function rectInContent(view, window) {
+        const own = view.window();
+        if (!own) return null;
+        const screen = own.convertRectToScreen(view.convertRect_toView(view.bounds(), null));
+        return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen), null);
+      }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
-        holder.setAutoresizingMask(1 | 4 | 8);
+        const overlay = overlayPanel({ margin: 4 });
+        overlay.root.addSubview(holder);
+        overlay.hide();
         const lightGroup = pillContainer({ width: INDICATOR.light }), capsule = pillContainer({ width: indicatorWidth("compact", 0) - INDICATOR.light - INDICATOR.gap });
         holder.addSubview(lightGroup.view);
         holder.addSubview(capsule.view);
@@ -2610,10 +2682,12 @@ var TimeLapse = (() => {
         const tipKeys = [trackHover(count, (inside) => tip.hover("count", inside))];
         const dividers = [etchedDivider(), etchedDivider()];
         for (const view of [toggleButton, stopButton, ...dividers.map((d) => d.view), count]) capsule.content.addSubview(view);
-        let status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = indicatorWidth("full", 0), closed = false, textWidth = 0, placed = null;
+        let parentWindow = null, height = -1, status = null, dark = null, items = [], scannedAt = -Infinity, width = -1, key = "", fullWidth = indicatorWidth("full", 0), closed = false, textWidth = 0, placed = null;
         const views = { toggle: toggleButton, stop: stopButton, count };
         function tooltipView() {
           let box = null, title = null, detail = null, target = null, timer, lastHidden = -Infinity;
+          const tipPanel = overlayPanel({ margin: 12, passThrough: true });
+          tipPanel.hide();
           const font = NSFont.systemFontOfSize(TOOLTIP.font);
           function label2(color) {
             const field = NSTextField.labelWithString("");
@@ -2626,15 +2700,15 @@ var TimeLapse = (() => {
               timers.clearTimeout(timer);
               timer = void 0;
             }
-            if (box && !box.view.isHidden()) {
-              box.view.setHidden(true);
+            if (tipPanel.isShown()) {
+              tipPanel.hide();
               lastHidden = Date.now();
             }
           }
           function show() {
             timer = void 0;
-            const view = views[target], window = holder.window();
-            if (closed || !status || !view || !window || view.isHidden() || holder.isHidden()) return;
+            const view = views[target], window = parentWindow;
+            if (closed || !status || !view || !window || view.isHidden() || !overlay.isShown()) return;
             const text = tooltipText(target, status);
             if (!text) return;
             if (!box) {
@@ -2643,16 +2717,16 @@ var TimeLapse = (() => {
               detail = label2(NSColor.secondaryLabelColor());
               box.content.addSubview(title);
               box.content.addSubview(detail);
+              tipPanel.root.addSubview(box.view);
             }
-            if (!box.view.superview() || !window.isEqual(box.view.window())) {
-              box.view.removeFromSuperview();
-              window.contentView().addSubview_positioned_relativeTo(box.view, 1, null);
-            }
+            tipPanel.attach(window);
+            tipPanel.match(window);
             title.setStringValue(text.title);
             detail.setStringValue(text.detail);
             title.sizeToFit();
             detail.sizeToFit();
-            const pad = INDICATOR.fieldPad, content = window.contentView(), at = view.convertRect_toView(view.bounds(), content), under = holder.convertRect_toView(holder.bounds(), content);
+            const pad = INDICATOR.fieldPad, content = window.contentView(), at = rectInContent(view, window), under = rectInContent(holder, window);
+            if (!at || !under) return;
             const layout = tooltipLayout({
               titleWidth: text.title ? Number(title.frame().size.width) - pad * 2 : 0,
               detailWidth: text.detail ? Number(detail.frame().size.width) - pad * 2 : 0,
@@ -2660,12 +2734,12 @@ var TimeLapse = (() => {
               windowWidth: Number(content.frame().size.width)
             });
             const h = TOOLTIP.height, y = Number(under.origin.y) - TOOLTIP.below - h, fh = Number(title.frame().size.height), ty = Math.round((h - fh) / 2);
-            box.view.setFrame(NSMakeRect(layout.x, y, layout.width, h));
+            tipPanel.place(window, NSMakeRect(layout.x, y, layout.width, h));
+            box.view.setFrame(NSMakeRect(tipPanel.margin, tipPanel.margin, layout.width, h));
             box.style(layout.width, isDark(holder));
             title.setFrame(NSMakeRect(layout.title.x - pad, ty, layout.title.w + pad * 2, fh));
             detail.setHidden(!layout.detail);
             if (layout.detail) detail.setFrame(NSMakeRect(layout.detail.x - pad, ty, layout.detail.w + pad * 2, fh));
-            box.view.setHidden(false);
           }
           return {
             // Wait a moment before the first tooltip; once one has shown, moving to the next item shows its
@@ -2691,11 +2765,11 @@ var TimeLapse = (() => {
               show();
             },
             refresh() {
-              if (box && !box.view.isHidden()) show();
+              if (tipPanel.isShown()) show();
             },
             close() {
               hide();
-              if (box) box.view.removeFromSuperview();
+              tipPanel.close();
             }
           };
         }
@@ -2760,13 +2834,14 @@ var TimeLapse = (() => {
           const prefer = placed && placed.windowWidth === w ? { x: placed.x } : null;
           const spot = placePill({ items, width: w, full: fullWidth, prefer });
           if (spot.mode === "hidden") {
-            holder.setHidden(true);
+            overlay.hide();
             tip.dismiss();
             return;
           }
           placed = { x: spot.x, windowWidth: w };
           const layout = indicatorLayout({ mode: spot.mode, textWidth });
-          holder.setFrame(NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
+          overlay.place(window, NSMakeRect(spot.x, h - PILL_TOP - PILL_HEIGHT, layout.width, PILL_HEIGHT));
+          holder.setFrame(NSMakeRect(overlay.margin, overlay.margin, layout.width, PILL_HEIGHT));
           lightGroup.view.setFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
           const bars = pillGlyph(status.state, layout) === "pause-bars";
           light.core.setHidden(bars);
@@ -2791,7 +2866,6 @@ var TimeLapse = (() => {
             }
           }
           for (const control of [toggleControl, stopControl]) if (!layout.capsule && control.hover) control.hover.setHidden(true);
-          holder.setHidden(false);
           tip.refresh();
         }
         return {
@@ -2802,12 +2876,12 @@ var TimeLapse = (() => {
             const textKey = [next.state, next.count].join("|");
             status = next;
             let resized = false;
-            if (!holder.superview() || !holder.window() || !window.isEqual(holder.window())) {
-              holder.removeFromSuperview();
-              window.contentView().addSubview_positioned_relativeTo(holder, 1, null);
+            if (overlay.attach(window)) {
+              parentWindow = window;
               scannedAt = -Infinity;
               setPulse(light, status.state !== "paused");
             }
+            overlay.match(window);
             if (textKey !== key) {
               render();
               key = textKey;
@@ -2816,14 +2890,18 @@ var TimeLapse = (() => {
               dark = !dark;
               colour();
             }
-            const now = clock(), contentWidth = Number(window.contentView().frame().size.width);
+            const now = clock(), size = window.contentView().frame().size, contentWidth = Number(size.width), contentHeight = Number(size.height);
             if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
-              const current = holder.isHidden() ? null : { x: Number(holder.frame().origin.x), w: Number(holder.frame().size.width) };
+              const current = overlay.isShown() && placed ? { x: placed.x, w: Number(holder.frame().size.width) } : null;
               items = toolbarItems(window, current);
               scannedAt = now;
               width = contentWidth;
+              height = contentHeight;
               place(window);
-            } else if (resized) place(window);
+            } else if (resized || contentHeight !== height) {
+              height = contentHeight;
+              place(window);
+            }
           },
           previewTooltip(name) {
             tip.preview(name);
@@ -2833,7 +2911,8 @@ var TimeLapse = (() => {
             closed = true;
             tip.close();
             for (const k of [toggleControl, stopControl, ...tipKeys]) releaseHover(k);
-            holder.removeFromSuperview();
+            setPulse(light, false);
+            overlay.close();
           }
         };
       }
