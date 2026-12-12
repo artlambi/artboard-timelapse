@@ -147,8 +147,8 @@ exports.tree=guard(()=>{
 });
 let settingsPreview=null;
 exports.settingspreview=guard(()=>{
- const {alert}=ui.buildSettings({mode:'ask',root:ROOT+'/recordings',deleteFrames:false,lossless:false,chooseFolder:()=>null,showFolder:()=>{}});
- alert.layout();const w=alert.window();w.setIdentifier('timelapse-settings-preview');w.center();w.orderFrontRegardless();
+ const {window:w}=ui.buildSettings({mode:'ask',root:ROOT+'/recordings',deleteFrames:false,lossless:false,chooseFolder:()=>null,showFolder:()=>{}});
+ w.setHidesOnDeactivate(false);w.setIdentifier('timelapse-settings-preview');w.center();w.orderFrontRegardless();
  settings.setSessionVariable('qaSettingsShown',true);write({shown:true,frame:String(w.frame())});
 });
 exports.unsettings=guard(()=>{const ws=NSApp.windows();let closed=0;for(let i=0;i<ws.count();i++){const w=ws.objectAtIndex(i);if(String(w.identifier())==='timelapse-settings-preview'){w.orderOut(null);closed++;}}write({closed});});

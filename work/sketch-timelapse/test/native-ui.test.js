@@ -203,3 +203,11 @@ test('a tooltip matches Sketch\'s: a 25 pt glass capsule with its two shadows, 1
  assert.equal(tooltipLayout({titleWidth:50,detailWidth:0,centre:10,windowWidth:1000}).x,8,'clamped at the left');
  assert.equal(tooltipLayout({titleWidth:50,detailWidth:0,centre:995,windowWidth:1000}).x,1000-8-72,'clamped at the right');
 });
+
+test('settings show the save folder by name, with its location shortened to ~, and explain each recording mode',()=>{
+ const {folderParts,MODE_NOTES}=fixture().ui;
+ assert.deepEqual({...folderParts('/Users/me/Dropbox/Design/Time-lapses','/Users/me')},{name:'Time-lapses',where:'~/Dropbox/Design'});
+ assert.deepEqual({...folderParts('/Volumes/Work/Time-lapses','/Users/me')},{name:'Time-lapses',where:'/Volumes/Work'});
+ assert.equal(folderParts(null).name,'Not chosen yet');
+ assert.deepEqual(Object.keys(MODE_NOTES).sort(),['ask','auto','manual']);
+});
