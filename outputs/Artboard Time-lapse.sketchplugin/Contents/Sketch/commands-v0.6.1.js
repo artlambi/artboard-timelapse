@@ -2045,8 +2045,8 @@ var TimeLapse = (() => {
         return String(status.count) + "f";
       }
       var TOOLTIP = { height: 25, shadows: [{ opacity: 0.2, radius: 0.5, y: 0 }, { opacity: 0.22, radius: 15, y: -5 }], room: 40, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
-      function videoLength(count, fps = 10) {
-        const seconds = count / fps;
+      function videoLength(count, fps = 10, hold = 2) {
+        const seconds = count > 0 ? count / fps + hold : 0;
         if (seconds < 10) return Math.round(seconds * 10) / 10 + " s";
         if (seconds < 60) return Math.floor(seconds) + " s";
         const whole = Math.floor(seconds);
@@ -2056,7 +2056,7 @@ var TimeLapse = (() => {
         const paused = status.state === "paused";
         if (target === "toggle") return { title: paused ? "Resume Recording" : "Pause Recording", detail: "" };
         if (target === "stop") return { title: "Finish & Create Video", detail: "" };
-        if (target === "count") return { title: frameLabel(status.count), detail: videoLength(status.count, status.fps || 10) + " of video" };
+        if (target === "count") return { title: frameLabel(status.count), detail: videoLength(status.count, status.fps || 10, status.holdSeconds ?? 2) + " of video" };
         return null;
       }
       function tooltipLayout({ titleWidth, detailWidth, centre, windowWidth }) {
@@ -2222,6 +2222,7 @@ var TimeLapse = (() => {
       }
       var hoverTracker = null;
       var hoverTargets = {};
+      var resizeTargets = {};
       var hoverKeys = 0;
       function tracker() {
         if (hoverTracker) return hoverTracker;
@@ -2240,6 +2241,12 @@ var TimeLapse = (() => {
         d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseExited:"), function(event) {
           const t = target(event);
           if (t) t(false);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("atlWindowDidResize:"), function(note) {
+          for (const f of Object.values(resizeTargets)) try {
+            f(note.object());
+          } catch (_) {
+          }
         });
         hoverTracker = d.registerClass().new();
         return hoverTracker;
@@ -2737,7 +2744,11 @@ var TimeLapse = (() => {
           function show() {
             timer = void 0;
             const view = views[target], window = parentWindow;
-            if (closed || !status || !view || !window || view.isHidden() || holder.isHidden()) return;
+            if (closed || !status || !view || !window || view.isHiddenOrHasHiddenAncestor()) {
+              hide();
+              target = null;
+              return;
+            }
             const text = tooltipText(target, status);
             if (!text) return;
             if (!box) {
@@ -2859,7 +2870,7 @@ var TimeLapse = (() => {
           toggleButton.setImage(paused ? pillIcon("play", "Resume", "play.fill") : pillIcon("pause", "Pause", "pause.fill"));
           toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
           button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
-          count.setAccessibilityLabel(frameLabel(status.count) + ", " + videoLength(status.count, status.fps || 10) + " of video");
+          count.setAccessibilityLabel(frameLabel(status.count) + ", " + videoLength(status.count, status.fps || 10, status.holdSeconds ?? 2) + " of video");
           tip.refresh();
         }
         function place(window) {
@@ -2914,6 +2925,31 @@ var TimeLapse = (() => {
           if (layout.text) shields.count.button.setFrame(NSMakeRect(cx + Number(cf.origin.x), 0, Number(cf.size.width), PILL_HEIGHT));
           tip.refresh();
         }
+        const resizeKey = "r" + ++hoverKeys;
+        let watched = null;
+        function watchResizes(window) {
+          const center = NSNotificationCenter.defaultCenter();
+          if (watched) {
+            try {
+              center.removeObserver_name_object(tracker(), "NSWindowDidResizeNotification", watched);
+            } catch (_) {
+            }
+            delete resizeTargets[resizeKey];
+            watched = null;
+          }
+          if (!window) return;
+          resizeTargets[resizeKey] = (w) => {
+            if (closed || !parentWindow || !w || !parentWindow.isEqual(w) || holder.isHidden()) return;
+            tip.dismiss();
+            shield.place(parentWindow, holder.frame());
+          };
+          try {
+            center.addObserver_selector_name_object(tracker(), NSSelectorFromString("atlWindowDidResize:"), "NSWindowDidResizeNotification", window);
+            watched = window;
+          } catch (_) {
+            delete resizeTargets[resizeKey];
+          }
+        }
         return {
           update(next) {
             if (closed) return;
@@ -2929,7 +2965,7 @@ var TimeLapse = (() => {
               scannedAt = -Infinity;
               setPulse(light, status.state !== "paused");
             }
-            shield.attach(window);
+            if (shield.attach(window)) watchResizes(window);
             if (textKey !== key) {
               render();
               key = textKey;
@@ -2957,6 +2993,7 @@ var TimeLapse = (() => {
           close() {
             if (closed) return;
             closed = true;
+            watchResizes(null);
             tip.close();
             for (const k of [toggleControl, stopControl, ...tipKeys]) releaseHover(k);
             setPulse(light, false);

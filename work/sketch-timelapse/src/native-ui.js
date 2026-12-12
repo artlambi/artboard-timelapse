@@ -97,13 +97,10 @@ function countText(status){return String(status.count)+'f';}
 // falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
 const TOOLTIP={height:25,shadows:[{opacity:0.2,radius:0.5,y:0},{opacity:0.22,radius:15,y:-5}],room:40,pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
 // How long the video will run: recordings are 10 frames a second.
-// Per appearance: the white laid over the blur to lighten it to Sketch's tint, the outer hairline, and
-// the faint light line inside it (dark mode only). Fitted on screen over the colours found behind Sketch's
-// own tooltip (orange, teal, grey): of the system materials and glass, the popover material with this
-// white comes closest (orange #F28B51 -> #F3D3B6 vs Sketch's #FBDCB0, teal #24B298 -> #A8E6D8 vs
-// #ADEFD1, grey #D6D6D6 -> #E9E9E9 vs #E5E5E5; dark grey #121212 -> #272727 as in Sketch).
-function videoLength(count,fps=10){
- const seconds=count/fps;
+// How long the finished video runs: one frame per 1/fps, and the last frame held a little longer (the
+// hold video.js pads every encode with).
+function videoLength(count,fps=10,hold=2){
+ const seconds=count>0?count/fps+hold:0;
  if(seconds<10)return (Math.round(seconds*10)/10)+' s';
  if(seconds<60)return Math.floor(seconds)+' s';
  const whole=Math.floor(seconds);return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
@@ -112,7 +109,7 @@ function tooltipText(target,status){
  const paused=status.state==='paused';
  if(target==='toggle')return {title:paused?'Resume Recording':'Pause Recording',detail:''};
  if(target==='stop')return {title:'Finish & Create Video',detail:''};
- if(target==='count')return {title:frameLabel(status.count),detail:videoLength(status.count,status.fps||10)+' of video'};
+ if(target==='count')return {title:frameLabel(status.count),detail:videoLength(status.count,status.fps||10,status.holdSeconds??2)+' of video'};
  return null;
 }
 // Centred under the item it describes, kept inside the window.
@@ -231,13 +228,17 @@ const HOVER={alpha:0.047};
 function hoverFill(dark){return {white:dark?1:0,alpha:HOVER.alpha};}
 // AppKit reports the pointer entering and leaving to an Objective-C object, so register one small
 // class per plugin load. Each tracking area names its button in userInfo.
-let hoverTracker=null;const hoverTargets={};let hoverKeys=0;
+let hoverTracker=null;const hoverTargets={},resizeTargets={};let hoverKeys=0;
 function tracker(){
  if(hoverTracker)return hoverTracker;
  const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLPillHover'+Date.now()+Math.floor(Math.random()*1e6),NSObject);
  const target=event=>{try{return hoverTargets[String(event.trackingArea().userInfo().objectForKey('key'))];}catch(_){return null;}};
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseEntered:'),function(event){const t=target(event);if(t)t(true);});
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseExited:'),function(event){const t=target(event);if(t)t(false);});
+ // The document window posts its resizes here, live resizes and full-screen changes included.
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('atlWindowDidResize:'),function(note){
+  for(const f of Object.values(resizeTargets))try{f(note.object());}catch(_){}
+ });
  hoverTracker=d.registerClass().new();return hoverTracker;
 }
 // Follow the pointer in and out of a view: entered/exited (1), always active even when Sketch isn't
@@ -533,7 +534,9 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   function show(){
    timer=undefined;
    const view=views[target],window=parentWindow;
-   if(closed||!status||!view||!window||view.isHidden()||holder.isHidden())return;
+   // A button inside a hidden capsule (light-only mode) is gone too: drop its tooltip rather than
+   // showing it under nothing.
+   if(closed||!status||!view||!window||view.isHiddenOrHasHiddenAncestor()){hide();target=null;return;}
    const text=tooltipText(target,status);if(!text)return;
    if(!box){box=tooltipBox();title=label(NSColor.labelColor());detail=label(NSColor.secondaryLabelColor());box.content.addSubview(title);box.content.addSubview(detail);tipPanel.root.addSubview(box.view);}
    tipPanel.attach(window);tipPanel.match(window);
@@ -594,7 +597,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   toggleButton.setImage(paused?pillIcon('play','Resume','play.fill'):pillIcon('pause','Pause','pause.fill'));
   toggleButton.setAccessibilityLabel(paused?'Resume recording':'Pause recording');
   button.setAccessibilityLabel('Time-lapse '+(paused?'paused':'recording')+', '+frameLabel(status.count));
-  count.setAccessibilityLabel(frameLabel(status.count)+', '+videoLength(status.count,status.fps||10)+' of video');
+  count.setAccessibilityLabel(frameLabel(status.count)+', '+videoLength(status.count,status.fps||10,status.holdSeconds??2)+' of video');
   tip.refresh();
  }
  function place(window){
@@ -628,6 +631,19 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   if(layout.text)shields.count.button.setFrame(NSMakeRect(cx+Number(cf.origin.x),0,Number(cf.size.width),PILL_HEIGHT));
   tip.refresh();
  }
+ // The indicator follows a live resize through its autoresizing mask, between our 250 ms updates; move
+ // the shield along with it at once, so clicks keep landing on the right control, and drop any tooltip.
+ const resizeKey='r'+(++hoverKeys);let watched=null;
+ function watchResizes(window){
+  const center=NSNotificationCenter.defaultCenter();
+  if(watched){try{center.removeObserver_name_object(tracker(),'NSWindowDidResizeNotification',watched);}catch(_){}delete resizeTargets[resizeKey];watched=null;}
+  if(!window)return;
+  resizeTargets[resizeKey]=w=>{
+   if(closed||!parentWindow||!w||!parentWindow.isEqual(w)||holder.isHidden())return;
+   tip.dismiss();shield.place(parentWindow,holder.frame());
+  };
+  try{center.addObserver_selector_name_object(tracker(),NSSelectorFromString('atlWindowDidResize:'),'NSWindowDidResizeNotification',window);watched=window;}catch(_){delete resizeTargets[resizeKey];}
+ }
  return {
   update(next){
    if(closed)return;
@@ -636,7 +652,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    // Attach before colouring: until the indicator is in the window it reports the app's appearance,
    // not the window's, and the first frame would be drawn in the wrong mode.
    if(!holder.superview()||!holder.window()||!window.isEqual(holder.window())){holder.removeFromSuperview();window.contentView().addSubview_positioned_relativeTo(holder,1,null);parentWindow=window;scannedAt=-Infinity;setPulse(light,status.state!=='paused');}
-   shield.attach(window);
+   if(shield.attach(window))watchResizes(window);
    if(textKey!==key){render();key=textKey;resized=true;}
    else if(isDark(holder)!==dark){dark=!dark;colour();}
    const now=clock(),size=window.contentView().frame().size,contentWidth=Number(size.width),contentHeight=Number(size.height);
@@ -646,7 +662,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    }else if(resized||contentHeight!==height){height=contentHeight;place(window);}
   },
   previewTooltip(name){tip.preview(name);},
-  close(){if(closed)return;closed=true;tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
+  close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
 module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

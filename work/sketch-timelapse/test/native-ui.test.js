@@ -187,8 +187,9 @@ test('tooltips name each control, and the frame count says how long the video wi
  assert.equal(tooltipText('light',rec),null,'the light has no tooltip');
  assert.equal(tooltipText('toggle',rec).title,'Pause Recording');assert.equal(tooltipText('toggle',paused).title,'Resume Recording');
  assert.equal(tooltipText('stop',rec).title,'Finish & Create Video');
- assert.deepEqual({...tooltipText('count',rec)},{title:'120 frames',detail:'12 s of video'});
- assert.deepEqual([videoLength(1),videoLength(25),videoLength(125),videoLength(600),videoLength(6150)],['0.1 s','2.5 s','12 s','1:00','10:15']);
+ assert.deepEqual({...tooltipText('count',rec)},{title:'120 frames',detail:'14 s of video'});
+ // The video holds its last frame for 2 s, as video.js encodes it.
+ assert.deepEqual([videoLength(0),videoLength(1),videoLength(25),videoLength(125),videoLength(600),videoLength(6150),videoLength(10,10,0)],['0 s','2.1 s','4.5 s','14 s','1:02','10:17','1 s']);
 });
 test('a tooltip matches Sketch\'s: a 25 pt glass capsule with its two shadows, 11 pt padding, centred under its item and kept inside the window',()=>{
  const {tooltipLayout,TOOLTIP}=fixture().ui;
