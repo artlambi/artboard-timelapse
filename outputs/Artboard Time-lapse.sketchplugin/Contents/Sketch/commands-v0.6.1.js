@@ -2156,7 +2156,7 @@ var TimeLapse = (() => {
         cancel.setKeyEquivalent("\x1B");
         view.addSubview(saveButton);
         view.addSubview(cancel);
-        const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1, 2, false);
+        const window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1, 2, false);
         window.setTitle("Time-lapse Settings");
         window.setContentView(view);
         window.setReleasedWhenClosed(false);

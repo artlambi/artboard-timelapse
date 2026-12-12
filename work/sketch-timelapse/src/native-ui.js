@@ -125,7 +125,9 @@ function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,c
  const saveButton=NSButton.alloc().initWithFrame(NSMakeRect(W-M-bw,y(bt,bh),bw,bh));saveButton.setTitle('Save');saveButton.setBezelStyle(1);saveButton.setKeyEquivalent('\r');
  const cancel=NSButton.alloc().initWithFrame(NSMakeRect(W-M-bw*2-10,y(bt,bh),bw,bh));cancel.setTitle('Cancel');cancel.setBezelStyle(1);cancel.setKeyEquivalent('\u001b');
  view.addSubview(saveButton);view.addSubview(cancel);
- const window=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
+ // A normal window, not a panel: a panel hides when you switch apps, which would leave Sketch
+ // waiting on a dialog you can't see.
+ const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
  window.setTitle('Time-lapse Settings');window.setContentView(view);window.setReleasedWhenClosed(false);
  saveButton.setCOSJSTargetFunction(()=>NSApp.stopModalWithCode(1000));cancel.setCOSJSTargetFunction(()=>NSApp.stopModalWithCode(1001));
  return {window,view,read:()=>({mode:MODES[Number(popup.indexOfSelectedItem())][0],root:folder,deleteFrames:Number(remove.state())===1,lossless:Number(png.state())===1})};
