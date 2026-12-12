@@ -163,7 +163,7 @@ test('paused shows a grey dot beside the Resume button, but pause bars when the 
 test('colours follow the mockup in light mode and invert sensibly in dark mode',()=>{
  const {pausedGrey,lightRed,dividerTones,inkTone,INDICATOR}=fixture().ui;
  assert.deepEqual(Array.from(lightRed(false)),[255,56,60],'#FF383C');
- assert.deepEqual({...pausedGrey(false)},{white:0.702,alpha:1},'#B3B3B3');assert.ok(pausedGrey(true).white>0.5);
+ assert.deepEqual({...pausedGrey(false)},{white:0,alpha:0.3},'translucent black, close to #B3B3B3 on a light toolbar');assert.ok(pausedGrey(true).white>0.5);
  assert.deepEqual(JSON.parse(JSON.stringify(dividerTones(false))),[{white:0,alpha:0.1},{white:1,alpha:0.5}],'etched: black 10% then white 50%');
  assert.deepEqual({...inkTone(false)},{white:0,alpha:0.7});assert.deepEqual({...inkTone(true)},{white:1,alpha:0.7});
  assert.deepEqual([INDICATOR.font,INDICATOR.weight,INDICATOR.kern,INDICATOR.icon],[13,0.23,1,14],'SF Mono 13 Medium, 1 pt tracking, 14 pt icons');
@@ -193,9 +193,9 @@ test('tooltips name each control, and the frame count says how long the video wi
 test('a tooltip matches Sketch\'s: a solid 25 pt capsule with a hairline, 11 pt padding, centred under its item and kept inside the window',()=>{
  const {tooltipLayout,tooltipTones,TOOLTIP}=fixture().ui;
  assert.deepEqual([TOOLTIP.height,TOOLTIP.pad,TOOLTIP.below,TOOLTIP.font],[25,11,4,11]);
- const light=tooltipTones(false);assert.equal(Math.round(light.fill.white*255),233,'#E9E9E9');assert.equal(light.fill.alpha,1,'solid, not glass');
- assert.deepEqual({...light.edge},{white:0,alpha:0.3});const dark=tooltipTones(true);assert.equal(Math.round(dark.fill.white*255),52,'#343434');assert.equal(dark.fill.alpha,1);
- assert.ok(dark.highlight.white===1&&dark.highlight.alpha>0,'dark mode has a light inner line');assert.equal(light.highlight.alpha,0,'light mode does not');
+ const light=tooltipTones(false),dark=tooltipTones(true);
+ for(const t of [light,dark])assert.ok(t.tint.white===1&&t.tint.alpha>0&&t.tint.alpha<1,'a see-through white over the blur, not an opaque fill');
+ assert.deepEqual({...light.edge},{white:0,alpha:0.3});assert.ok(dark.highlight.alpha>0,'dark mode has a light inner line');assert.equal(light.highlight.alpha,0,'light mode does not');
  const both=JSON.parse(JSON.stringify(tooltipLayout({titleWidth:50,detailWidth:60,centre:300,windowWidth:1000})));
  assert.deepEqual(both,{x:232,width:137,title:{x:11,w:50},detail:{x:66,w:60}});
  const single=tooltipLayout({titleWidth:50,detailWidth:0,centre:300,windowWidth:1000});

@@ -2045,8 +2045,9 @@ var TimeLapse = (() => {
         return String(status.count) + "f";
       }
       var TOOLTIP = { height: 25, shadow: { opacity: 0.16, radius: 6, y: -2 }, pad: 11, gap: 5, below: 4, font: 11, margin: 8, delay: 600, quick: 400 };
+      var TOOLTIP_MATERIAL = 6;
       function tooltipTones(dark) {
-        return dark ? { fill: { white: 52 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { fill: { white: 233 / 255, alpha: 1 }, edge: { white: 0, alpha: 0.3 }, highlight: { white: 1, alpha: 0 } };
+        return dark ? { tint: { white: 1, alpha: 0.08 }, edge: { white: 0, alpha: 0.85 }, highlight: { white: 1, alpha: 0.07 } } : { tint: { white: 1, alpha: 0.32 }, edge: { white: 0, alpha: 0.3 }, highlight: { white: 1, alpha: 0 } };
       }
       function videoLength(count, fps = 10) {
         const seconds = count / fps;
@@ -2183,7 +2184,7 @@ var TimeLapse = (() => {
         return dark ? [255, 66, 69] : [255, 56, 60];
       }
       function pausedGrey(dark) {
-        return dark ? { white: 1, alpha: 0.4 } : { white: 0.702, alpha: 1 };
+        return dark ? { white: 1, alpha: 0.4 } : { white: 0, alpha: 0.3 };
       }
       function dividerTones(dark) {
         return dark ? [{ white: 0, alpha: 0.35 }, { white: 1, alpha: 0.08 }] : [{ white: 0, alpha: 0.1 }, { white: 1, alpha: 0.5 }];
@@ -2539,24 +2540,41 @@ var TimeLapse = (() => {
       function tooltipBox() {
         const h = TOOLTIP.height, view = layerView(60, h), layer = view.layer(), sh = TOOLTIP.shadow;
         layer.setMasksToBounds(false);
-        layer.setCornerRadius(h / 2);
-        layer.setBorderWidth(0.5);
         layer.setShadowColor(NSColor.blackColor().CGColor());
         layer.setShadowOpacity(sh.opacity);
         layer.setShadowRadius(sh.radius);
         layer.setShadowOffset(NSMakeSize(0, sh.y));
-        const inner = CALayer.layer(), r = h / 2 - 0.5;
+        let blur = null;
+        try {
+          blur = NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0, 0, 60, h));
+          blur.setMaterial(TOOLTIP_MATERIAL);
+          blur.setBlendingMode(1);
+          blur.setState(1);
+          blur.setWantsLayer(true);
+          blur.layer().setCornerRadius(h / 2);
+          blur.layer().setMasksToBounds(true);
+          view.addSubview(blur);
+        } catch (_) {
+          blur = null;
+        }
+        const skin = layerView(60, h), top = skin.layer();
+        top.setCornerRadius(h / 2);
+        top.setBorderWidth(0.5);
+        view.addSubview(skin);
+        const inner = CALayer.layer();
         inner.setBorderWidth(0.5);
-        inner.setCornerRadius(r);
-        layer.addSublayer(inner);
+        inner.setCornerRadius(h / 2 - 0.5);
+        top.addSublayer(inner);
         return { view, content: view, style(width, dark) {
-          const tones = tooltipTones(dark);
-          layer.setBackgroundColor(grey(tones.fill).CGColor());
-          layer.setBorderColor(grey(tones.edge).CGColor());
+          const tones = tooltipTones(dark), rect = NSMakeRect(0, 0, width, h);
+          if (blur) blur.setFrame(rect);
+          skin.setFrame(rect);
+          top.setBackgroundColor((blur ? grey(tones.tint) : grey({ white: dark ? 52 / 255 : 233 / 255, alpha: 1 })).CGColor());
+          top.setBorderColor(grey(tones.edge).CGColor());
           inner.setFrame(NSMakeRect(0.5, 0.5, width - 1, h - 1));
           inner.setBorderColor(grey(tones.highlight).CGColor());
           try {
-            layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0, 0, width, h), h / 2, h / 2).CGPath());
+            layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect, h / 2, h / 2).CGPath());
           } catch (_) {
           }
         } };

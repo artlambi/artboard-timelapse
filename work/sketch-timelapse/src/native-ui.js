@@ -92,15 +92,19 @@ function frameLabel(count){return count===1?'1 frame':count+' frames';}
 function countText(status){return String(status.count)+'f';}
 // Hover tooltips in the style of Sketch's toolbar: a small capsule 4 pt below the group, the name in
 // the label colour and a detail in grey after it (where Sketch shows the tool's shortcut). Measured from
-// Sketch 2026.4: not glass but a solid #E9E9E9 fill with a 0.5 pt dark hairline and a soft shadow that
+// Sketch 2026.4: not liquid glass but a blurred material that lets colours through, lightened (on a flat
+// grey it reads #E9E9E9 in light mode and #343434 in dark), with hairline edges and a soft shadow that
 // falls mostly below; 25 pt tall, 11 pt text, about 11 pt of padding at each end.
 const TOOLTIP={height:25,shadow:{opacity:0.16,radius:6,y:-2},pad:11,gap:5,below:4,font:11,margin:8,delay:600,quick:400};
 // How long the video will run: recordings are 10 frames a second.
-// Fill, outer hairline and inner highlight per appearance, measured from Sketch in both modes: light is
-// #E9E9E9 with a dark hairline; dark is #343434 with a dark hairline and a faint light line inside it.
+// Per appearance: the white laid over the blur to lighten it to Sketch's tint, the outer hairline, and
+// the faint light line inside it (dark mode only). Measured against Sketch in both modes, on screen: the
+// popover material lets colour through about as much as Sketch's tooltip does, and the white lifts it to
+// Sketch's lightness.
+const TOOLTIP_MATERIAL=6;
 function tooltipTones(dark){
- return dark?{fill:{white:52/255,alpha:1},edge:{white:0,alpha:0.85},highlight:{white:1,alpha:0.07}}
-  :{fill:{white:233/255,alpha:1},edge:{white:0,alpha:0.3},highlight:{white:1,alpha:0}};
+ return dark?{tint:{white:1,alpha:0.08},edge:{white:0,alpha:0.85},highlight:{white:1,alpha:0.07}}
+  :{tint:{white:1,alpha:0.32},edge:{white:0,alpha:0.3},highlight:{white:1,alpha:0}};
 }
 function videoLength(count,fps=10){
  const seconds=count/fps;
@@ -202,7 +206,9 @@ function pillGlyph(state,layout){
 // set: every colour is picked per appearance and set again whenever the indicator's appearance changes.
 function rgb(r,g,b,a=1){return NSColor.colorWithSRGBRed_green_blue_alpha(r/255,g/255,b/255,a);}
 function lightRed(dark){return dark?[255,66,69]:[255,56,60];}
-function pausedGrey(dark){return dark?{white:1,alpha:0.4}:{white:0.702,alpha:1};}
+// Translucent rather than solid grey, so the glass's colour shows through it like the rest of the group.
+// On a plain light toolbar black at 30% comes out close to the mockup's #B3B3B3.
+function pausedGrey(dark){return dark?{white:1,alpha:0.4}:{white:0,alpha:0.3};}
 // Etched divider: a dark hairline beside a light one.
 function dividerTones(dark){return dark?[{white:0,alpha:0.35},{white:1,alpha:0.08}]:[{white:0,alpha:0.1},{white:1,alpha:0.5}];}
 // Icons and count: black at 70% like Sketch's own toolbar icons (white at 70% in dark mode).
@@ -416,18 +422,28 @@ function countString(text,font,color){
  title.addAttribute_value_range('NSColor',color,NSMakeRange(0,text.length));
  return title;
 }
-// The tooltip's capsule: a plain layer, filled and outlined per appearance. Its shadow follows the
-// capsule's outline only, so the text doesn't cast one.
+// The tooltip's capsule: a blur of what's behind it in the window (the canvas, mostly), lightened by a
+// white tint, with the hairlines on top. Its shadow follows the capsule's outline only, so the text
+// doesn't cast one.
 function tooltipBox(){
  const h=TOOLTIP.height,view=layerView(60,h),layer=view.layer(),sh=TOOLTIP.shadow;
- layer.setMasksToBounds(false);layer.setCornerRadius(h/2);layer.setBorderWidth(0.5);
+ layer.setMasksToBounds(false);
  layer.setShadowColor(NSColor.blackColor().CGColor());layer.setShadowOpacity(sh.opacity);layer.setShadowRadius(sh.radius);layer.setShadowOffset(NSMakeSize(0,sh.y));
- // The inner highlight: a second hairline just inside the edge.
- const inner=CALayer.layer(),r=h/2-0.5;inner.setBorderWidth(0.5);inner.setCornerRadius(r);layer.addSublayer(inner);
+ let blur=null;
+ try{
+  blur=NSVisualEffectView.alloc().initWithFrame(NSMakeRect(0,0,60,h));blur.setMaterial(TOOLTIP_MATERIAL);blur.setBlendingMode(1);blur.setState(1);
+  blur.setWantsLayer(true);blur.layer().setCornerRadius(h/2);blur.layer().setMasksToBounds(true);view.addSubview(blur);
+ }catch(_){blur=null;}
+ // Tint and edges in one plain view above the blur; the inner highlight is a second hairline just inside.
+ const skin=layerView(60,h),top=skin.layer();top.setCornerRadius(h/2);top.setBorderWidth(0.5);view.addSubview(skin);
+ const inner=CALayer.layer();inner.setBorderWidth(0.5);inner.setCornerRadius(h/2-0.5);top.addSublayer(inner);
  return {view,content:view,style(width,dark){
-  const tones=tooltipTones(dark);layer.setBackgroundColor(grey(tones.fill).CGColor());layer.setBorderColor(grey(tones.edge).CGColor());
+  const tones=tooltipTones(dark),rect=NSMakeRect(0,0,width,h);
+  if(blur)blur.setFrame(rect);skin.setFrame(rect);
+  // Without the blur, fall back to an opaque fill of the same lightness.
+  top.setBackgroundColor((blur?grey(tones.tint):grey({white:dark?52/255:233/255,alpha:1})).CGColor());top.setBorderColor(grey(tones.edge).CGColor());
   inner.setFrame(NSMakeRect(0.5,0.5,width-1,h-1));inner.setBorderColor(grey(tones.highlight).CGColor());
-  try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(NSMakeRect(0,0,width,h),h/2,h/2).CGPath());}catch(_){}
+  try{layer.setShadowPath(NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius(rect,h/2,h/2).CGPath());}catch(_){}
  }};
 }
 function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
