@@ -172,91 +172,158 @@ function settingsWindow(options){
  try{const code=Number(NSApp.runModalForWindow(window));return code===1000?read():null;}
  finally{window.orderOut(null);window.close();}
 }
-// Review window, before a video is made (Finish and Export Time-lapse Video): the snapshot at the
-// playhead, a timeline of what's kept (accent), trimmed (grey) and left out (red), a slider to
-// scrub, and Start Here / End Here / Leave Out. ← → step, ⌫ leaves out or puts back, Return makes
-// the video, Esc cancels. Returns the edit (review.js) or null.
-const REVIEW={width:760,margin:20,header:48,gap:14,bar:6,barGap:8,slider:22,rowGap:10,row:28,footGap:18,minImage:240,maxImage:520,
- button:{w:96,h:28},step:{w:34,h:28},between:8};
+// Review window, before a video is made (Finish and Export Time-lapse Video). A header with the
+// recording's name and span; the snapshot at the playhead, with its position in a pill and a badge
+// when it's cut; a filmstrip scrubber (thumbnails, trimmed parts darkened, left-out snapshots red,
+// an accent frame round the kept range, a playhead); step, Start Here, End Here and Leave Out;
+// then what the video will be, Reset, Cancel and Create Video. ← → step, ⌫ leaves out or puts back,
+// Return makes the video, Esc cancels. Returns the edit (review.js) or null.
+const REVIEW={width:780,margin:20,top:18,header:54,gap:12,strip:48,overhang:5,row:28,divider:16,minImage:220,maxImage:500,
+ button:{w:112,h:28},step:{w:34,h:28},between:8,footer:{w:96,create:120}};
 function reviewLayout(screenHeight){
- const R=REVIEW,M=R.margin,rest=M+R.header+R.gap+R.bar+R.barGap+R.slider+R.rowGap+R.row+R.footGap+R.row+M;
+ const R=REVIEW,rest=R.top+R.header+R.gap+R.overhang*2+R.strip+R.gap+R.row+R.divider*2+R.row+R.margin;
  const image=Math.max(R.minImage,Math.min(R.maxImage,Math.floor(Number(screenHeight)-rest-80)));
- const imageTop=M+R.header,barTop=imageTop+image+R.gap,sliderTop=barTop+R.bar+R.barGap,rowTop=sliderTop+R.slider+R.rowGap,footTop=rowTop+R.row+R.footGap;
- return {width:R.width,height:footTop+R.row+M,image,imageTop,barTop,sliderTop,rowTop,footTop};
+ const imageTop=R.top+R.header,stripTop=imageTop+image+R.gap+R.overhang,rowTop=stripTop+R.strip+R.overhang+R.gap;
+ const dividerTop=rowTop+R.row+R.divider,footTop=dividerTop+1+R.divider;
+ return {width:R.width,height:footTop+R.row+R.margin,image,imageTop,stripTop,rowTop,dividerTop,footTop};
+}
+// Header line: "4 snapshots · 11:25 – 11:27".
+function reviewSpan(frames){
+ const review=require('./review'),n=frames.length,first=review.clock(frames[0]&&frames[0].capturedAt),last=review.clock(frames[n-1]&&frames[n-1].capturedAt);
+ return (n===1?'1 snapshot':n+' snapshots')+(first?' · '+first+(last&&last!==first?' – '+last:''):'');
+}
+// A small copy of a snapshot, cropped to fill w×h like the thumbnail tile, or null if it can't be read.
+// A snapshot image, or null if it can't be read. initWithContentsOfFile returns nil for an unreadable
+// file, which CocoaScript then over-releases and crashes Sketch; a referenced image is checked instead.
+function loadImage(file){
+ try{const img=NSImage.alloc().initByReferencingFile(String(file));return img&&img.isValid()?img:null;}catch(_){return null;}
+}
+function thumbnail(file,w,h){
+ const full=loadImage(file);if(!full)return null;
+ const sw=Number(full.size().width),sh=Number(full.size().height);if(!(sw>0&&sh>0))return null;
+ const want=w/h,cw=sw/sh>want?sh*want:sw,ch=sw/sh>want?sh:sw/want;
+ const small=NSImage.alloc().initWithSize(NSMakeSize(w,h));small.lockFocus();
+ try{full.drawInRect_fromRect_operation_fraction(NSMakeRect(0,0,w,h),NSMakeRect((sw-cw)/2,(sh-ch)/2,cw,ch),2,1);}finally{small.unlockFocus();}
+ return small;
 }
 function buildReview({name,folder,frames,edit:initial}){
  const review=require('./review');
- const R=REVIEW,M=R.margin;
+ const R=REVIEW,M=R.margin,n=frames.length;
  let screenH=900;try{screenH=Number(NSScreen.mainScreen().visibleFrame().size.height);}catch(_){}
  const L=reviewLayout(screenH),W=L.width,H=L.height,y=(t,h)=>H-t-h,innerW=W-M*2;
  let edit=review.normalEdit(initial,frames),at=0;
  const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,H));
- const text=(value,{size=13,weight=0,secondary=false}={})=>{const f=NSTextField.labelWithString(String(value));f.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));if(secondary)f.setTextColor(NSColor.secondaryLabelColor());f.setLineBreakMode(4);return f;};
- const put=(v,x,top,w,h)=>{v.setFrame(NSMakeRect(x,y(top,h),w,h));view.addSubview(v);return v;};
- put(text('Review your time-lapse',{size:15,weight:0.4}),M,M,innerW,20);
- put(text((name||'Recording')+' — leave out what you don’t want in the video. Your snapshots stay in the folder.',{size:12,secondary:true}),M,M+22,innerW,16);
- // The snapshot, fitted into the box, on a soft backdrop.
- const image=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));
- image.setImageScaling(3);image.setImageFrameStyle(0);image.setWantsLayer(true);
- try{image.layer().setBackgroundColor(NSColor.quaternaryLabelColor().CGColor());image.layer().setCornerRadius(8);}catch(_){}
- put(image,M,L.imageTop,innerW,L.image);
- // The slider, with the timeline drawn above its track (inset by half the knob, so they line up).
- const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,innerW,R.slider));
- slider.setMinValue(0);slider.setMaxValue(Math.max(frames.length-1,0));slider.setContinuous(true);slider.setRefusesFirstResponder(true);
- put(slider,M,L.sliderTop,innerW,R.slider);
- let knob=20;try{knob=Number(slider.cell().knobThickness())||20;}catch(_){}
- const barX=M+knob/2,barW=innerW-knob;
- const bar=NSView.alloc().initWithFrame(NSMakeRect(0,0,barW,R.bar));bar.setWantsLayer(true);put(bar,barX,L.barTop,barW,R.bar);
- try{bar.layer().setCornerRadius(R.bar/2);bar.layer().setMasksToBounds(true);}catch(_){}
- const colours={kept:NSColor.controlAccentColor(),trimmed:NSColor.tertiaryLabelColor(),out:NSColor.systemRedColor()};
- function drawBar(){
-  const layer=bar.layer();layer.setSublayers(null);
-  const n=frames.length,unit=barW/Math.max(n,1);
-  for(const run of review.runs(frames,edit)){
-   const part=CALayer.layer(),x=run.from*unit,w=Math.max((run.to-run.from+1)*unit,run.kind==='out'?2:0);
-   part.setFrame(NSMakeRect(x,0,w,R.bar));part.setBackgroundColor(colours[run.kind].CGColor());layer.addSublayer(part);
-  }
+ const text=(value,{size=13,weight=0,secondary=false,colour=null,align=0}={})=>{const f=NSTextField.labelWithString(String(value));f.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));if(secondary)f.setTextColor(NSColor.secondaryLabelColor());if(colour)f.setTextColor(colour);f.setAlignment(align);f.setLineBreakMode(4);return f;};
+ const put=(v,x,top,w,h,parent=view,ph=H)=>{v.setFrame(NSMakeRect(x,ph-top-h,w,h));parent.addSubview(v);return v;};
+ const cg=c=>c.CGColor();
+ // Header.
+ put(text(name||'Recording',{size:15,weight:0.4}),M,R.top,innerW,20);
+ put(text(reviewSpan(frames)+' · Leave out what you don’t want; your snapshots stay in the folder.',{size:12,secondary:true}),M,R.top+22,innerW,16);
+ // The snapshot on a soft backdrop, with a position pill (bottom) and a cut badge (top left).
+ const stage=NSView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));stage.setWantsLayer(true);
+ try{stage.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));stage.layer().setCornerRadius(10);stage.layer().setMasksToBounds(true);}catch(_){}
+ put(stage,M,L.imageTop,innerW,L.image);
+ const image=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));image.setImageScaling(3);image.setImageFrameStyle(0);
+ put(image,0,10,innerW,L.image-20,stage,L.image);
+ const pill=(colour)=>{const v=NSView.alloc().initWithFrame(NSMakeRect(0,0,10,22));v.setWantsLayer(true);try{v.layer().setBackgroundColor(cg(colour));v.layer().setCornerRadius(11);}catch(_){}const t=text('',{size:11,weight:0.3,colour:NSColor.whiteColor()});v.addSubview(t);return {v,t};};
+ const where=pill(NSColor.blackColor().colorWithAlphaComponent(0.6)),badge=pill(NSColor.systemRedColor());
+ stage.addSubview(where.v);stage.addSubview(badge.v);
+ const fit=(p,value,x,top,centre=false)=>{p.t.setStringValue(value);const w=Math.ceil(Number(p.t.fittingSize().width))+20;p.v.setFrame(NSMakeRect(centre?Math.round((innerW-w)/2):x,L.image-top-22,w,22));p.t.setFrame(NSMakeRect(10,3,w-20,15));};
+ // Filmstrip scrubber: thumbnails, overlays for cuts, the kept-range frame and the playhead.
+ const stripX=M,stripW=innerW,unit=stripW/Math.max(n,1);
+ const strip=NSView.alloc().initWithFrame(NSMakeRect(0,0,stripW,R.strip));strip.setWantsLayer(true);
+ try{strip.layer().setCornerRadius(6);strip.layer().setMasksToBounds(true);strip.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));}catch(_){}
+ put(strip,stripX,L.stripTop,stripW,R.strip);
+ let aspect=1;try{const first=loadImage(folder+'/'+frames[0].file);if(first)aspect=Number(first.size().width)/Number(first.size().height)||1;}catch(_){}
+ const tileW=Math.max(24,Math.round(R.strip*aspect)),tiles=Math.ceil(stripW/tileW),thumbs={};
+ for(let k=0;k<tiles;k++){
+  const i=Math.min(n-1,Math.floor((k*tileW+tileW/2)/stripW*n)),tile=CALayer.layer();
+  tile.setFrame(NSMakeRect(k*tileW,0,tileW,R.strip));tile.setContentsGravity('resizeAspectFill');tile.setMasksToBounds(true);
+  if(!(i in thumbs))thumbs[i]=thumbnail(folder+'/'+frames[i].file,tileW*2,R.strip*2);
+  if(thumbs[i])tile.setContents(thumbs[i]);
+  strip.layer().addSublayer(tile);
  }
- // Under the slider: where you are on the left; stepping and editing on the right.
- const where=put(text('',{size:12,secondary:true}),M,L.rowTop+6,innerW-480,16);
- const button=(title,x,top,w,key,action,{image:icon=null,tip=null}={})=>{
-  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(icon?'':title);
-  if(icon){b.setImage(icon);b.setImagePosition(1);}
+ const cuts=CALayer.layer();cuts.setFrame(NSMakeRect(0,0,stripW,R.strip));strip.layer().addSublayer(cuts);
+ const over=NSView.alloc().initWithFrame(NSMakeRect(0,0,stripW,R.strip+R.overhang*2));over.setWantsLayer(true);
+ put(over,stripX,L.stripTop-R.overhang,stripW,R.strip+R.overhang*2);
+ // Left-out snapshots also get red ticks above and below the strip, which stay visible on busy thumbnails.
+ const ticks=CALayer.layer();ticks.setFrame(NSMakeRect(0,0,stripW,R.strip+R.overhang*2));over.layer().addSublayer(ticks);
+ const range=CALayer.layer();range.setBorderWidth(3);range.setCornerRadius(6);range.setBorderColor(cg(NSColor.controlAccentColor()));over.layer().addSublayer(range);
+ const head=CALayer.layer();head.setBackgroundColor(cg(NSColor.whiteColor()));head.setCornerRadius(1.5);
+ head.setShadowColor(cg(NSColor.blackColor()));head.setShadowOpacity(0.5);head.setShadowRadius(1.5);head.setShadowOffset(NSMakeSize(0,0));over.layer().addSublayer(head);
+ // An invisible slider over the strip does the scrubbing; its knob centres line up with each snapshot.
+ const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,100,R.strip));
+ let knob=20;try{knob=Number(slider.cell().knobThickness())||20;}catch(_){}
+ // With few snapshots, cover the whole strip and widen the range so knob centres still land on each snapshot.
+ const wide=unit>knob,low=wide?(knob/unit-1)/2:0;
+ slider.setMinValue(low);slider.setMaxValue(Math.max(n-1,0)-low);slider.setContinuous(true);slider.setRefusesFirstResponder(true);slider.setEnabled(n>1);slider.setAlphaValue(0.011);
+ if(wide)put(slider,stripX,L.stripTop-R.overhang,stripW,R.strip+R.overhang*2);
+ else put(slider,stripX+unit/2-knob/2,L.stripTop-R.overhang,stripW-unit+knob,R.strip+R.overhang*2);
+ function drawStrip(){
+  cuts.setSublayers(null);
+  for(const run of review.runs(frames,edit)){
+   if(run.kind==='kept')continue;
+   const part=CALayer.layer(),w=Math.max((run.to-run.from+1)*unit,run.kind==='out'?3:0);
+   part.setFrame(NSMakeRect(run.from*unit,0,w,R.strip));
+   part.setBackgroundColor(cg(run.kind==='out'?NSColor.systemRedColor().colorWithAlphaComponent(0.6):NSColor.blackColor().colorWithAlphaComponent(0.6)));
+   cuts.addSublayer(part);
+  }
+  ticks.setSublayers(null);
+  edit.leftOut.forEach(file=>{const i=frames.findIndex(f=>f.file===file);if(i<0)return;
+   for(const top of [0,R.strip+R.overhang+1]){const t=CALayer.layer();t.setFrame(NSMakeRect(Math.round((i+0.5)*unit)-1.5,top,3,R.overhang-1));t.setCornerRadius(1);t.setBackgroundColor(cg(NSColor.systemRedColor()));ticks.addSublayer(t);}});
+  const from=edit.start,to=edit.end===null?n-1:edit.end;
+  CATransaction.begin();CATransaction.setDisableActions(true);
+  range.setFrame(NSMakeRect(from*unit,R.overhang,(to-from+1)*unit,R.strip));
+  head.setFrame(NSMakeRect(Math.round((at+0.5)*unit)-1.5,0,3,R.strip+R.overhang*2));
+  CATransaction.commit();
+ }
+ // Under the strip: step on the left; Start Here, End Here and Leave Out on the right.
+ const button=(title,x,top,w,key,action,{icon=null,tip=null,label=true}={})=>{
+  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(label||!icon?title:'');
+  if(icon){b.setImage(icon);b.setImagePosition(label?2:1);}
   if(key)b.setKeyEquivalent(key);if(tip)b.setToolTip(tip);b.setCOSJSTargetFunction(action);return put(b,x,top,w,R.button.h);
  };
+ const glyph=(name,description)=>symbol(name,description,{size:12,weight:0.3});
  const right=W-M,bw=R.button.w,sw=R.step.w,gap=R.between;
- const leaveX=right-bw,endX=leaveX-gap-bw,startX=endX-gap-bw,nextX=startX-gap*2-sw,prevX=nextX-4-sw;
- const show=i=>{at=Math.max(0,Math.min(frames.length-1,i));slider.setDoubleValue(at);update();};
- button('Previous',prevX,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{image:symbol('chevron.left','Previous snapshot',{size:13}),tip:'Previous snapshot (←)'});
- button('Next',nextX,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{image:symbol('chevron.right','Next snapshot',{size:13}),tip:'Next snapshot (→)'});
- const startButton=button('Start Here',startX,L.rowTop,bw,null,()=>{edit=review.startAt(edit,at);update();},{tip:'Leave out everything before this snapshot'});
- const endButton=button('End Here',endX,L.rowTop,bw,null,()=>{edit=review.endAt(edit,at,frames.length);update();},{tip:'Leave out everything after this snapshot'});
- const leaveButton=button('Leave Out',leaveX,L.rowTop,bw,'\b',()=>{
+ const show=i=>{at=Math.max(0,Math.min(n-1,i));slider.setDoubleValue(at);update();};
+ button('Previous',M,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{icon:glyph('chevron.left','Previous snapshot'),label:false,tip:'Previous snapshot (←)'});
+ button('Next',M+sw+4,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
+ const leaveButton=button('Leave Out',right-bw,L.rowTop,bw,'\b',()=>{
   // A trimmed snapshot is put back by moving the start or end to it; a kept one is left out on its own.
   const kind=review.kindOf(frames,edit,at);
-  if(kind==='trimmed')edit=at<edit.start?review.startAt(edit,at):review.endAt(edit,at,frames.length);else edit=review.toggle(edit,frames[at].file);
+  if(kind==='trimmed')edit=at<edit.start?review.startAt(edit,at):review.endAt(edit,at,n);else edit=review.toggle(edit,frames[at].file);
   update();
- },{tip:'Leave this snapshot out of the video, or put it back (⌫)'});
- // Footer: what the video will be on the left; Reset, Cancel and Create Video on the right.
- const total=put(text('',{size:12}),M,L.footTop+6,innerW-3*bw-3*gap-24,16);
- const create=button('Create Video',right-bw-20,L.footTop,bw+20,'\r',()=>NSApp.stopModalWithCode(1000));
- button('Cancel',right-bw-20-gap-bw,L.footTop,bw,'\u001b',()=>NSApp.stopModalWithCode(1001));
- const reset=button('Reset',right-bw-20-gap*2-bw*2,L.footTop,bw,null,()=>{edit=review.normalEdit(null,frames);update();},{tip:'Keep every snapshot'});
+ },{icon:glyph('eye.slash','Leave out'),tip:'Leave this snapshot out of the video, or put it back (⌫)'});
+ const endButton=button('End Here',right-bw*2-gap,L.rowTop,bw,null,()=>{edit=review.endAt(edit,at,n);update();},{icon:glyph('arrow.right.to.line','End here'),tip:'Leave out everything after this snapshot'});
+ const startButton=button('Start Here',right-bw*3-gap*2,L.rowTop,bw,null,()=>{edit=review.startAt(edit,at);update();},{icon:glyph('arrow.left.to.line','Start here'),tip:'Leave out everything before this snapshot'});
+ // A hairline, then what the video will be, Reset, Cancel and Create Video.
+ const line=NSBox.alloc().initWithFrame(NSMakeRect(0,0,W,1));line.setBoxType(2);put(line,0,L.dividerTop,W,1);
+ const F=R.footer;
+ const create=button('Create Video',right-F.create,L.footTop,F.create,'\r',()=>NSApp.stopModalWithCode(1000));
+ button('Cancel',right-F.create-gap-F.w,L.footTop,F.w,'\u001b',()=>NSApp.stopModalWithCode(1001));
+ const reset=button('Reset',right-F.create-gap*2-F.w*2,L.footTop,F.w,null,()=>{edit=review.normalEdit(null,frames);update();},{tip:'Keep every snapshot'});
+ const total=put(text('',{size:13}),M,L.footTop+5,innerW-F.create-F.w*2-gap*2-24,17);
  let shown=-1;
  function update(){
   const kind=review.kindOf(frames,edit,at);
-  if(shown!==at){shown=at;try{image.setImage(NSImage.alloc().initWithContentsOfFile(folder+'/'+frames[at].file));}catch(_){image.setImage(null);}}
-  image.setAlphaValue(kind==='kept'?1:0.35);
-  where.setStringValue(review.position(frames,edit,at));
+  if(shown!==at){shown=at;image.setImage(loadImage(folder+'/'+frames[at].file));}
+  image.setAlphaValue(kind==='kept'?1:0.4);
+  const time=review.clock(frames[at]&&frames[at].capturedAt);
+  fit(where,(at+1)+' of '+n+(time?' · '+time:''),0,L.image-12-22,true);
+  badge.v.setHidden(kind==='kept');
+  if(kind!=='kept'){try{badge.v.layer().setBackgroundColor(cg(kind==='out'?NSColor.systemRedColor():NSColor.darkGrayColor()));}catch(_){}fit(badge,kind==='out'?'Left out':'Trimmed',12,12);}
   leaveButton.setTitle(kind==='kept'?'Leave Out':'Put Back');
-  startButton.setEnabled(at!==edit.start);endButton.setEnabled(edit.end===null?at!==frames.length-1:at!==edit.end);
+  try{leaveButton.setImage(glyph(kind==='kept'?'eye.slash':'eye',kind==='kept'?'Leave out':'Put back'));}catch(_){}
+  startButton.setEnabled(at!==edit.start);endButton.setEnabled(edit.end===null?at!==n-1:at!==edit.end);
   const sum=review.summary(frames,edit);total.setStringValue(sum.text);create.setEnabled(sum.kept>0);reset.setEnabled(review.isEdited(edit));
-  drawBar();
+  drawStrip();
  }
- slider.setCOSJSTargetFunction(()=>{const i=Math.round(Number(slider.doubleValue()));if(i!==at){at=i;update();}});
+ slider.setCOSJSTargetFunction(()=>{const i=Math.max(0,Math.min(n-1,Math.round(Number(slider.doubleValue()))));if(i!==at){at=i;update();}});
  update();
- const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
- window.setTitle('Artboard Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
+ // No title bar to speak of: the header inside says what this is. Esc and Cancel close it.
+ const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|(1<<15),2,false);
+ window.setTitle('Review Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
+ try{window.setTitlebarAppearsTransparent(true);window.setTitleVisibility(1);for(const kind of [0,1,2]){const b=window.standardWindowButton(kind);if(b)b.setHidden(true);}}catch(_){}
  return {window,view,read:()=>review.stored(edit,frames),show};
 }
 function reviewWindow(options){

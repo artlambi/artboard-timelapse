@@ -233,5 +233,5 @@ test('the review window fits the screen: a smaller snapshot on short screens, ca
  const tall=reviewLayout(1400),laptop=reviewLayout(860),tiny=reviewLayout(500);
  assert.equal(tall.image,REVIEW.maxImage);assert.ok(laptop.height<=860-60,'fits a laptop with room to spare: '+laptop.height);
  assert.equal(tiny.image,REVIEW.minImage);
- for(const l of [tall,laptop,tiny])assert.ok(l.imageTop<l.barTop&&l.barTop<l.sliderTop&&l.sliderTop<l.rowTop&&l.rowTop<l.footTop&&l.footTop<l.height);
+ for(const l of [tall,laptop,tiny])assert.ok(l.imageTop<l.stripTop&&l.stripTop<l.rowTop&&l.rowTop<l.dividerTop&&l.dividerTop<l.footTop&&l.footTop<l.height);
 });
