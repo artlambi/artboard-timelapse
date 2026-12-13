@@ -19,7 +19,7 @@ function fixture(t){
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
   'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
-   capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
+   capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
    documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
   './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
@@ -375,4 +375,26 @@ test('Finish cancelled in the review marks the video as owed, so the export that
  f.ui.review={from:null,to:null,leftOut:[]};f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);assert.equal(f.exports[0].videoPending,true,'the export knew it was owed');
  assert.equal('videoPending' in loadSession(f.session.folder).manifest,false,'and settled it');
+});
+
+test('Stop opens the review before the recording ends; Cancel carries on recording',async t=>{
+ const f=fixture(t);f.ui.vary=true;await f.start();const before=f.captures();
+ f.ui.review=null;f.commands.finish();await f.tick();
+ const m=loadSession(f.session.folder).manifest;
+ assert.equal(f.ui.reviews.length,1,'review shown');assert.equal(f.exports.length,0,'no video');
+ assert.equal(m.state,'recording','still recording');assert.equal(m.finishedAt,undefined);assert.equal(m.videoPending,undefined);
+ assert.ok(f.captures()>before,'a last snapshot before the review');
+ assert.equal(f.ui.reviews[0].frames.length,2,'the review includes the last snapshot');
+ // Create Video this time: ends the recording with the reviewed cut, without a second review.
+ f.ui.review={from:null,to:null,leftOut:['frame-000001.jpg']};f.commands.finish();await f.tick();
+ const done=loadSession(f.session.folder).manifest;
+ assert.equal(f.ui.reviews.length,2);assert.equal(f.exports.length,1);assert.equal(done.state,'stopped');assert.ok(done.finishedAt);
+ assert.deepEqual(done.edit.leftOut,['frame-000001.jpg']);
+});
+test('Cancel in the review leaves a paused recording paused',async t=>{
+ const f=fixture(t);f.ui.vary=true;await f.start();
+ for(let i=0;i<3;i++){f.commands.toggle();await f.tick();}
+ const m=loadSession(f.session.folder).manifest;assert.equal(m.state,'paused');assert.equal(m.frames.length,2);
+ f.ui.review=null;f.commands.finish();await f.tick();
+ assert.equal(f.ui.reviews.length,1);assert.equal(loadSession(f.session.folder).manifest.state,'paused');assert.equal(f.exports.length,0);
 });

@@ -51,6 +51,8 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
   },
   async start(){if(disposed||finishing||state==='stopped')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
   async tick(){if(!disposed&&!finishing&&!documentIsOpen(session.manifest.documentId)){await suspend();return;}if(disposed||finishing||state!=='recording'||pending||!due(clock()))return;await sample();nextAt=clock()+INTERVAL_MS;},
+  // A snapshot now, if recording (Finish takes one before its review window).
+  async capture(){if(disposed||finishing)return;if(pending)await pending;if(state==='recording'&&documentIsOpen(session.manifest.documentId)){await sample();nextAt=clock()+INTERVAL_MS;}},
   pause(){if(state==='recording')transition('paused');},
   async resume(){if(disposed||finishing||state!=='paused')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
   async follow(target){

@@ -44,13 +44,19 @@ function encoder(){
 // Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording,
 // except when Finish was cancelled in the review window: the export that makes that video still
 // deletes them (videoPending).
-async function encode(session,{finishing=false}={}){
+// The review window, to trim and leave out snapshots. Returns the edit, null for Cancel, or
+// undefined when there's nothing to review (a single snapshot, unless an earlier review left it out).
+function review(session){
+ const m=session.manifest;
+ if(!(m.frames.length>1||!keptFrames(m).length))return undefined;
+ return ui.reviewWindow({name:m.title||m.name,folder:session.folder,frames:m.frames,edit:m.edit})||null;
+}
+async function encode(session,{finishing=false,reviewed=false,edit:chosen}={}){
  const owed=finishing||!!session.manifest.videoPending;
- // First the review window, to trim and leave out snapshots. Cancel makes no video; the recording
- // and its snapshots stay as they are, ready for Export Time-lapse Video. A single snapshot needs
- // no review, unless an earlier review left it out.
- if(session.manifest.frames.length>1||!keptFrames(session.manifest).length){
-  const edit=ui.reviewWindow({name:session.manifest.title||session.manifest.name,folder:session.folder,frames:session.manifest.frames,edit:session.manifest.edit});
+ // First the review window (unless a live recording's Finish already showed it). Cancel makes no
+ // video; the recording and its snapshots stay as they are, ready for Export Time-lapse Video.
+ const edit=reviewed?chosen:review(session);
+ if(edit!==undefined){
   if(!edit){
    if(finishing)setSessionState(session,session.manifest.state,session.manifest.error,{videoPending:true});
    sketch.UI.message(finishing?'No video made yet. Your snapshots are kept: use Export Time-lapse Video when you’re ready.':'No video made.');return {cancelled:true};}
@@ -181,8 +187,15 @@ function launch(session,restore=false){
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
      if(request.action==='finish'){
+      // Review before the recording ends: take a last snapshot and pause, so Cancel carries on
+      // recording exactly as before, and only Create Video ends it.
+      const was=recorder.status().state;
+      if(adapter.documentIsOpen(doc.id))await recorder.capture();
+      recorder.pause();publish();
+      const edit=review(session);
+      if(edit===null){if(was==='recording')await recorder.resume();publish();sketch.UI.message(was==='recording'?'Still recording.':'Recording still paused.');continue;}
       const saved=await recorder.finish();timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
-      try{await encode(saved,{finishing:true});}finally{cleanup();fiber.cleanup();}return;
+      try{await encode(saved,{finishing:true,reviewed:true,edit});}finally{cleanup();fiber.cleanup();}return;
      }
     }
     if(!stillOpen(doc.id)){await recorder.suspend();cleanup();fiber.cleanup();return;}

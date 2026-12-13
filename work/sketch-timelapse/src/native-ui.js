@@ -783,7 +783,7 @@ function activityMonitor({clock=Date.now}={}){
   idleFor(ms){return !appActive()||clock()-activeAt>=ms;}
  };
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish,isIdle=()=>true}){
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,isIdle=()=>true}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);holder.setHidden(true);
  // The invisible panel over the indicator: transparent buttons in the same places take the pointer and
@@ -862,7 +862,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  }
  function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
  // A click hides the tooltip, like Sketch's; it comes back only after the pointer leaves and returns.
- const doToggle=()=>{tip.dismiss();if(status&&!closed)onToggle();},doStop=()=>{tip.dismiss();if(status&&!closed&&confirm(status)&&!closed)onFinish();};
+ const doToggle=()=>{tip.dismiss();if(status&&!closed)onToggle();},doStop=()=>{tip.dismiss();if(status&&!closed)onFinish();};
  toggleButton.setCOSJSTargetFunction(doToggle);shields.toggle.button.setCOSJSTargetFunction(doToggle);
  stopButton.setCOSJSTargetFunction(doStop);shields.stop.button.setCOSJSTargetFunction(doStop);
  shields.light.button.setCOSJSTargetFunction(()=>button.performClick(null));
