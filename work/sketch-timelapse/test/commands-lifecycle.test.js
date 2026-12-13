@@ -19,7 +19,7 @@ function fixture(t){
   'sketch/async':{createFiber(){let cleanup;return {onCleanup:fn=>cleanup=fn,cleanup:()=>cleanup&&cleanup()};}},
   'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
-   capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
+   capture(_target,format,folder,expected){(ui.captures=ui.captures||[]).push({folder,expected});assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
    freeSpace:()=>5e9,documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
   './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:typeof ui.review==='function'?ui.review(options):ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async(session,options)=>{ui.videoOptions=options;if(ui.exportError)throw ui.exportError;exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
@@ -434,4 +434,10 @@ test('a Finish whose video fails for another reason doesn’t owe it, so a later
  f.ui.exportError=Error('The video encoder is missing from the plugin.');
  f.commands.exportFolder(f.session.folder,{finishing:true});await new Promise(resolve=>setImmediate(resolve));
  assert.equal('videoPending' in loadSession(f.session.folder).manifest,false);
+});
+test('captures go to the recording folder and know the size its snapshots already have',async t=>{
+ const f=fixture(t);f.ui.vary=true;await f.start();f.commands.toggle();await f.tick();f.commands.toggle();await f.tick();
+ assert.equal(f.ui.captures[0].folder,f.session.folder);assert.equal(f.ui.captures[0].expected,null,'nothing to match yet');
+ const m=loadSession(f.session.folder).manifest;
+ assert.deepEqual(JSON.parse(JSON.stringify(f.ui.captures.at(-1).expected)),{width:m.pixelWidth,height:m.pixelHeight});
 });

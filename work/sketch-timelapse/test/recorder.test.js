@@ -131,3 +131,10 @@ test('free space that can’t be read never stops a recording',async t=>{
  const recorder=createRecorder({session,capture:()=>png([255,0,0,255]),resolveTarget:()=>target,clock:()=>0,freeSpace:()=>{throw Error('no volume');}});
  await recorder.start();assert.equal(recorder.status().state,'recording');assert.equal(session.manifest.frames.length,1);
 });
+test('layers past the edges that can’t be cropped pause the recording with what to do, instead of failing it',async t=>{
+ let overflow=true;const session=createSession(root(t),target);
+ const message='Layers outside “paused” make its image bigger (312×166 instead of 256×160). Turn on Clip Content, or move them inside the artboard, then Resume.';
+ const recorder=createRecorder({session,resolveTarget:()=>target,clock:()=>0,capture:()=>{if(overflow){const e=Error(message);e.overflow=true;throw e;}return png([255,0,0,255]);}});
+ await recorder.start();assert.equal(recorder.status().state,'paused');assert.equal(recorder.status().error,message);assert.equal(session.manifest.frames.length,0);
+ overflow=false;await recorder.resume();assert.equal(recorder.status().state,'recording');assert.equal(session.manifest.frames.length,1);
+});
