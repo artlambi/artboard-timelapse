@@ -144,7 +144,7 @@ function appendNativeFrame(session,frame,timestamp) {
   let n=m.frames.length+1, file;
   do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
   frame.moveTo(path.join(session.folder,file));
-  const next={...m,pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
+  const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
   persist(session,next);
   session.previous=null;
   return {retained:true,count:next.frames.length};
@@ -162,7 +162,7 @@ function appendFrame(session,bytes,timestamp) {
  let n=m.frames.length+1, file;
  do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
  session.io.writeFileSync(path.join(session.folder,file),bytes,{flag:'wx'});
- const next={...m,pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
+ const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
  persist(session,next);
  session.previous=picture;
  return {retained:true,count:next.frames.length};
@@ -175,6 +175,15 @@ function retargetSession(session,target,timestamp){
  if(target.documentId!==m.documentId||target.width!==m.width||target.height!==m.height)throw Error('Incompatible artboard.');
  const history=m.targetHistory||[{layerId:m.layerId,name:m.name,startedAt:m.createdAt}];
  persist(session,{...m,layerId:target.layerId,name:target.name,targetHistory:history.concat({layerId:target.layerId,name:target.name,startedAt:timestamp})});
+}
+// The review window's cuts (see review.js). An unedited recording has no `edit` at all.
+function saveEdit(session,edit){
+ const {edit:_old,...rest}=session.manifest;
+ const keep=edit&&(edit.from||edit.to||(edit.leftOut&&edit.leftOut.length));
+ persist(session,keep?{...rest,edit:{from:edit.from||null,to:edit.to||null,leftOut:(edit.leftOut||[]).slice()}}:rest);
+}
+// New snapshots after an export: an end cut made then would hide them, so the end is reopened.
+function openEnd(m){return m.edit&&(m.edit.to||Number.isInteger(m.edit.end))?{edit:{...m.edit,to:null,end:null}}:{};
 }
 function bindDocument(session,documentId,documentKey){persist(session,{...session.manifest,documentId,documentKey});}
 function loadSession(folder) {
@@ -191,4 +200,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

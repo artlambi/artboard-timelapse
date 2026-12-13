@@ -172,6 +172,98 @@ function settingsWindow(options){
  try{const code=Number(NSApp.runModalForWindow(window));return code===1000?read():null;}
  finally{window.orderOut(null);window.close();}
 }
+// Review window, before a video is made (Finish and Export Time-lapse Video): the snapshot at the
+// playhead, a timeline of what's kept (accent), trimmed (grey) and left out (red), a slider to
+// scrub, and Start Here / End Here / Leave Out. ← → step, ⌫ leaves out or puts back, Return makes
+// the video, Esc cancels. Returns the edit (review.js) or null.
+const REVIEW={width:760,margin:20,header:48,gap:14,bar:6,barGap:8,slider:22,rowGap:10,row:28,footGap:18,minImage:240,maxImage:520,
+ button:{w:96,h:28},step:{w:34,h:28},between:8};
+function reviewLayout(screenHeight){
+ const R=REVIEW,M=R.margin,rest=M+R.header+R.gap+R.bar+R.barGap+R.slider+R.rowGap+R.row+R.footGap+R.row+M;
+ const image=Math.max(R.minImage,Math.min(R.maxImage,Math.floor(Number(screenHeight)-rest-80)));
+ const imageTop=M+R.header,barTop=imageTop+image+R.gap,sliderTop=barTop+R.bar+R.barGap,rowTop=sliderTop+R.slider+R.rowGap,footTop=rowTop+R.row+R.footGap;
+ return {width:R.width,height:footTop+R.row+M,image,imageTop,barTop,sliderTop,rowTop,footTop};
+}
+function buildReview({name,folder,frames,edit:initial}){
+ const review=require('./review');
+ const R=REVIEW,M=R.margin;
+ let screenH=900;try{screenH=Number(NSScreen.mainScreen().visibleFrame().size.height);}catch(_){}
+ const L=reviewLayout(screenH),W=L.width,H=L.height,y=(t,h)=>H-t-h,innerW=W-M*2;
+ let edit=review.normalEdit(initial,frames),at=0;
+ const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,H));
+ const text=(value,{size=13,weight=0,secondary=false}={})=>{const f=NSTextField.labelWithString(String(value));f.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));if(secondary)f.setTextColor(NSColor.secondaryLabelColor());f.setLineBreakMode(4);return f;};
+ const put=(v,x,top,w,h)=>{v.setFrame(NSMakeRect(x,y(top,h),w,h));view.addSubview(v);return v;};
+ put(text('Review your time-lapse',{size:15,weight:0.4}),M,M,innerW,20);
+ put(text((name||'Recording')+' — leave out what you don’t want in the video. Your snapshots stay in the folder.',{size:12,secondary:true}),M,M+22,innerW,16);
+ // The snapshot, fitted into the box, on a soft backdrop.
+ const image=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));
+ image.setImageScaling(3);image.setImageFrameStyle(0);image.setWantsLayer(true);
+ try{image.layer().setBackgroundColor(NSColor.quaternaryLabelColor().CGColor());image.layer().setCornerRadius(8);}catch(_){}
+ put(image,M,L.imageTop,innerW,L.image);
+ // The slider, with the timeline drawn above its track (inset by half the knob, so they line up).
+ const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,innerW,R.slider));
+ slider.setMinValue(0);slider.setMaxValue(Math.max(frames.length-1,0));slider.setContinuous(true);slider.setRefusesFirstResponder(true);
+ put(slider,M,L.sliderTop,innerW,R.slider);
+ let knob=20;try{knob=Number(slider.cell().knobThickness())||20;}catch(_){}
+ const barX=M+knob/2,barW=innerW-knob;
+ const bar=NSView.alloc().initWithFrame(NSMakeRect(0,0,barW,R.bar));bar.setWantsLayer(true);put(bar,barX,L.barTop,barW,R.bar);
+ try{bar.layer().setCornerRadius(R.bar/2);bar.layer().setMasksToBounds(true);}catch(_){}
+ const colours={kept:NSColor.controlAccentColor(),trimmed:NSColor.tertiaryLabelColor(),out:NSColor.systemRedColor()};
+ function drawBar(){
+  const layer=bar.layer();layer.setSublayers(null);
+  const n=frames.length,unit=barW/Math.max(n,1);
+  for(const run of review.runs(frames,edit)){
+   const part=CALayer.layer(),x=run.from*unit,w=Math.max((run.to-run.from+1)*unit,run.kind==='out'?2:0);
+   part.setFrame(NSMakeRect(x,0,w,R.bar));part.setBackgroundColor(colours[run.kind].CGColor());layer.addSublayer(part);
+  }
+ }
+ // Under the slider: where you are on the left; stepping and editing on the right.
+ const where=put(text('',{size:12,secondary:true}),M,L.rowTop+6,innerW-480,16);
+ const button=(title,x,top,w,key,action,{image:icon=null,tip=null}={})=>{
+  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(icon?'':title);
+  if(icon){b.setImage(icon);b.setImagePosition(1);}
+  if(key)b.setKeyEquivalent(key);if(tip)b.setToolTip(tip);b.setCOSJSTargetFunction(action);return put(b,x,top,w,R.button.h);
+ };
+ const right=W-M,bw=R.button.w,sw=R.step.w,gap=R.between;
+ const leaveX=right-bw,endX=leaveX-gap-bw,startX=endX-gap-bw,nextX=startX-gap*2-sw,prevX=nextX-4-sw;
+ const show=i=>{at=Math.max(0,Math.min(frames.length-1,i));slider.setDoubleValue(at);update();};
+ button('Previous',prevX,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{image:symbol('chevron.left','Previous snapshot',{size:13}),tip:'Previous snapshot (←)'});
+ button('Next',nextX,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{image:symbol('chevron.right','Next snapshot',{size:13}),tip:'Next snapshot (→)'});
+ const startButton=button('Start Here',startX,L.rowTop,bw,null,()=>{edit=review.startAt(edit,at);update();},{tip:'Leave out everything before this snapshot'});
+ const endButton=button('End Here',endX,L.rowTop,bw,null,()=>{edit=review.endAt(edit,at,frames.length);update();},{tip:'Leave out everything after this snapshot'});
+ const leaveButton=button('Leave Out',leaveX,L.rowTop,bw,'\b',()=>{
+  // A trimmed snapshot is put back by moving the start or end to it; a kept one is left out on its own.
+  const kind=review.kindOf(frames,edit,at);
+  if(kind==='trimmed')edit=at<edit.start?review.startAt(edit,at):review.endAt(edit,at,frames.length);else edit=review.toggle(edit,frames[at].file);
+  update();
+ },{tip:'Leave this snapshot out of the video, or put it back (⌫)'});
+ // Footer: what the video will be on the left; Reset, Cancel and Create Video on the right.
+ const total=put(text('',{size:12}),M,L.footTop+6,innerW-3*bw-3*gap-24,16);
+ const create=button('Create Video',right-bw-20,L.footTop,bw+20,'\r',()=>NSApp.stopModalWithCode(1000));
+ button('Cancel',right-bw-20-gap-bw,L.footTop,bw,'\u001b',()=>NSApp.stopModalWithCode(1001));
+ const reset=button('Reset',right-bw-20-gap*2-bw*2,L.footTop,bw,null,()=>{edit=review.normalEdit(null,frames);update();},{tip:'Keep every snapshot'});
+ let shown=-1;
+ function update(){
+  const kind=review.kindOf(frames,edit,at);
+  if(shown!==at){shown=at;try{image.setImage(NSImage.alloc().initWithContentsOfFile(folder+'/'+frames[at].file));}catch(_){image.setImage(null);}}
+  image.setAlphaValue(kind==='kept'?1:0.35);
+  where.setStringValue(review.position(frames,edit,at));
+  leaveButton.setTitle(kind==='kept'?'Leave Out':'Put Back');
+  startButton.setEnabled(at!==edit.start);endButton.setEnabled(edit.end===null?at!==frames.length-1:at!==edit.end);
+  const sum=review.summary(frames,edit);total.setStringValue(sum.text);create.setEnabled(sum.kept>0);reset.setEnabled(review.isEdited(edit));
+  drawBar();
+ }
+ slider.setCOSJSTargetFunction(()=>{const i=Math.round(Number(slider.doubleValue()));if(i!==at){at=i;update();}});
+ update();
+ const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
+ window.setTitle('Artboard Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
+ return {window,view,read:()=>review.stored(edit,frames),show};
+}
+function reviewWindow(options){
+ const {window,read}=buildReview(options);window.center();
+ try{const code=Number(NSApp.runModalForWindow(window));return code===1000?read():null;}
+ finally{window.orderOut(null);window.close();}
+}
 // Recording indicator, inside the recorded document's own window in the widest empty stretch of
 // Sketch's toolbar row (Sketch draws its toolbar in SwiftUI without an NSToolbar, so free space is
 // found through the window's accessibility tree). Two glass groups, like Sketch's own tool groups:
@@ -805,4 +897,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={reviewWindow,buildReview,reviewLayout,REVIEW,activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

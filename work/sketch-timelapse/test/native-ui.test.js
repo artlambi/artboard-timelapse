@@ -227,3 +227,11 @@ test('the Record prompt is placed over the document window when it opens',()=>{
  f.ui.offer({name:'Test',getWindow:()=>({frame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})}),isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept(){}});
  assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');assert.notEqual(f.window.becameKey,true,'never takes focus on its own');
 });
+
+test('the review window fits the screen: a smaller snapshot on short screens, capped on tall ones',()=>{
+ const {reviewLayout,REVIEW}=fixture().ui;
+ const tall=reviewLayout(1400),laptop=reviewLayout(860),tiny=reviewLayout(500);
+ assert.equal(tall.image,REVIEW.maxImage);assert.ok(laptop.height<=860-60,'fits a laptop with room to spare: '+laptop.height);
+ assert.equal(tiny.image,REVIEW.minImage);
+ for(const l of [tall,laptop,tiny])assert.ok(l.imageTop<l.barTop&&l.barTop<l.sliderTop&&l.sliderTop<l.rowTop&&l.rowTop<l.footTop&&l.footTop<l.height);
+});
