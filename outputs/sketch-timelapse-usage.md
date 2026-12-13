@@ -51,7 +51,7 @@ Only one recording can run at a time. Close its document or Finish before record
 
 ### Reviewing before the video is made
 
-Finish and Export Time-lapse Video first open a review window (skipped when a recording has a single snapshot). It shows one snapshot at a time, a slider to scrub through them, and a timeline above the slider: kept snapshots in your accent colour, trimmed ones grey, single left-out ones red.
+Finish and Export Time-lapse Video first open a review window (skipped when a recording has a single snapshot). The header names the recording and when it ran (*300 snapshots · 01:00 – 01:25*). Below it is one snapshot at a time, with its position and time in a pill at the bottom and a red *Left out* (or grey *Trimmed*) badge when it won't be in the video. Under that is a filmstrip of thumbnails you can click or drag along to scrub: an accent-coloured frame marks the kept range, trimmed parts are darkened, left-out snapshots are tinted red with red ticks above and below, and a white line marks where you are.
 
 - **‹ ›** or the arrow keys step one snapshot at a time.
 - **Start Here** and **End Here** trim everything before or after the snapshot you're on.
