@@ -890,7 +890,8 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);lightGroup.content.addSubview(button);
  const tip=tooltipView();
- const lightHover={button:light.view,hover:light.hover,show(inside){light.hover.setHidden(!inside);}};
+ // Never shown while the indicator is closed or hidden: hiding it takes the pointer's exit with it.
+ const lightHover={button:light.view,hover:light.hover,show(inside){light.hover.setHidden(!inside||closed||holder.isHidden());}};
  const toggleControl=controlButton(),stopControl=controlButton(),toggleButton=toggleControl.button,stopButton=stopControl.button;
  const shields={
   light:shieldButton(inside=>lightHover.show(inside)),
@@ -993,7 +994,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   // Keep the current spot unless the window was resized (then start again from the centre).
   const prefer=placed&&placed.windowWidth===w?{x:placed.x}:null;
   const spot=placePill({items,width:w,full:fullWidth,prefer});
-  if(spot.mode==='hidden'){holder.setHidden(true);shield.hide();tip.dismiss();return;}
+  if(spot.mode==='hidden'){holder.setHidden(true);shield.hide();tip.dismiss();lightHover.show(false);return;}
   placed={x:spot.x,windowWidth:w};
   const layout=indicatorLayout({mode:spot.mode,textWidth});
   const frame=NSMakeRect(spot.x,h-PILL_TOP-PILL_HEIGHT,layout.width,PILL_HEIGHT);holder.setFrame(frame);
