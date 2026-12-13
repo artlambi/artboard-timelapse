@@ -1900,8 +1900,8 @@ var TimeLapse = (() => {
       function write(settings, documentId, record) {
         settings.setSettingForKey(INDEX, { ...settings.settingForKey(INDEX) || {}, [documentId]: record });
       }
-      function rememberSession(settings, session, documentPath) {
-        const record = { folder: session.folder, path: documentPath || null };
+      function rememberSession(settings, session, documentPath, born = null) {
+        const record = { folder: session.folder, path: documentPath || null, ...born ? { born } : {} };
         write(settings, session.manifest.documentKey || session.manifest.documentId, record);
         if (documentPath) write(settings, "path:" + documentPath, record);
       }
@@ -1917,8 +1917,8 @@ var TimeLapse = (() => {
         const index = settings.settingForKey(INDEX) || {};
         for (const [key, record] of Object.entries(index)) if (record && record.folder === folder) write(settings, key, { ...record, finished: true });
       }
-      function rememberDismissal(settings, documentId, documentPath) {
-        const record = { dismissed: true, path: documentPath || null };
+      function rememberDismissal(settings, documentId, documentPath, born = null) {
+        const record = { dismissed: true, path: documentPath || null, ...born ? { born } : {} };
         write(settings, documentId, record);
         if (documentPath) write(settings, "path:" + documentPath, record);
       }
@@ -1944,89 +1944,89 @@ var TimeLapse = (() => {
     "src/video.js"(exports, module) {
       var fs = require_sketch_io();
       var path = __require("path");
-      var { id, loadSession, frameFormat, recordingFolder, uniquePath, safeName } = require_session();
-      function buildVideoArgs(session, outputPath) {
-        const m = session.manifest, ext = frameFormat(m), w = Math.ceil(m.pixelWidth / 2) * 2, h = Math.ceil(m.pixelHeight / 2) * 2;
-        if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) throw Error("Invalid video dimensions.");
-        return [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-nostdin",
-          "-n",
-          "-framerate",
-          "10",
-          "-start_number",
-          "1",
-          "-i",
-          "frame-%06d." + ext,
-          "-filter_complex",
-          `color=c=white:s=${w}x${h}:r=10,format=rgba[bg];[bg][0:v]overlay=shortest=1:format=auto,format=yuv420p,tpad=stop_mode=clone:stop_duration=2[v]`,
-          "-map",
-          "[v]",
-          "-an",
-          "-c:v",
-          "libx264",
-          "-preset",
-          "medium",
-          "-crf",
-          "18",
-          "-pix_fmt",
-          "yuv420p",
-          "-r",
-          "10",
-          "-movflags",
-          "+faststart",
-          outputPath
-        ];
+      var { id, loadSession, recordingFolder, uniquePath, safeName } = require_session();
+      var FPS = 10;
+      var HOLD = 2;
+      var SHORT = 30;
+      var SHORT_FPS = 30;
+      function fullPlan(count) {
+        return { frames: Array.from({ length: count }, (_, i) => ({ index: i, start: i / FPS })), end: count / FPS + HOLD };
       }
-      function videoPath(session) {
+      function needsShort(count) {
+        return count / FPS + HOLD > SHORT;
+      }
+      function shortPlan(count) {
+        const room = SHORT - HOLD, most = room * SHORT_FPS;
+        if (count <= most) {
+          const step = room / count;
+          return { frames: Array.from({ length: count }, (_, i) => ({ index: i, start: i * step })), end: SHORT };
+        }
+        return { frames: Array.from({ length: most }, (_, i) => ({ index: Math.round(i * (count - 1) / (most - 1)), start: i / SHORT_FPS })), end: SHORT };
+      }
+      function videoPath(session, suffix = "") {
         const m = session.manifest;
-        return uniquePath(recordingFolder(session), safeName(m.title || m.name || "Time-lapse"), ".mp4");
+        return uniquePath(recordingFolder(session), safeName((m.title || m.name || "Time-lapse") + suffix), ".mp4");
       }
-      async function exportVideo(session, { ffmpegPath, spawn }) {
-        session = loadSession(session.folder);
-        if (!session.manifest.frames.length) throw Error("No frames have been saved in this session.");
-        if (!ffmpegPath || ffmpegPath[0] !== "/" || !fs.existsSync(ffmpegPath)) throw Error("FFmpeg encoder not found. Install FFmpeg, then use Export Time-lapse Video.");
-        const token = id(), staging = path.join(session.folder, ".encoding-" + token);
-        fs.mkdirSync(staging);
-        const ext = frameFormat(session.manifest), temporary = path.join(staging, "result.mp4");
-        try {
-          session.manifest.frames.forEach((f, i) => fs.copyFileSync(path.join(session.folder, f.file), path.join(staging, "frame-" + String(i + 1).padStart(6, "0") + "." + ext)));
-          const args = buildVideoArgs(session, temporary);
-          await new Promise((resolve, reject) => {
-            let stderr = "", settled = false;
-            const failed = (e) => {
-              if (!settled) {
-                settled = true;
-                reject(e);
-              }
-            };
-            let process2;
-            try {
-              process2 = spawn(ffmpegPath, args, { cwd: staging });
-            } catch (e) {
-              failed(e);
-              return;
-            }
-            process2.on("error", failed);
-            process2.stderr.on("data", (chunk) => {
-              stderr = (stderr + String(chunk)).slice(-32e3);
-            });
-            process2.stdout.on("data", () => {
-            });
-            process2.on("close", (code) => {
-              if (settled) return;
+      function videoSize(m) {
+        const width = Math.ceil(m.pixelWidth / 2) * 2, height = Math.ceil(m.pixelHeight / 2) * 2;
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw Error("Invalid video dimensions.");
+        return { width, height };
+      }
+      function runEncoder(encoderPath, spawn, job, jobFile) {
+        fs.writeFileSync(jobFile, JSON.stringify(job), "utf8");
+        return new Promise((resolve, reject) => {
+          let stderr = "", settled = false;
+          const failed = (e) => {
+            if (!settled) {
               settled = true;
-              if (code !== 0) reject(Error("FFmpeg encoding failed (" + code + "). " + stderr));
-              else resolve();
-            });
-            if (process2.stdin) process2.stdin.end();
+              reject(e);
+            }
+          };
+          let child;
+          try {
+            child = spawn(encoderPath, [jobFile]);
+          } catch (e) {
+            failed(e);
+            return;
+          }
+          child.on("error", failed);
+          if (child.stderr) child.stderr.on("data", (chunk) => {
+            stderr = (stderr + String(chunk)).slice(-32e3);
           });
-          if (!fs.existsSync(temporary) || fs.statSync(temporary).size === 0) throw Error("FFmpeg produced no video.");
-          const output = videoPath(session);
-          fs.renameSync(temporary, output);
-          return { path: output };
+          if (child.stdout) child.stdout.on("data", () => {
+          });
+          child.on("close", (code) => {
+            if (settled) return;
+            settled = true;
+            if (code !== 0) reject(Error("Video encoding failed (" + code + "). " + stderr.trim()));
+            else if (!fs.existsSync(job.output) || fs.statSync(job.output).size === 0) reject(Error("The encoder produced no video."));
+            else resolve();
+          });
+          if (child.stdin) child.stdin.end();
+        });
+      }
+      async function exportVideo(session, { encoderPath, spawn }) {
+        session = loadSession(session.folder);
+        const m = session.manifest, count = m.frames.length;
+        if (!count) throw Error("No frames have been saved in this session.");
+        if (!encoderPath || encoderPath[0] !== "/" || !fs.existsSync(encoderPath)) throw Error("The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.");
+        const size = videoSize(m), staging = path.join(session.folder, ".encoding-" + id());
+        fs.mkdirSync(staging);
+        try {
+          const files = m.frames.map((f) => path.join(session.folder, f.file));
+          const make = async (plan, name) => {
+            const output = path.join(staging, name + ".mp4");
+            await runEncoder(encoderPath, spawn, { output, ...size, end: plan.end, frames: plan.frames.map((f) => ({ file: files[f.index], start: f.start })) }, path.join(staging, name + ".json"));
+            return output;
+          };
+          const full = await make(fullPlan(count), "full"), short = needsShort(count) ? await make(shortPlan(count), "short") : null;
+          const result = { path: videoPath(session), short: null };
+          fs.renameSync(full, result.path);
+          if (short) {
+            result.short = videoPath(session, " \u2014 " + SHORT + " s");
+            fs.renameSync(short, result.short);
+          }
+          return result;
         } catch (e) {
           try {
             fs.writeFileSync(path.join(session.folder, "encoding-error.log"), String(e.stack || e), "utf8");
@@ -2041,7 +2041,7 @@ var TimeLapse = (() => {
           }
         }
       }
-      module.exports = { buildVideoArgs, exportVideo, videoPath };
+      module.exports = { exportVideo, videoPath, fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT };
     }
   });
 
@@ -3510,14 +3510,20 @@ var TimeLapse = (() => {
           console.error("Time-lapse tidy-up: " + String(e.message || e));
         }
       }
-      function ffmpeg() {
-        return ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].find((p) => fs.existsSync(p));
+      function encoder() {
+        try {
+          const url = __command.pluginBundle().urlForResourceNamed("timelapse-encoder");
+          return url ? String(url.path()) : null;
+        } catch (_) {
+          return null;
+        }
       }
       async function encode(session, { finishing = false } = {}) {
         sketch.UI.message("Creating your time-lapse\u2026");
-        const result = await exportVideo(session, { ffmpegPath: ffmpeg(), spawn });
+        const result = await exportVideo(session, { encoderPath: encoder(), spawn });
         const cleared = finishing && flag("deleteFrames") && deleteFrames(session);
-        const text = "Time-lapse saved in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames.");
+        const what = result && result.short ? "Time-lapse and 30-second version saved" : "Time-lapse saved";
+        const text = what + " in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames.");
         if (!showSaved(session, text, result && result.path)) sketch.UI.message(text);
         return { ...result, framesDeleted: cleared };
       }
@@ -3561,9 +3567,44 @@ var TimeLapse = (() => {
           return false;
         }
       }
+      function fileBorn(docPath) {
+        if (!docPath) return null;
+        let file = String(docPath);
+        try {
+          file = decodeURIComponent(file);
+        } catch (_) {
+        }
+        if (file.startsWith("file://")) file = file.slice(7);
+        try {
+          const born = Number(fs.statSync(file).birthtimeMs);
+          return Number.isFinite(born) && born > 0 ? Math.round(born) : null;
+        } catch (_) {
+          return null;
+        }
+      }
+      function reusedPath(doc, record) {
+        if (!record) return false;
+        if (record.born) {
+          const born = fileBorn(doc.path);
+          return born !== null && Math.abs(born - record.born) > 2e3;
+        }
+        if (!record.folder) return false;
+        let m;
+        try {
+          m = JSON.parse(fs.readFileSync(path.join(record.folder, "session.json"), "utf8"));
+        } catch (_) {
+          return false;
+        }
+        if (m.documentId === doc.id || m.documentKey && m.documentKey === documentKey(doc) || !m.layerId) return false;
+        try {
+          return !doc.getLayerWithID(m.layerId);
+        } catch (_) {
+          return false;
+        }
+      }
       function recordFor(doc) {
         const pathRecord = doc.path && lookup(settings, "path:" + doc.path);
-        if (pathRecord) return pathRecord;
+        if (pathRecord && !reusedPath(doc, pathRecord)) return pathRecord;
         const record = lookup(settings, documentKey(doc));
         return record && record.path && doc.path && record.path !== doc.path ? null : record;
       }
@@ -3650,7 +3691,7 @@ var TimeLapse = (() => {
           claim(settings, claimed, doc.id);
           token = claimed;
           bindDocument(session, doc.id, ensureDocumentKey(doc, session.manifest.documentKey));
-          rememberSession(settings, session, doc.path);
+          rememberSession(settings, session, doc.path, fileBorn(doc.path));
           settings.setSettingForKey("lastSession", session.folder);
           settings.setSessionVariable(seenKey(doc), true);
           const lastChangeAt = () => {
@@ -3678,7 +3719,7 @@ var TimeLapse = (() => {
               activity.sample();
               if (session.manifest.documentId !== doc.id) {
                 bindDocument(session, doc.id, documentKey(doc));
-                rememberSession(settings, session, doc.path);
+                rememberSession(settings, session, doc.path, fileBorn(doc.path));
               }
               for (const request of drain(settings, token)) {
                 if (request.action === "suspend") continue;
@@ -3892,7 +3933,7 @@ var TimeLapse = (() => {
           onDismiss: () => {
             if (!resume) {
               const key = ensureDocumentKey(doc);
-              rememberDismissal(settings, key, doc.path);
+              rememberDismissal(settings, key, doc.path, fileBorn(doc.path));
               settings.setSessionVariable(seenKey(doc), true);
             }
           },

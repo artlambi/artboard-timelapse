@@ -31,13 +31,15 @@ function tidyNames(){
  if(settings.sessionVariable('legacyNamesTidied'))return;settings.setSessionVariable('legacyNamesTidied',true);
  try{tidyLegacyNames(settings,{activeFolders:liveRecordings(settings).map(s=>s.folder).filter(Boolean),log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
 }
-function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].find(p=>fs.existsSync(p));}
+// The video encoder ships inside the plugin (Contents/Resources/timelapse-encoder).
+function encoder(){try{const url=__command.pluginBundle().urlForResourceNamed('timelapse-encoder');return url?String(url.path()):null;}catch(_){return null;}}
 // Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording.
 async function encode(session,{finishing=false}={}){
  sketch.UI.message('Creating your time-lapse…');
- const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
+ const result=await exportVideo(session,{encoderPath:encoder(),spawn});
  const cleared=finishing&&flag('deleteFrames')&&deleteFrames(session);
- const text='Time-lapse saved in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.');
+ const what=result&&result.short?'Time-lapse and 30-second version saved':'Time-lapse saved';
+ const text=what+' in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.');
  if(!showSaved(session,text,result&&result.path))sketch.UI.message(text);
  return {...result,framesDeleted:cleared};
 }
