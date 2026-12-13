@@ -1919,7 +1919,8 @@ var TimeLapse = (() => {
       }
       function centreOver(frame, size, screen) {
         const box = frame || screen;
-        return { x: Math.round(box.origin.x + (box.size.width - size.width) / 2), y: Math.round(box.origin.y + (box.size.height - size.height) / 2) };
+        const n = (v) => Number(v);
+        return { x: Math.round(n(box.origin.x) + (n(box.size.width) - n(size.width)) / 2), y: Math.round(n(box.origin.y) + (n(box.size.height) - n(size.height)) / 2) };
       }
       function offer({ resume = false, name, getWindow, isAvailable, isVisible, onAccept, onDismiss }) {
         const O = OFFER, W = O.width, M = O.margin, text = offerText({ resume, name }), textX = M, textW = W - M * 2;
@@ -2042,7 +2043,7 @@ var TimeLapse = (() => {
             place();
             shown = true;
           }
-          window.makeKeyAndOrderFront(null);
+          window.orderFrontRegardless();
         }
         timer = timers.setInterval(() => {
           if (closed) return;

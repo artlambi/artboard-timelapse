@@ -6,7 +6,7 @@ function fixture(){
  const noop=()=>{};
  // Anything the code calls that a test doesn't care about answers with another stub.
  const stub=(extra={})=>new Proxy(extra,{get:(t,k)=>k in t?t[k]:(k==='then'?undefined:()=>stub())});
- const window=stub({contentView:()=>stub(),orderOut:()=>visible=false,close:()=>visible=false,orderFrontRegardless:()=>visible=true,makeKeyAndOrderFront:()=>visible=true,isVisible:()=>visible,
+ const window=stub({contentView:()=>stub(),orderOut:()=>visible=false,close:()=>visible=false,orderFrontRegardless:()=>visible=true,makeKeyAndOrderFront:()=>{window.becameKey=true;visible=true;},isVisible:()=>visible,
   setFrameOrigin:p=>window.origin=p});
  const timers={setInterval:fn=>{const id=next++;scheduled.set(id,fn);return id;},clearInterval:id=>scheduled.delete(id)};
  const asyncAPI={createFiber:()=>{let cb;const fiber={onCleanup:fn=>cb=fn,cleanup:()=>cb&&cb()};fibers.push(fiber);return fiber;}};
@@ -225,5 +225,5 @@ test('the Record prompt opens centred over its document window, or the screen wi
 test('the Record prompt is placed over the document window when it opens',()=>{
  const f=fixture();
  f.ui.offer({name:'Test',getWindow:()=>({frame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})}),isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept(){}});
- assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');
+ assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');assert.notEqual(f.window.becameKey,true,'never takes focus on its own');
 });

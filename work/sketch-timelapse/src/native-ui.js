@@ -1,7 +1,7 @@
 const asyncAPI=require('sketch/async'),timers=require('timers');
 // The Record / Continue prompt: a small alert-style panel centred over the document's window, with
 // the question, the document's name, an "always" switch-style checkbox, and
-// Not now / Record (Esc and Return). It doesn't block editing: it hides while its document isn't in
+// Not now / Record (Esc and Return once clicked into). It doesn't block editing: it hides while its document isn't in
 // front and closes on its own once the document is recording or gone.
 const OFFER={width:340,margin:20,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10};
 function offerText({resume,name}){
@@ -13,7 +13,8 @@ function offerText({resume,name}){
 // Centre of the document window, or of the screen when there is no window to centre on.
 function centreOver(frame,size,screen){
  const box=frame||screen;
- return {x:Math.round(box.origin.x+(box.size.width-size.width)/2),y:Math.round(box.origin.y+(box.size.height-size.height)/2)};
+ const n=v=>Number(v);
+ return {x:Math.round(n(box.origin.x)+(n(box.size.width)-n(size.width))/2),y:Math.round(n(box.origin.y)+(n(box.size.height)-n(size.height))/2)};
 }
 function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDismiss}){
  const O=OFFER,W=O.width,M=O.margin,text=offerText({resume,name}),textX=M,textW=W-M*2;
@@ -55,7 +56,9 @@ function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDis
  }
  // A panel that hides when Sketch isn't the active app comes back only once Sketch is in front again.
  const appActive=()=>{try{return !!NSApp.isActive();}catch(_){return true;}};
- function show(){if(!shown){place();shown=true;}window.makeKeyAndOrderFront(null);}
+ // Shown without taking keyboard focus, so typing, Esc and Return keep going to Sketch. Esc and
+ // Return answer the prompt only after the person clicks into it.
+ function show(){if(!shown){place();shown=true;}window.orderFrontRegardless();}
  timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible()){if(!window.isVisible()&&appActive())show();}else{window.orderOut(null);shown=false;}},500);
  show();return {close};
 }
