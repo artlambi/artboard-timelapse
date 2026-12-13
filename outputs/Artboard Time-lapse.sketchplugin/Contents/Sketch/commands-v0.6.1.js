@@ -3525,12 +3525,19 @@ var TimeLapse = (() => {
         }
       }
       function encoder() {
+        let url;
         try {
-          const url = __command.pluginBundle().urlForResourceNamed("timelapse-encoder");
-          return url ? String(url.path()) : null;
+          url = __command.pluginBundle().urlForResourceNamed("timelapse-encoder");
         } catch (_) {
           return null;
         }
+        if (!url) return null;
+        try {
+          url.setResourceValue_forKey_error(null, NSURLQuarantinePropertiesKey, null);
+        } catch (e) {
+          console.error("Time-lapse encoder flag: " + String(e.message || e));
+        }
+        return String(url.path());
       }
       async function encode(session, { finishing = false } = {}) {
         sketch.UI.message("Creating your time-lapse\u2026");

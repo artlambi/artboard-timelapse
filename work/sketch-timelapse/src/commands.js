@@ -31,8 +31,16 @@ function tidyNames(){
  if(settings.sessionVariable('legacyNamesTidied'))return;settings.setSessionVariable('legacyNamesTidied',true);
  try{tidyLegacyNames(settings,{activeFolders:liveRecordings(settings).map(s=>s.folder).filter(Boolean),log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
 }
-// The video encoder ships inside the plugin (Contents/Resources/timelapse-encoder).
-function encoder(){try{const url=__command.pluginBundle().urlForResourceNamed('timelapse-encoder');return url?String(url.path()):null;}catch(_){return null;}}
+// The video encoder ships inside the plugin (Contents/Resources/timelapse-encoder). A plugin
+// downloaded as a zip carries macOS's "downloaded from the internet" flag onto it, and macOS then
+// refuses to run the unnotarized encoder. Only this bundled file's flag is cleared, right before
+// it runs; nothing else is touched.
+function encoder(){
+ let url;try{url=__command.pluginBundle().urlForResourceNamed('timelapse-encoder');}catch(_){return null;}
+ if(!url)return null;
+ try{url.setResourceValue_forKey_error(null,NSURLQuarantinePropertiesKey,null);}catch(e){console.error('Time-lapse encoder flag: '+String(e.message||e));}
+ return String(url.path());
+}
 // Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording.
 async function encode(session,{finishing=false}={}){
  sketch.UI.message('Creating your time-lapse…');

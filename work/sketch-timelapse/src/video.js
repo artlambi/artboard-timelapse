@@ -5,6 +5,8 @@ const {id,loadSession,recordingFolder,uniquePath,safeName}=require('./session');
 // session in SHORT seconds (the same two-second hold at the end): every snapshot when they fit at
 // up to 30 per second, otherwise evenly spaced ones.
 const FPS=10,HOLD=2,SHORT=30,SHORT_FPS=30;
+// The plugin clears the download flag before running the encoder, so this should only happen if
+// macOS has since blocked it some other way.
 const BLOCKED='In System Settings › Privacy & Security, click Open Anyway for “timelapse-encoder”, then use Export Time-lapse Video. Your frames are safe.';
 function fullPlan(count){return {frames:Array.from({length:count},(_,i)=>({index:i,start:i/FPS})),end:count/FPS+HOLD};}
 function needsShort(count){return count/FPS+HOLD>SHORT;}
