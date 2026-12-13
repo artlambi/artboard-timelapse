@@ -1,20 +1,9 @@
 const fs=require('fs'),path=require('path');
 const {id,loadSession,recordingFolder,uniquePath,safeName}=require('./session');
-// Every recording gets a full-length video: each snapshot for a tenth of a second, then the last one
-// held for two seconds. When that runs longer than SHORT seconds, a second video shows the whole
-// session in SHORT seconds (the same two-second hold at the end): every snapshot when they fit at
-// up to 30 per second, otherwise evenly spaced ones.
-const FPS=10,HOLD=2,SHORT=30,SHORT_FPS=30;
+const {fullPlan,shortPlan,needsShort,FPS,HOLD,SHORT}=require('./video-plan'),{keptFrames}=require('./review');
 // The plugin clears the download flag before running the encoder, so this should only happen if
 // macOS has since blocked it some other way.
 const BLOCKED='In System Settings › Privacy & Security, click Open Anyway for “timelapse-encoder”, then use Export Time-lapse Video. Your frames are safe.';
-function fullPlan(count){return {frames:Array.from({length:count},(_,i)=>({index:i,start:i/FPS})),end:count/FPS+HOLD};}
-function needsShort(count){return count/FPS+HOLD>SHORT;}
-function shortPlan(count){
- const room=SHORT-HOLD,most=room*SHORT_FPS;
- if(count<=most){const step=room/count;return {frames:Array.from({length:count},(_,i)=>({index:i,start:i*step})),end:SHORT};}
- return {frames:Array.from({length:most},(_,i)=>({index:Math.round(i*(count-1)/(most-1)),start:i/SHORT_FPS})),end:SHORT};
-}
 // Videos are named after the recording: beside the Frames folder for new recordings, beside the
 // frames for older flat sessions. A second export adds " 2" instead of overwriting.
 // The suffix (" — 30 s") is added after the name is shortened, so a long title never loses it.
@@ -55,13 +44,16 @@ function runEncoder(encoderPath,spawn,job,jobFile,{timeoutMs=60000+job.frames.le
 }
 async function exportVideo(session,{encoderPath,spawn}) {
  session=loadSession(session.folder);
- const m=session.manifest,count=m.frames.length;
- if(!count)throw Error('No frames have been saved in this session.');
+ const m=session.manifest;
+ if(!m.frames.length)throw Error('No frames have been saved in this session.');
+ // Only the snapshots kept in the review window (all of them if it was never used).
+ const kept=keptFrames(m),count=kept.length;
+ if(!count)throw Error('Every snapshot is left out of this recording. Put some back in the review window to make a video.');
  if(!encoderPath||encoderPath[0]!=='/'||!fs.existsSync(encoderPath))throw Error('The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.');
  const size=videoSize(m),staging=path.join(session.folder,'.encoding-'+id());
  fs.mkdirSync(staging);
  try {
-  const files=m.frames.map(f=>path.join(session.folder,f.file));
+  const files=kept.map(f=>path.join(session.folder,f.file));
   const make=async(plan,name)=>{
    const output=path.join(staging,name+'.mp4');
    await runEncoder(encoderPath,spawn,{output,...size,end:plan.end,frames:plan.frames.map(f=>({file:files[f.index],start:f.start}))},path.join(staging,name+'.json'));

@@ -1,7 +1,7 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange,onlyTouches}=require('./follow');
-const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
+const {saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
@@ -43,6 +43,13 @@ function encoder(){
 }
 // Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording.
 async function encode(session,{finishing=false}={}){
+ // First the review window, to trim and leave out snapshots. Cancel makes no video; the recording
+ // and its snapshots stay as they are, ready for Export Time-lapse Video.
+ if(session.manifest.frames.length>1){
+  const edit=ui.reviewWindow({name:session.manifest.title||session.manifest.name,folder:session.folder,frames:session.manifest.frames,edit:session.manifest.edit});
+  if(!edit){sketch.UI.message(finishing?'No video made yet. Your snapshots are kept: use Export Time-lapse Video when you’re ready.':'No video made.');return {cancelled:true};}
+  saveEdit(session,edit);
+ }
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{encoderPath:encoder(),spawn});
  const cleared=finishing&&flag('deleteFrames')&&deleteFrames(session);

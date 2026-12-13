@@ -1488,6 +1488,11 @@ var TimeLapse = (() => {
         const history = m.targetHistory || [{ layerId: m.layerId, name: m.name, startedAt: m.createdAt }];
         persist(session, { ...m, layerId: target.layerId, name: target.name, targetHistory: history.concat({ layerId: target.layerId, name: target.name, startedAt: timestamp }) });
       }
+      function saveEdit(session, edit) {
+        const { edit: _old, ...rest } = session.manifest;
+        const keep = edit && (edit.start > 0 || edit.end !== null || edit.leftOut && edit.leftOut.length);
+        persist(session, keep ? { ...rest, edit: { start: edit.start, end: edit.end, leftOut: edit.leftOut.slice() } } : rest);
+      }
       function bindDocument(session, documentId, documentKey) {
         persist(session, { ...session.manifest, documentId, documentKey });
       }
@@ -1505,7 +1510,7 @@ var TimeLapse = (() => {
         }
         return { folder, manifest: m, io: fs };
       }
-      module.exports = { createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
+      module.exports = { saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -1939,17 +1944,13 @@ var TimeLapse = (() => {
     }
   });
 
-  // src/video.js
-  var require_video = __commonJS({
-    "src/video.js"(exports, module) {
-      var fs = require_sketch_io();
-      var path = __require("path");
-      var { id, loadSession, recordingFolder, uniquePath, safeName } = require_session();
+  // src/video-plan.js
+  var require_video_plan = __commonJS({
+    "src/video-plan.js"(exports, module) {
       var FPS = 10;
       var HOLD = 2;
       var SHORT = 30;
       var SHORT_FPS = 30;
-      var BLOCKED = "In System Settings \u203A Privacy & Security, click Open Anyway for \u201Ctimelapse-encoder\u201D, then use Export Time-lapse Video. Your frames are safe.";
       function fullPlan(count) {
         return { frames: Array.from({ length: count }, (_, i) => ({ index: i, start: i / FPS })), end: count / FPS + HOLD };
       }
@@ -1964,6 +1965,81 @@ var TimeLapse = (() => {
         }
         return { frames: Array.from({ length: most }, (_, i) => ({ index: Math.round(i * (count - 1) / (most - 1)), start: i / SHORT_FPS })), end: SHORT };
       }
+      module.exports = { fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT, SHORT_FPS };
+    }
+  });
+
+  // src/review.js
+  var require_review = __commonJS({
+    "src/review.js"(exports, module) {
+      var { FPS, HOLD, SHORT, needsShort } = require_video_plan();
+      function normalEdit(edit, count) {
+        const e = edit && typeof edit === "object" ? edit : {};
+        const last = count - 1;
+        let start = Number.isInteger(e.start) && e.start > 0 ? Math.min(e.start, last) : 0;
+        let end = Number.isInteger(e.end) && e.end < last ? Math.max(e.end, 0) : null;
+        if (end !== null && end < start) end = null;
+        const leftOut = Array.isArray(e.leftOut) ? [...new Set(e.leftOut.filter((f) => typeof f === "string"))] : [];
+        return { start, end, leftOut };
+      }
+      function isEdited(edit) {
+        return !!edit && (edit.start > 0 || edit.end !== null || edit.leftOut.length > 0);
+      }
+      function kindOf(frames, edit, i) {
+        if (i < edit.start || edit.end !== null && i > edit.end) return "trimmed";
+        return edit.leftOut.includes(frames[i].file) ? "out" : "kept";
+      }
+      function keptFrames(manifest) {
+        const frames = manifest.frames || [], edit = normalEdit(manifest.edit, frames.length), out = new Set(edit.leftOut);
+        return frames.filter((f, i) => i >= edit.start && (edit.end === null || i <= edit.end) && !out.has(f.file));
+      }
+      function runs(frames, edit) {
+        const list = [];
+        for (let i = 0; i < frames.length; i++) {
+          const kind = kindOf(frames, edit, i), last = list[list.length - 1];
+          if (last && last.kind === kind) last.to = i;
+          else list.push({ from: i, to: i, kind });
+        }
+        return list;
+      }
+      function startAt(edit, i) {
+        return { ...edit, start: i, end: edit.end !== null && edit.end < i ? null : edit.end };
+      }
+      function endAt(edit, i, count) {
+        return { ...edit, end: i >= count - 1 ? null : i, start: edit.start > i ? 0 : edit.start };
+      }
+      function toggle(edit, file) {
+        return { ...edit, leftOut: edit.leftOut.includes(file) ? edit.leftOut.filter((f) => f !== file) : edit.leftOut.concat(file) };
+      }
+      var seconds = (s) => (Math.round(s * 10) / 10).toFixed(1).replace(/\.0$/, "") + " s";
+      function summary(frames, edit) {
+        const kept = frames.filter((_, i) => kindOf(frames, edit, i) === "kept").length;
+        if (!kept) return { kept, text: "Every snapshot is left out. Put some back to make a video." };
+        const of = kept === frames.length ? kept === 1 ? "1 snapshot" : kept + " snapshots" : kept + " of " + frames.length + " snapshots";
+        return { kept, text: of + " \xB7 " + seconds(kept / FPS + HOLD) + " video" + (needsShort(kept) ? " and a " + SHORT + "-second version" : "") };
+      }
+      function clock(ms) {
+        if (!Number.isFinite(ms)) return "";
+        const d = new Date(ms), two = (n) => String(n).padStart(2, "0");
+        return two(d.getHours()) + ":" + two(d.getMinutes());
+      }
+      function position(frames, edit, i) {
+        const kind = kindOf(frames, edit, i), time = clock(frames[i] && frames[i].capturedAt);
+        return "Snapshot " + (i + 1) + " of " + frames.length + (time ? " \xB7 " + time : "") + (kind === "out" ? " \xB7 Left out" : kind === "trimmed" ? " \xB7 Trimmed" : "");
+      }
+      module.exports = { normalEdit, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
+    }
+  });
+
+  // src/video.js
+  var require_video = __commonJS({
+    "src/video.js"(exports, module) {
+      var fs = require_sketch_io();
+      var path = __require("path");
+      var { id, loadSession, recordingFolder, uniquePath, safeName } = require_session();
+      var { fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT } = require_video_plan();
+      var { keptFrames } = require_review();
+      var BLOCKED = "In System Settings \u203A Privacy & Security, click Open Anyway for \u201Ctimelapse-encoder\u201D, then use Export Time-lapse Video. Your frames are safe.";
       function videoPath(session, suffix = "") {
         const m = session.manifest, name = safeName(m.title || m.name || "Time-lapse");
         return uniquePath(recordingFolder(session), (suffix ? name.slice(0, 80 - suffix.length).trim() : name) + suffix, ".mp4");
@@ -2021,13 +2097,15 @@ var TimeLapse = (() => {
       }
       async function exportVideo(session, { encoderPath, spawn }) {
         session = loadSession(session.folder);
-        const m = session.manifest, count = m.frames.length;
-        if (!count) throw Error("No frames have been saved in this session.");
+        const m = session.manifest;
+        if (!m.frames.length) throw Error("No frames have been saved in this session.");
+        const kept = keptFrames(m), count = kept.length;
+        if (!count) throw Error("Every snapshot is left out of this recording. Put some back in the review window to make a video.");
         if (!encoderPath || encoderPath[0] !== "/" || !fs.existsSync(encoderPath)) throw Error("The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.");
         const size = videoSize(m), staging = path.join(session.folder, ".encoding-" + id());
         fs.mkdirSync(staging);
         try {
-          const files = m.frames.map((f) => path.join(session.folder, f.file));
+          const files = kept.map((f) => path.join(session.folder, f.file));
           const make = async (plan, name) => {
             const output = path.join(staging, name + ".mp4");
             await runEncoder(encoderPath, spawn, { output, ...size, end: plan.end, frames: plan.frames.map((f) => ({ file: files[f.index], start: f.start })) }, path.join(staging, name + ".json"));
@@ -2398,6 +2476,187 @@ var TimeLapse = (() => {
       }
       function settingsWindow(options) {
         const { window, read } = buildSettings(options);
+        window.center();
+        try {
+          const code = Number(NSApp.runModalForWindow(window));
+          return code === 1e3 ? read() : null;
+        } finally {
+          window.orderOut(null);
+          window.close();
+        }
+      }
+      var REVIEW = {
+        width: 760,
+        margin: 20,
+        header: 48,
+        gap: 14,
+        bar: 6,
+        barGap: 8,
+        slider: 22,
+        rowGap: 10,
+        row: 28,
+        footGap: 18,
+        minImage: 240,
+        maxImage: 520,
+        button: { w: 96, h: 28 },
+        step: { w: 34, h: 28 },
+        between: 8
+      };
+      function reviewLayout(screenHeight) {
+        const R = REVIEW, M = R.margin, rest = M + R.header + R.gap + R.bar + R.barGap + R.slider + R.rowGap + R.row + R.footGap + R.row + M;
+        const image = Math.max(R.minImage, Math.min(R.maxImage, Math.floor(Number(screenHeight) - rest - 80)));
+        const imageTop = M + R.header, barTop = imageTop + image + R.gap, sliderTop = barTop + R.bar + R.barGap, rowTop = sliderTop + R.slider + R.rowGap, footTop = rowTop + R.row + R.footGap;
+        return { width: R.width, height: footTop + R.row + M, image, imageTop, barTop, sliderTop, rowTop, footTop };
+      }
+      function buildReview({ name, folder, frames, edit: initial }) {
+        const review = require_review();
+        const R = REVIEW, M = R.margin;
+        let screenH = 900;
+        try {
+          screenH = Number(NSScreen.mainScreen().visibleFrame().size.height);
+        } catch (_) {
+        }
+        const L = reviewLayout(screenH), W = L.width, H = L.height, y = (t, h) => H - t - h, innerW = W - M * 2;
+        let edit = review.normalEdit(initial, frames.length), at = 0;
+        const view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, W, H));
+        const text = (value, { size = 13, weight = 0, secondary = false } = {}) => {
+          const f = NSTextField.labelWithString(String(value));
+          f.setFont(weight ? NSFont.systemFontOfSize_weight(size, weight) : NSFont.systemFontOfSize(size));
+          if (secondary) f.setTextColor(NSColor.secondaryLabelColor());
+          f.setLineBreakMode(4);
+          return f;
+        };
+        const put = (v, x, top, w, h) => {
+          v.setFrame(NSMakeRect(x, y(top, h), w, h));
+          view.addSubview(v);
+          return v;
+        };
+        put(text("Review your time-lapse", { size: 15, weight: 0.4 }), M, M, innerW, 20);
+        put(text((name || "Recording") + " \u2014 leave out what you don\u2019t want in the video. Your snapshots stay in the folder.", { size: 12, secondary: true }), M, M + 22, innerW, 16);
+        const image = NSImageView.alloc().initWithFrame(NSMakeRect(0, 0, innerW, L.image));
+        image.setImageScaling(3);
+        image.setImageFrameStyle(0);
+        image.setWantsLayer(true);
+        try {
+          image.layer().setBackgroundColor(NSColor.quaternaryLabelColor().CGColor());
+          image.layer().setCornerRadius(8);
+        } catch (_) {
+        }
+        put(image, M, L.imageTop, innerW, L.image);
+        const slider = NSSlider.alloc().initWithFrame(NSMakeRect(0, 0, innerW, R.slider));
+        slider.setMinValue(0);
+        slider.setMaxValue(Math.max(frames.length - 1, 0));
+        slider.setContinuous(true);
+        slider.setRefusesFirstResponder(true);
+        put(slider, M, L.sliderTop, innerW, R.slider);
+        let knob = 20;
+        try {
+          knob = Number(slider.cell().knobThickness()) || 20;
+        } catch (_) {
+        }
+        const barX = M + knob / 2, barW = innerW - knob;
+        const bar = NSView.alloc().initWithFrame(NSMakeRect(0, 0, barW, R.bar));
+        bar.setWantsLayer(true);
+        put(bar, barX, L.barTop, barW, R.bar);
+        try {
+          bar.layer().setCornerRadius(R.bar / 2);
+          bar.layer().setMasksToBounds(true);
+        } catch (_) {
+        }
+        const colours = { kept: NSColor.controlAccentColor(), trimmed: NSColor.tertiaryLabelColor(), out: NSColor.systemRedColor() };
+        function drawBar() {
+          const layer = bar.layer();
+          layer.setSublayers(null);
+          const n = frames.length, unit = barW / Math.max(n, 1);
+          for (const run of review.runs(frames, edit)) {
+            const part = CALayer.layer(), x = run.from * unit, w = Math.max((run.to - run.from + 1) * unit, run.kind === "out" ? 2 : 0);
+            part.setFrame(NSMakeRect(x, 0, w, R.bar));
+            part.setBackgroundColor(colours[run.kind].CGColor());
+            layer.addSublayer(part);
+          }
+        }
+        const where = put(text("", { size: 12, secondary: true }), M, L.rowTop + 6, innerW - 480, 16);
+        const button = (title, x, top, w, key, action, { image: icon = null, tip = null } = {}) => {
+          const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, R.button.h));
+          b.setBezelStyle(1);
+          b.setTitle(icon ? "" : title);
+          if (icon) {
+            b.setImage(icon);
+            b.setImagePosition(1);
+          }
+          if (key) b.setKeyEquivalent(key);
+          if (tip) b.setToolTip(tip);
+          b.setCOSJSTargetFunction(action);
+          return put(b, x, top, w, R.button.h);
+        };
+        const right = W - M, bw = R.button.w, sw = R.step.w, gap = R.between;
+        const leaveX = right - bw, endX = leaveX - gap - bw, startX = endX - gap - bw, nextX = startX - gap * 2 - sw, prevX = nextX - 4 - sw;
+        const show = (i) => {
+          at = Math.max(0, Math.min(frames.length - 1, i));
+          slider.setDoubleValue(at);
+          update();
+        };
+        button("Previous", prevX, L.rowTop, sw, String.fromCharCode(63234), () => show(at - 1), { image: symbol("chevron.left", "Previous snapshot", { size: 13 }), tip: "Previous snapshot (\u2190)" });
+        button("Next", nextX, L.rowTop, sw, String.fromCharCode(63235), () => show(at + 1), { image: symbol("chevron.right", "Next snapshot", { size: 13 }), tip: "Next snapshot (\u2192)" });
+        const startButton = button("Start Here", startX, L.rowTop, bw, null, () => {
+          edit = review.startAt(edit, at);
+          update();
+        }, { tip: "Leave out everything before this snapshot" });
+        const endButton = button("End Here", endX, L.rowTop, bw, null, () => {
+          edit = review.endAt(edit, at, frames.length);
+          update();
+        }, { tip: "Leave out everything after this snapshot" });
+        const leaveButton = button("Leave Out", leaveX, L.rowTop, bw, "\b", () => {
+          const kind = review.kindOf(frames, edit, at);
+          if (kind === "trimmed") edit = at < edit.start ? review.startAt(edit, at) : review.endAt(edit, at, frames.length);
+          else edit = review.toggle(edit, frames[at].file);
+          update();
+        }, { tip: "Leave this snapshot out of the video, or put it back (\u232B)" });
+        const total = put(text("", { size: 12 }), M, L.footTop + 6, innerW - 3 * bw - 3 * gap - 24, 16);
+        const create = button("Create Video", right - bw - 20, L.footTop, bw + 20, "\r", () => NSApp.stopModalWithCode(1e3));
+        button("Cancel", right - bw - 20 - gap - bw, L.footTop, bw, "\x1B", () => NSApp.stopModalWithCode(1001));
+        const reset = button("Reset", right - bw - 20 - gap * 2 - bw * 2, L.footTop, bw, null, () => {
+          edit = review.normalEdit(null, frames.length);
+          update();
+        }, { tip: "Keep every snapshot" });
+        let shown = -1;
+        function update() {
+          const kind = review.kindOf(frames, edit, at);
+          if (shown !== at) {
+            shown = at;
+            try {
+              image.setImage(NSImage.alloc().initWithContentsOfFile(folder + "/" + frames[at].file));
+            } catch (_) {
+              image.setImage(null);
+            }
+          }
+          image.setAlphaValue(kind === "kept" ? 1 : 0.35);
+          where.setStringValue(review.position(frames, edit, at));
+          leaveButton.setTitle(kind === "kept" ? "Leave Out" : "Put Back");
+          startButton.setEnabled(at !== edit.start);
+          endButton.setEnabled(edit.end === null ? at !== frames.length - 1 : at !== edit.end);
+          const sum = review.summary(frames, edit);
+          total.setStringValue(sum.text);
+          create.setEnabled(sum.kept > 0);
+          reset.setEnabled(review.isEdited(edit));
+          drawBar();
+        }
+        slider.setCOSJSTargetFunction(() => {
+          const i = Math.round(Number(slider.doubleValue()));
+          if (i !== at) {
+            at = i;
+            update();
+          }
+        });
+        update();
+        const window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1, 2, false);
+        window.setTitle("Artboard Time-lapse");
+        window.setContentView(view);
+        window.setReleasedWhenClosed(false);
+        return { window, view, read: () => edit, show };
+      }
+      function reviewWindow(options) {
+        const { window, read } = buildReview(options);
         window.center();
         try {
           const code = Number(NSApp.runModalForWindow(window));
@@ -3431,7 +3690,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { reviewWindow, buildReview, reviewLayout, REVIEW, activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
@@ -3446,7 +3705,7 @@ var TimeLapse = (() => {
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange, onlyTouches } = require_follow();
-      var { createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
+      var { saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
       var path = __require("path");
       var { stamp, recordingTitle } = require_naming();
       var { tidyLegacyNames } = require_tidy();
@@ -3540,6 +3799,14 @@ var TimeLapse = (() => {
         return String(url.path());
       }
       async function encode(session, { finishing = false } = {}) {
+        if (session.manifest.frames.length > 1) {
+          const edit = ui.reviewWindow({ name: session.manifest.title || session.manifest.name, folder: session.folder, frames: session.manifest.frames, edit: session.manifest.edit });
+          if (!edit) {
+            sketch.UI.message(finishing ? "No video made yet. Your snapshots are kept: use Export Time-lapse Video when you\u2019re ready." : "No video made.");
+            return { cancelled: true };
+          }
+          saveEdit(session, edit);
+        }
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { encoderPath: encoder(), spawn });
         const cleared = finishing && flag("deleteFrames") && deleteFrames(session);

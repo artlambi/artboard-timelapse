@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createRequire}=require('node:module');
 const {root,png,jpeg,target}=require('./helpers');
-const {createSession,loadSession}=require('../src/session');
+const {createSession,loadSession,appendFrame}=require('../src/session');
 
 function fixture(t){
  const values={},metadata={};
@@ -21,7 +21,7 @@ function fixture(t){
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
    capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg():png();},
    documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
-  './native-ui':{activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
+  './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{start:0,end:null,leftOut:[]}:ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
@@ -346,4 +346,16 @@ test('a different file later saved at the same path doesn’t get the recording 
  const g=fixture(t);onDisk(t,g);g.commands.considerDocument(g.doc,'edit',target);g.offers[0].onDismiss();
  pathRecord(g).born-=60000;delete g.metadata.recordingIdentity;g.doc.id='other-file';
  g.commands.considerDocument(g.doc,'edit',target);assert.equal(g.offers.length,2,'the new file is offered recording');
+});
+
+test('Export opens the review window first: its cuts are saved and used, and Cancel makes no video',async t=>{
+ const f=fixture(t);for(let i=0;i<3;i++)appendFrame(f.session,png([i*80,0,0,255]),i);
+ f.ui.review=null;f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.reviews.length,1);assert.equal(f.ui.reviews[0].frames.length,3);assert.equal(f.exports.length,0,'cancelled: no video');
+ assert.equal('edit' in loadSession(f.session.folder).manifest,false);
+ f.ui.review={start:1,end:null,leftOut:[]};f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,1);assert.deepEqual(f.exports[0].edit,{start:1,end:null,leftOut:[]});
+ assert.deepEqual(f.ui.reviews[1].edit,undefined,'the first review saved nothing');
+ f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.ui.reviews[2].edit,{start:1,end:null,leftOut:[]},'the next review opens with the saved cuts');
 });

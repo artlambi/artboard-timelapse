@@ -176,6 +176,12 @@ function retargetSession(session,target,timestamp){
  const history=m.targetHistory||[{layerId:m.layerId,name:m.name,startedAt:m.createdAt}];
  persist(session,{...m,layerId:target.layerId,name:target.name,targetHistory:history.concat({layerId:target.layerId,name:target.name,startedAt:timestamp})});
 }
+// The review window's cuts (see review.js). An unedited recording has no `edit` at all.
+function saveEdit(session,edit){
+ const {edit:_old,...rest}=session.manifest;
+ const keep=edit&&(edit.start>0||edit.end!==null||(edit.leftOut&&edit.leftOut.length));
+ persist(session,keep?{...rest,edit:{start:edit.start,end:edit.end,leftOut:edit.leftOut.slice()}}:rest);
+}
 function bindDocument(session,documentId,documentKey){persist(session,{...session.manifest,documentId,documentKey});}
 function loadSession(folder) {
  const m=JSON.parse(fs.readFileSync(path.join(folder,'session.json'),'utf8'));
@@ -191,4 +197,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
