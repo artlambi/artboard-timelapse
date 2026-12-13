@@ -1,4 +1,4 @@
-const {appendFrame,setSessionState,retargetSession}=require('./session');
+const {appendFrame,setSessionState,retargetSession}=require('./session'),{LOW_SPACE,lowSpaceMessage,readFree}=require('./disk');
 // Exporting a large artboard blocks Sketch for several hundred milliseconds.
 // With lastChangeAt, ticks export only after an artwork edit, once the canvas has
 // been quiet for SETTLE_MS (or after MAX_WAIT_MS of continuous editing), and
@@ -6,7 +6,7 @@ const {appendFrame,setSessionState,retargetSession}=require('./session');
 // It also waits until the person isn't using Sketch (isIdle), so the export doesn't land
 // mid-drag or mid-pan, unless that has kept it waiting for MAX_IDLE_WAIT_MS.
 const INTERVAL_MS=5000,SETTLE_MS=2000,MAX_WAIT_MS=20000,MAX_IDLE_WAIT_MS=45000;
-function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true,lastChangeAt=null,isIdle=()=>true}) {
+function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true,lastChangeAt=null,isIdle=()=>true,freeSpace=()=>null}) {
  let state=session.manifest.finishedAt||session.manifest.state==='stopped'?'stopped':'paused',error=null,pending=null,finishing=false,nextAt=0,disposed=false;
  let sampledAt=-Infinity,waitingSince=null;
  function due(now){
@@ -28,6 +28,9 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
     const target=resolveTarget(session.manifest.documentId,session.manifest.layerId);
     if(!target){transition('error','The recorded artboard or document is no longer open. Saved frames are safe.');return;}
     if(target.width!==session.manifest.width||target.height!==session.manifest.height){transition('paused','Artboard dimensions changed. Restore the original size to resume, or Finish the saved frames.');return;}
+    // A nearly full disk pauses rather than failing the snapshot; Resume checks again.
+    const free=readFree(freeSpace,session.folder);
+    if(free!==null&&free<LOW_SPACE){transition('paused',lowSpaceMessage(free));return;}
     const started=clock();sampledAt=started+1;waitingSince=null;const bytes=await capture(target);
     appendFrame(session,bytes,clock());session.lastCaptureMs=clock()-started;
    }catch(e){transition('error',String(e.message||e));}
