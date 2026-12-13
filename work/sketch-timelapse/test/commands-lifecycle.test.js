@@ -318,3 +318,32 @@ test('Finish asks before ending the front document\'s saved recording while anot
  assert.ok(loadSession(f.session.folder).manifest.finishedAt);assert.equal(f.exports.length,1);
  f.close();await f.tickAll();
 });
+
+test('a new document that Sketch saved at an earlier document’s path is not given that recording',async t=>{
+ const f=fixture(t);await f.start();f.close();await f.tick();
+ // A different, brand-new document at the same "Untitled" path: no identity, none of its artboards.
+ delete f.metadata.recordingIdentity;f.doc.id='brand-new';f.doc.getLayerWithID=()=>null;f.reopen();
+ f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[],'no “recorded artboard is missing” error');
+ assert.notEqual(loadSession(f.session.folder).manifest.documentId,'brand-new','the old recording isn’t taken over');
+});
+
+// A real file at the document's path, so its creation date can be read.
+function onDisk(t,f){const file=path.join(root(t),'Untitled 2.sketch');fs.writeFileSync(file,'x');f.doc.path=file;return file;}
+const pathRecord=f=>f.values.documentRecordingsV1['path:'+f.doc.path];
+test('the same file reopened without its identity keeps its recording, even if the artboard was deleted',async t=>{
+ const f=fixture(t);onDisk(t,f);await f.start();assert.ok(pathRecord(f).born,'the file’s creation date is kept');
+ f.close();await f.tick();delete f.metadata.recordingIdentity;f.doc.id='reopened';f.doc.getLayerWithID=()=>null;f.reopen();
+ f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.match(String(f.alerts),/recorded artboard is missing/,'its own recording is found and reports the missing artboard');
+});
+test('a different file later saved at the same path doesn’t get the recording or the dismissal',async t=>{
+ const f=fixture(t);onDisk(t,f);await f.start();f.close();await f.tick();
+ // The same path, a file created a minute later: the artboard IDs even match (same template).
+ pathRecord(f).born-=60000;delete f.metadata.recordingIdentity;f.doc.id='other-file';f.reopen();
+ f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.notEqual(loadSession(f.session.folder).manifest.documentId,'other-file');
+ const g=fixture(t);onDisk(t,g);g.commands.considerDocument(g.doc,'edit',target);g.offers[0].onDismiss();
+ pathRecord(g).born-=60000;delete g.metadata.recordingIdentity;g.doc.id='other-file';
+ g.commands.considerDocument(g.doc,'edit',target);assert.equal(g.offers.length,2,'the new file is offered recording');
+});
