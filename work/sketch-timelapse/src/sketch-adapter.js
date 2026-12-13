@@ -1,4 +1,4 @@
-const sketch=require('sketch');
+const sketch=require('sketch'),{artboardCrop,overflowMessage}=require('./overflow');
 function resolveTarget(documentId,layerId){
  const doc=sketch.getDocuments().find(d=>d.id===documentId);
  const layer=doc && doc.getLayerWithID(layerId);
@@ -22,7 +22,41 @@ function capture(target,format='png',folder=null){
  const found=files.subpathsAtPath(scratch);let file=null;
  for(let i=0;found&&i<found.count();i++){const sub=String(found.objectAtIndex(i));if(sub.toLowerCase().endsWith('.'+format)){file=scratch+'/'+sub;break;}}
  if(!file){files.removeItemAtPath_error(scratch,null);throw Error('Sketch didn’t export the frame.');}
+ try{fitToArtboard(target,file,format);}catch(e){files.removeItemAtPath_error(scratch,null);throw e;}
  return nativeFrame(file,scratch);
+}
+// Layers hanging over an artboard that doesn't clip make Sketch's export bigger than the artboard:
+// the artboard is cut back out of it, so the recording keeps its size. Only decoded when a visible
+// layer actually reaches past an edge. When the export can't be accounted for, the error (marked
+// overflow) pauses the recording with a message saying what to do.
+function fitToArtboard(target,file,format){
+ const layer=target.layer,frame=layer.frame;
+ const layers=(layer.layers||[]).map(l=>({x:l.frame.x,y:l.frame.y,width:l.frame.width,height:l.frame.height,hidden:!!l.hidden}));
+ if(!layers.some(l=>!l.hidden&&(l.x<0||l.y<0||l.x+l.width>frame.width||l.y+l.height>frame.height)))return;
+ const rep=NSBitmapImageRep.imageRepWithData(NSData.dataWithContentsOfFile(file));
+ if(!rep)throw Error('Sketch didn’t export the frame.');
+ const image={width:Number(rep.pixelsWide()),height:Number(rep.pixelsHigh())};
+ const fit=artboardCrop({x:frame.x,y:frame.y,width:frame.width,height:frame.height},layers,image);
+ if(fit.unknown){const e=Error(overflowMessage(layer.name||'the artboard',image,{width:Math.round(frame.width),height:Math.round(frame.height)}));e.overflow=true;throw e;}
+ if(fit.crop)cropImage(rep,fit.crop,file,format);
+}
+// Copies the pixels as they are: the new image is tagged with the export's own colour space, so
+// nothing is converted and cropped snapshots match uncropped ones.
+function cropImage(rep,crop,file,format){
+ const blank=NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(null,crop.width,crop.height,8,4,true,false,'NSCalibratedRGBColorSpace',0,0);
+ let out=blank;try{out=blank.bitmapImageRepByRetaggingWithColorSpace(rep.colorSpace())||blank;}catch(_){out=blank;}
+ const height=Number(rep.pixelsHigh());
+ rep.setSize(NSMakeSize(Number(rep.pixelsWide()),height));out.setSize(NSMakeSize(crop.width,crop.height));
+ NSGraphicsContext.saveGraphicsState();
+ try{
+  const context=NSGraphicsContext.graphicsContextWithBitmapImageRep(out);NSGraphicsContext.setCurrentContext(context);
+  // Image reps draw from the bottom left; crop.y counts from the top.
+  rep.drawInRect_fromRect_operation_fraction_respectFlipped_hints(NSMakeRect(0,0,crop.width,crop.height),NSMakeRect(crop.x,height-crop.y-crop.height,crop.width,crop.height),1,1,false,null);
+  context.flushGraphics();
+ }finally{NSGraphicsContext.restoreGraphicsState();}
+ const properties=format==='jpg'?NSDictionary.dictionaryWithObject_forKey(0.9,'NSImageCompressionFactor'):NSDictionary.dictionary();
+ const data=out.representationUsingType_properties(format==='jpg'?3:4,properties);
+ if(!data||!data.writeToFile_atomically(file,true))throw Error('Sketch didn’t export the frame.');
 }
 function nativeFrame(file,scratch){
  const files=NSFileManager.defaultManager();

@@ -33,7 +33,10 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
     if(free!==null&&free<LOW_SPACE){transition('paused',lowSpaceMessage(free));return;}
     const started=clock();sampledAt=started+1;waitingSince=null;const bytes=await capture(target);
     appendFrame(session,bytes,clock());session.lastCaptureMs=clock()-started;
-   }catch(e){transition('error',String(e.message||e));}
+   }catch(e){
+    // Layers over the artboard's edges that couldn't be cropped away: fixable, so pause and say how.
+    if(e&&e.overflow)transition('paused',String(e.message));else transition('error',String(e.message||e));
+   }
   };
   pending=run().finally(()=>{pending=null;});return pending;
  }

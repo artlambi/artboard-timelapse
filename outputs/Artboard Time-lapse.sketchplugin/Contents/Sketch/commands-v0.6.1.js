@@ -1761,7 +1761,8 @@ var TimeLapse = (() => {
               appendFrame(session, bytes, clock());
               session.lastCaptureMs = clock() - started;
             } catch (e) {
-              transition("error", String(e.message || e));
+              if (e && e.overflow) transition("paused", String(e.message));
+              else transition("error", String(e.message || e));
             }
           };
           pending = run().finally(() => {
@@ -1862,10 +1863,37 @@ var TimeLapse = (() => {
     }
   });
 
+  // src/overflow.js
+  var require_overflow = __commonJS({
+    "src/overflow.js"(exports, module) {
+      function artboardCrop(artboard, layers, image) {
+        const x0 = artboard.x, y0 = artboard.y;
+        const own = { width: Math.ceil(x0 + artboard.width) - Math.floor(x0), height: Math.ceil(y0 + artboard.height) - Math.floor(y0) };
+        if (image.width === own.width && image.height === own.height) return { crop: null };
+        let minX = x0, minY = y0, maxX = x0 + artboard.width, maxY = y0 + artboard.height;
+        for (const l of layers) {
+          if (l.hidden) continue;
+          minX = Math.min(minX, x0 + l.x);
+          minY = Math.min(minY, y0 + l.y);
+          maxX = Math.max(maxX, x0 + l.x + l.width);
+          maxY = Math.max(maxY, y0 + l.y + l.height);
+        }
+        const left = Math.floor(minX), top = Math.floor(minY);
+        if (Math.ceil(maxX) - left !== image.width || Math.ceil(maxY) - top !== image.height) return { unknown: true };
+        return { crop: { x: Math.floor(x0) - left, y: Math.floor(y0) - top, ...own } };
+      }
+      function overflowMessage(name, image, artboard) {
+        return "Layers outside \u201C" + name + "\u201D make its image bigger (" + image.width + "\xD7" + image.height + " instead of " + artboard.width + "\xD7" + artboard.height + "). Turn on Clip Content, or move them inside the artboard, then Resume.";
+      }
+      module.exports = { artboardCrop, overflowMessage };
+    }
+  });
+
   // src/sketch-adapter.js
   var require_sketch_adapter = __commonJS({
     "src/sketch-adapter.js"(exports, module) {
       var sketch = __require("sketch");
+      var { artboardCrop, overflowMessage } = require_overflow();
       function resolveTarget(documentId, layerId) {
         const doc = sketch.getDocuments().find((d) => d.id === documentId);
         const layer = doc && doc.getLayerWithID(layerId);
@@ -1893,7 +1921,52 @@ var TimeLapse = (() => {
           files.removeItemAtPath_error(scratch, null);
           throw Error("Sketch didn\u2019t export the frame.");
         }
+        try {
+          fitToArtboard(target, file, format);
+        } catch (e) {
+          files.removeItemAtPath_error(scratch, null);
+          throw e;
+        }
         return nativeFrame(file, scratch);
+      }
+      function fitToArtboard(target, file, format) {
+        const layer = target.layer, frame = layer.frame;
+        const layers = (layer.layers || []).map((l) => ({ x: l.frame.x, y: l.frame.y, width: l.frame.width, height: l.frame.height, hidden: !!l.hidden }));
+        if (!layers.some((l) => !l.hidden && (l.x < 0 || l.y < 0 || l.x + l.width > frame.width || l.y + l.height > frame.height))) return;
+        const rep = NSBitmapImageRep.imageRepWithData(NSData.dataWithContentsOfFile(file));
+        if (!rep) throw Error("Sketch didn\u2019t export the frame.");
+        const image = { width: Number(rep.pixelsWide()), height: Number(rep.pixelsHigh()) };
+        const fit = artboardCrop({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }, layers, image);
+        if (fit.unknown) {
+          const e = Error(overflowMessage(layer.name || "the artboard", image, { width: Math.round(frame.width), height: Math.round(frame.height) }));
+          e.overflow = true;
+          throw e;
+        }
+        if (fit.crop) cropImage(rep, fit.crop, file, format);
+      }
+      function cropImage(rep, crop, file, format) {
+        const blank = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(null, crop.width, crop.height, 8, 4, true, false, "NSCalibratedRGBColorSpace", 0, 0);
+        let out = blank;
+        try {
+          out = blank.bitmapImageRepByRetaggingWithColorSpace(rep.colorSpace()) || blank;
+        } catch (_) {
+          out = blank;
+        }
+        const height = Number(rep.pixelsHigh());
+        rep.setSize(NSMakeSize(Number(rep.pixelsWide()), height));
+        out.setSize(NSMakeSize(crop.width, crop.height));
+        NSGraphicsContext.saveGraphicsState();
+        try {
+          const context = NSGraphicsContext.graphicsContextWithBitmapImageRep(out);
+          NSGraphicsContext.setCurrentContext(context);
+          rep.drawInRect_fromRect_operation_fraction_respectFlipped_hints(NSMakeRect(0, 0, crop.width, crop.height), NSMakeRect(crop.x, height - crop.y - crop.height, crop.width, crop.height), 1, 1, false, null);
+          context.flushGraphics();
+        } finally {
+          NSGraphicsContext.restoreGraphicsState();
+        }
+        const properties = format === "jpg" ? NSDictionary.dictionaryWithObject_forKey(0.9, "NSImageCompressionFactor") : NSDictionary.dictionary();
+        const data = out.representationUsingType_properties(format === "jpg" ? 3 : 4, properties);
+        if (!data || !data.writeToFile_atomically(file, true)) throw Error("Sketch didn\u2019t export the frame.");
       }
       function nativeFrame(file, scratch) {
         const files = NSFileManager.defaultManager();
