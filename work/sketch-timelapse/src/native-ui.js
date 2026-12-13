@@ -208,10 +208,11 @@ function fineX(x,{anchorX,anchorEdge,unit,fine=FINE.points}){return anchorEdge+(
 // The trim view: AppKit sends its mouse events to an Objective-C view, so register one small class
 // per plugin load and pass the events to whichever review window is open (only one at a time).
 let trimClass=null,trimMouse=null;
+const note=message=>{try{log('[Artboard Time-lapse] '+message);}catch(_){}};
 function trimViewClass(){
  if(trimClass)return trimClass;
  const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLTrimStrip'+Date.now()+Math.floor(Math.random()*1e6),NSView);
- const call=(name,arg)=>{try{if(trimMouse&&trimMouse[name])trimMouse[name](arg);}catch(_){}};
+ const call=(name,arg)=>{try{if(trimMouse&&trimMouse[name])trimMouse[name](arg);}catch(e){note('Trim strip '+name+' failed: '+String(e&&e.message||e));}};
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseDown:'),function(e){call('down',e);});
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseDragged:'),function(e){call('drag',e);});
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseUp:'),function(e){call('up',e);});
@@ -284,7 +285,10 @@ function buildReview({name,folder,frames,edit:initial}){
  }
  const cuts=CALayer.layer();cuts.setFrame(NSMakeRect(0,0,stripW,R.strip));strip.layer().addSublayer(cuts);
  // The trim view on top: the yellow frame and its handles, red ticks for left-out snapshots, the playhead.
- let over;try{over=trimViewClass().alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}catch(_){over=NSView.alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}
+ // If the view class can't be made, the frame still draws, and an invisible slider over it scrubs instead
+ // (I and O still trim).
+ let over,handles=true;try{over=trimViewClass().alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}
+ catch(e){handles=false;note('Trim handles unavailable: '+String(e&&e.message||e));over=NSView.alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}
  over.setWantsLayer(true);put(over,trimX,L.stripTop-R.overhang,trimW,TH);
  over.setToolTip('Drag the yellow handles to trim (I and O set the start and end here)');
  const yellow=NSColor.systemYellowColor(),layer=()=>{const l=CALayer.layer();over.layer().addSublayer(l);return l;};
@@ -325,8 +329,9 @@ function buildReview({name,folder,frames,edit:initial}){
   if(dragging==='scrub'){show(stripIndex(x,geometry));return;}
   x+=grabOffset;const next=dragTrim(edit,dragging,fine?fineX(x,{...fine,unit}):x,geometry);edit=next.edit;show(next.at);
  };
- // Fine mode starts when a handle has been held still for FINE.hold seconds, or Option is down.
- let fine=null,still=0,lastX=0,grabOffset=0;
+ // Fine mode starts when a handle is held for FINE.hold seconds before it moves, or Option is down.
+ // Only a hold before the handle moves counts, so pausing mid-drag doesn't slow it down.
+ let fine=null,downT=0,downX=0,moved=false,grabOffset=0;
  const setFine=(on,x)=>{
   if(on&&!fine){const {left,right}=bounds();fine={anchorX:x,anchorEdge:dragging==='start'?left:right};}
   if(!on)fine=null;
@@ -336,13 +341,13 @@ function buildReview({name,folder,frames,edit:initial}){
   down:e=>{const x=pointX(e),end=edit.end===null?n-1:edit.end;dragging=n>1?stripHit(x,{...geometry,start:edit.start,end}):'scrub';
    // Keep the handle where it was grabbed relative to the pointer, so pressing it doesn't move it.
    grabOffset=dragging==='scrub'?0:(dragging==='start'?bounds().left:bounds().right)-x;
-   still=Number(e.timestamp());lastX=x;if(dragging==='scrub')pointer(x);},
+   downT=Number(e.timestamp());downX=x;moved=false;if(dragging==='scrub')pointer(x);},
   drag:e=>{
    if(!dragging)return;const x=pointX(e),t=Number(e.timestamp());
    if(dragging!=='scrub'){
     const option=(Number(e.modifierFlags())&(1<<19))!==0;
-    if(!fine&&(option||t-still>=FINE.hold))setFine(true,lastX+grabOffset);
-    if(Math.abs(x-lastX)>=1){still=t;lastX=x;}
+    if(!fine&&(option||(!moved&&t-downT>=FINE.hold)))setFine(true,(moved?x:downX)+grabOffset);
+    if(Math.abs(x-downX)>=1)moved=true;
    }
    pointer(x);
   },
@@ -358,6 +363,11 @@ function buildReview({name,folder,frames,edit:initial}){
  const glyph=(name,description)=>symbol(name,description,{size:12,weight:0.3});
  const right=W-M,bw=R.button.w,sw=R.step.w,gap=R.between;
  const show=i=>{at=clampTo(i,0,n-1);update();};
+ if(!handles&&n>1){
+  const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));slider.setMinValue(0);slider.setMaxValue(n-1);slider.setContinuous(true);
+  slider.setRefusesFirstResponder(true);slider.setAlphaValue(0.011);put(slider,trimX,L.stripTop-R.overhang,trimW,TH);
+  slider.setCOSJSTargetFunction(()=>{const i=Math.round(Number(slider.doubleValue()));if(i!==at)show(i);});
+ }
  button('Previous',M,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{icon:glyph('chevron.left','Previous snapshot'),label:false,tip:'Previous snapshot (←)'});
  button('Next',M+sw+4,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
  const leaveButton=button('Leave Out',right-bw,L.rowTop,bw,'\b',()=>{

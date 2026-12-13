@@ -1631,7 +1631,7 @@ var TimeLapse = (() => {
       function videoAge(name) {
         return parseInt(name.split("-")[1], 36) || 0;
       }
-      function tidyLegacyNames(settings, { activeFolders = [], log = () => {
+      function tidyLegacyNames(settings, { activeFolders = [], log: log2 = () => {
       } } = {}) {
         const index = settings.settingForKey(INDEX) || {}, renamed = {};
         const folders = [...new Set(Object.values(index).filter((r) => r && r.folder).map((r) => r.folder))];
@@ -1649,7 +1649,7 @@ var TimeLapse = (() => {
             fs.renameSync(folder, next);
             renamed[folder] = next;
           } catch (e) {
-            log("Could not rename " + folder + ": " + String(e.message || e));
+            log2("Could not rename " + folder + ": " + String(e.message || e));
           }
         }
         if (Object.keys(renamed).length) {
@@ -2352,13 +2352,13 @@ var TimeLapse = (() => {
           const box = top;
           const h = section.rows.reduce((a, b) => a + b, 0);
           top += h;
-          let note2 = null;
+          let note3 = null;
           if (section.note) {
-            note2 = top + 6;
+            note3 = top + 6;
             top += 6 + 28;
           }
           top += section.note ? S.sectionGap - 6 : S.sectionGap;
-          return { ...section, header, box, h, note: note2 };
+          return { ...section, header, box, h, note: note3 };
         });
         const H = top - S.sectionGap + M + S.button.h + M;
         const y = (t, h) => H - t - h;
@@ -2413,9 +2413,9 @@ var TimeLapse = (() => {
         popup.sizeToFit();
         const pw = Math.max(200, Number(popup.frame().size.width));
         rec.put(r0, popup, boxW - S.inset - pw + 3, Math.round((S.row - 25) / 2), pw, 25);
-        const note = label("", M + 2, placed[0].note, boxW - 4, 30, { size: 11, secondary: true, wrap: true });
-        view.addSubview(note);
-        const describe = () => note.setStringValue(MODE_NOTES[MODES[Number(popup.indexOfSelectedItem())][0]]);
+        const note2 = label("", M + 2, placed[0].note, boxW - 4, 30, { size: 11, secondary: true, wrap: true });
+        view.addSubview(note2);
+        const describe = () => note2.setStringValue(MODE_NOTES[MODES[Number(popup.indexOfSelectedItem())][0]]);
         describe();
         popup.setCOSJSTargetFunction(describe);
         const save = group(placed[1]), r1 = save.rows[0];
@@ -2562,13 +2562,20 @@ var TimeLapse = (() => {
       }
       var trimClass = null;
       var trimMouse = null;
+      var note = (message) => {
+        try {
+          log("[Artboard Time-lapse] " + message);
+        } catch (_) {
+        }
+      };
       function trimViewClass() {
         if (trimClass) return trimClass;
         const d = MOClassDescription.allocateDescriptionForClassWithName_superclass("ATLTrimStrip" + Date.now() + Math.floor(Math.random() * 1e6), NSView);
         const call = (name, arg) => {
           try {
             if (trimMouse && trimMouse[name]) trimMouse[name](arg);
-          } catch (_) {
+          } catch (e) {
+            note("Trim strip " + name + " failed: " + String(e && e.message || e));
           }
         };
         d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseDown:"), function(e) {
@@ -2711,10 +2718,12 @@ var TimeLapse = (() => {
         const cuts = CALayer.layer();
         cuts.setFrame(NSMakeRect(0, 0, stripW, R.strip));
         strip.layer().addSublayer(cuts);
-        let over;
+        let over, handles = true;
         try {
           over = trimViewClass().alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
-        } catch (_) {
+        } catch (e) {
+          handles = false;
+          note("Trim handles unavailable: " + String(e && e.message || e));
           over = NSView.alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
         }
         over.setWantsLayer(true);
@@ -2802,7 +2811,7 @@ var TimeLapse = (() => {
           edit = next.edit;
           show(next.at);
         };
-        let fine = null, still = 0, lastX = 0, grabOffset = 0;
+        let fine = null, downT = 0, downX = 0, moved = false, grabOffset = 0;
         const setFine = (on, x) => {
           if (on && !fine) {
             const { left, right: right2 } = bounds();
@@ -2816,8 +2825,9 @@ var TimeLapse = (() => {
             const x = pointX(e), end = edit.end === null ? n - 1 : edit.end;
             dragging = n > 1 ? stripHit(x, { ...geometry, start: edit.start, end }) : "scrub";
             grabOffset = dragging === "scrub" ? 0 : (dragging === "start" ? bounds().left : bounds().right) - x;
-            still = Number(e.timestamp());
-            lastX = x;
+            downT = Number(e.timestamp());
+            downX = x;
+            moved = false;
             if (dragging === "scrub") pointer(x);
           },
           drag: (e) => {
@@ -2825,11 +2835,8 @@ var TimeLapse = (() => {
             const x = pointX(e), t = Number(e.timestamp());
             if (dragging !== "scrub") {
               const option = (Number(e.modifierFlags()) & 1 << 19) !== 0;
-              if (!fine && (option || t - still >= FINE.hold)) setFine(true, lastX + grabOffset);
-              if (Math.abs(x - lastX) >= 1) {
-                still = t;
-                lastX = x;
-              }
+              if (!fine && (option || !moved && t - downT >= FINE.hold)) setFine(true, (moved ? x : downX) + grabOffset);
+              if (Math.abs(x - downX) >= 1) moved = true;
             }
             pointer(x);
           },
@@ -2863,6 +2870,19 @@ var TimeLapse = (() => {
           at = clampTo(i, 0, n - 1);
           update();
         };
+        if (!handles && n > 1) {
+          const slider = NSSlider.alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
+          slider.setMinValue(0);
+          slider.setMaxValue(n - 1);
+          slider.setContinuous(true);
+          slider.setRefusesFirstResponder(true);
+          slider.setAlphaValue(0.011);
+          put(slider, trimX, L.stripTop - R.overhang, trimW, TH);
+          slider.setCOSJSTargetFunction(() => {
+            const i = Math.round(Number(slider.doubleValue()));
+            if (i !== at) show(i);
+          });
+        }
         button("Previous", M, L.rowTop, sw, String.fromCharCode(63234), () => show(at - 1), { icon: glyph("chevron.left", "Previous snapshot"), label: false, tip: "Previous snapshot (\u2190)" });
         button("Next", M + sw + 4, L.rowTop, sw, String.fromCharCode(63235), () => show(at + 1), { icon: glyph("chevron.right", "Next snapshot"), label: false, tip: "Next snapshot (\u2192)" });
         const leaveButton = button("Leave Out", right - bw, L.rowTop, bw, "\b", () => {
@@ -3187,9 +3207,9 @@ var TimeLapse = (() => {
           const t = target(event);
           if (t) t(false);
         });
-        d.addInstanceMethodWithSelector_function(NSSelectorFromString("atlWindowDidResize:"), function(note) {
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("atlWindowDidResize:"), function(note2) {
           for (const f of Object.values(resizeTargets)) try {
-            f(note.object());
+            f(note2.object());
           } catch (_) {
           }
         });
