@@ -235,3 +235,34 @@ test('the review window fits the screen: a smaller snapshot on short screens, ca
  assert.equal(tiny.image,REVIEW.minImage);
  for(const l of [tall,laptop,tiny])assert.ok(l.imageTop<l.stripTop&&l.stripTop<l.rowTop&&l.rowTop<l.dividerTop&&l.dividerTop<l.footTop&&l.footTop<l.height);
 });
+
+test('trim strip: pressing near a handle grabs it, elsewhere scrubs',()=>{
+ const {stripHit}=fixture().ui,g={unit:10,pad:14,grab:6,start:2,end:5};
+ // Start edge at 14+20=34, end edge at 14+60=74.
+ assert.equal(stripHit(25,g),'start');assert.equal(stripHit(38,g),'start');
+ assert.equal(stripHit(80,g),'end');assert.equal(stripHit(70,g),'end');
+ assert.equal(stripHit(55,g),'scrub');assert.equal(stripHit(5,g),'scrub');
+ // One snapshot kept: both handles within reach, the nearer one wins.
+ const one={unit:4,pad:14,grab:6,start:3,end:3};
+ assert.equal(stripHit(20,one),'start');assert.equal(stripHit(35,one),'end');
+});
+test('trim strip: dragged handles stop at each other and clear the end at the last snapshot',()=>{
+ const {dragTrim}=fixture().ui,g={unit:10,pad:14,n:10},edit={start:2,end:5,leftOut:[]};
+ assert.deepEqual(JSON.parse(JSON.stringify(dragTrim(edit,'start',14+40,g))),{edit:{...edit,start:4},at:4});
+ assert.equal(dragTrim(edit,'start',14+90,g).edit.start,5,'start stops at the end');
+ assert.equal(dragTrim(edit,'start',-50,g).edit.start,0);
+ assert.deepEqual(JSON.parse(JSON.stringify(dragTrim(edit,'end',14+80,g))),{edit:{...edit,end:7},at:7});
+ assert.equal(dragTrim(edit,'end',14,g).edit.end,2,'end stops at the start');
+ assert.equal(dragTrim(edit,'end',14+500,g).edit.end,null,'dragged to the last snapshot: open end');
+});
+test('fine trimming scales pointer travel without a jump, and leaves wide snapshots alone',()=>{
+ const {fineX,dragTrim}=fixture().ui;
+ // 300 snapshots across 712 points: about 2.4 points each; fine mode makes each 10 points of travel.
+ const unit=712/300,f={anchorX:200,anchorEdge:214,unit};
+ assert.equal(fineX(200,f),214,'no jump when fine mode starts');
+ assert.ok(Math.abs(fineX(230,f)-(214+30*unit/10))<1e-9);
+ const g={unit,pad:14,n:300},edit={start:84,end:null,leftOut:[]};
+ const steps=[0,10,20,30].map(dx=>dragTrim(edit,'start',fineX(200+dx,{anchorX:200,anchorEdge:14+84*unit,unit}),g).edit.start);
+ assert.deepEqual(steps,[84,85,86,87],'one snapshot per 10 points');
+ assert.equal(fineX(260,{anchorX:200,anchorEdge:100,unit:40}),160,'already 10+ points per snapshot: unchanged');
+});

@@ -51,10 +51,11 @@ Only one recording can run at a time. Close its document or Finish before record
 
 ### Reviewing before the video is made
 
-Finish and Export Time-lapse Video first open a review window (skipped when a recording has a single snapshot). The header names the recording and when it ran (*300 snapshots · 01:00 – 01:25*). Below it is one snapshot at a time, with its position and time in a pill at the bottom and a red *Left out* (or grey *Trimmed*) badge when it won't be in the video. Under that is a filmstrip of thumbnails you can click or drag along to scrub: an accent-coloured frame marks the kept range, trimmed parts are darkened, left-out snapshots are tinted red with red ticks above and below, and a white line marks where you are.
+Finish and Export Time-lapse Video first open a review window (Export skips it when a recording has a single snapshot; Stop always shows it). The header names the recording and when it ran (*300 snapshots · 01:00 – 01:25*). Below it is one snapshot at a time, with its position and time in a pill at the bottom and a red *Left out* (or grey *Trimmed*) badge when it won't be in the video. Under that is a filmstrip of thumbnails with a yellow trim frame round the part that goes in the video, like QuickTime's trim bar. Trimmed parts are washed out, left-out snapshots are tinted red with red ticks above and below, and a white line marks where you are. Click or drag anywhere else on the strip to scrub.
 
 - **‹ ›** or the arrow keys step one snapshot at a time.
-- **Start Here** and **End Here** trim everything before or after the snapshot you're on.
+- **Drag the yellow handles** at either end of the frame to trim; the big preview shows the snapshot under the handle as you drag, and the handles stop at each other. For finer control, press and hold a handle for half a second before dragging (or hold Option): the handles turn orange and each snapshot takes about 10 points of travel instead of a sliver.
+- **I** and **O** set the start and end at the snapshot you're on, as in video editors.
 - **Leave Out** (or ⌫) drops just this snapshot; on a left-out or trimmed one it becomes **Put Back**.
 - The line at the bottom says what you'll get, for example "200 of 300 snapshots · 22 s video". **Reset** keeps every snapshot again.
 - **Create Video** (Return) makes the videos from the kept snapshots. **Cancel** (Esc) makes no video. After Stop or Finish on a live recording, it simply carries on recording. Otherwise the recording, its snapshots and its earlier cuts stay as they were, and Export Time-lapse Video picks up from there.
