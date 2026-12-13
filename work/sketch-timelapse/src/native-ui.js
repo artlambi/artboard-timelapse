@@ -27,31 +27,116 @@ function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
  timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible())window.orderFrontRegardless();else window.orderOut(null);},500);
  window.makeKeyAndOrderFront(null);return {close};
 }
-// Settings: one modal sheet with the recording mode, the save folder and the frame options.
+// Settings: a small window laid out like macOS System Settings. Grouped rounded sections (Recording,
+// Save recordings to, Frames), labels on the left and controls on the right, switches for the frame
+// options, and Cancel / Save at the bottom right (Esc and Return).
 const MODES=[['ask','Ask before recording'],['auto','Record automatically'],['manual','Only when I start it']];
-function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,chooseFolder,showFolder}){
- const W=440,view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,236));let folder=root;
- const text=(value,x,y,w,size=13,secondary=false)=>{const field=NSTextField.labelWithString(String(value));field.setFrame(NSMakeRect(x,y,w,18));field.setFont(NSFont.systemFontOfSize(size));if(secondary)field.setTextColor(NSColor.secondaryLabelColor());view.addSubview(field);return field;};
- text('When you edit a document',0,214,W,13);
- const popup=NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(-3,184,240,26),false);
- for(const [,title] of MODES)popup.addItemWithTitle(title);
- popup.selectItemAtIndex(Math.max(0,MODES.findIndex(m=>m[0]===mode)));view.addSubview(popup);
- text('Save recordings to',0,154,W,13);
- const where=text(folder||'Not chosen yet — you’ll be asked on your first recording.',0,132,W,12,true);
- where.setLineBreakMode(5);where.setToolTip(folder||'');
- const change=NSButton.alloc().initWithFrame(NSMakeRect(-6,98,110,30));change.setTitle('Change…');change.setBezelStyle(1);
- const show=NSButton.alloc().initWithFrame(NSMakeRect(100,98,130,30));show.setTitle('Show in Finder');show.setBezelStyle(1);show.setEnabled(!!folder);
- change.setCOSJSTargetFunction(()=>{const picked=chooseFolder&&chooseFolder();if(picked){folder=picked;where.setStringValue(picked);where.setToolTip(picked);show.setEnabled(true);}});
- show.setCOSJSTargetFunction(()=>{if(folder&&showFolder)showFolder(folder);});
- view.addSubview(change);view.addSubview(show);
- const check=(title,note,y,on)=>{const box=NSButton.alloc().initWithFrame(NSMakeRect(0,y,W,20));box.setButtonType(3);box.setTitle(title);box.setState(on?1:0);view.addSubview(box);text(note,20,y-19,W-20,11,true);return box;};
- const remove=check('Delete frames after the video is made','Each recording folder then keeps only its video.',62,deleteFrames);
- const png=check('Lossless frames (PNG)','About four times larger. Applies to new recordings.',12,lossless);
- const alert=NSAlert.alloc().init();alert.setMessageText('Time-lapse Settings');alert.setInformativeText('Each recording gets its own folder with its video and frames.');
- alert.addButtonWithTitle('Save');alert.addButtonWithTitle('Cancel');alert.setAccessoryView(view);
- return {alert,read:()=>({mode:MODES[Number(popup.indexOfSelectedItem())][0],root:folder,deleteFrames:Number(remove.state())===1,lossless:Number(png.state())===1})};
+const MODE_NOTES={
+ ask:'Your first edit in a document asks whether to record it.',
+ auto:'Recording starts on your first edit and continues when you reopen a document.',
+ manual:'Nothing starts on its own. Use Plugins › Artboard Time-lapse › Start / Continue.'
+};
+const SETTINGS={buttonGap:8,width:480,margin:20,header:16,headerGap:6,sectionGap:18,row:44,tallRow:58,inset:14,radius:10,button:{w:88,h:28}};
+function folderParts(folder,home){
+ if(!folder)return {name:'Not chosen yet',where:'Chosen on your first recording.'};
+ const parts=String(folder).split('/').filter(Boolean),name=parts.pop()||folder;
+ let where='/'+parts.join('/');
+ try{home=home||String(NSHomeDirectory());}catch(_){home=null;}
+ if(home&&(where===home||where.startsWith(home+'/')))where='~'+where.slice(home.length);
+ return {name,where};
 }
-function settingsWindow(options){const {alert,read}=buildSettings(options);return Number(alert.runModal())===1000?read():null;}
+function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,chooseFolder,showFolder}){
+ const S=SETTINGS,W=S.width,M=S.margin,boxW=W-M*2;
+ // Laid out top-down; y() turns a distance from the top into AppKit's bottom-up coordinates.
+ const sections=[{title:'Recording',rows:[S.row],note:true},{title:'Save recordings to',rows:[S.tallRow]},{title:'Frames',rows:[S.tallRow,S.tallRow]}];
+ let top=M;const placed=sections.map(section=>{
+  const header=top;top+=S.header+S.headerGap;const box=top;const h=section.rows.reduce((a,b)=>a+b,0);top+=h;
+  let note=null;if(section.note){note=top+6;top+=6+28;}
+  top+=section.note?S.sectionGap-6:S.sectionGap;return {...section,header,box,h,note};
+ });
+ const H=top-S.sectionGap+M+S.button.h+M;
+ const y=(t,h)=>H-t-h;
+ const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,H));
+ const label=(value,x,t,w,h,{size=13,weight=0,secondary=false,wrap=false}={})=>{
+  const field=wrap?NSTextField.wrappingLabelWithString(String(value)):NSTextField.labelWithString(String(value));
+  field.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));
+  if(secondary)field.setTextColor(NSColor.secondaryLabelColor());
+  field.setFrame(NSMakeRect(x,y(t,h),w,h));return field;
+ };
+ const group=(section)=>{
+  view.addSubview(label(section.title,M+2,section.header,boxW,S.header,{size:13,weight:0.3}));
+  const box=NSBox.alloc().initWithFrame(NSMakeRect(M,y(section.box,section.h),boxW,section.h));
+  box.setBoxType(4);box.setTitlePosition(0);box.setBorderWidth(0);box.setCornerRadius(S.radius);box.setContentViewMargins(NSMakeSize(0,0));
+  let fill=null;try{fill=NSColor.quaternarySystemFillColor();}catch(_){}
+  box.setFillColor(fill||NSColor.controlBackgroundColor());view.addSubview(box);
+  // Rows inside the box, measured from the box's top; hairlines between rows.
+  const content=box.contentView();let rowTop=0;const rows=[];
+  section.rows.forEach((h,i)=>{
+   if(i>0){const line=NSBox.alloc().initWithFrame(NSMakeRect(S.inset,section.h-rowTop,boxW-S.inset*2,1));line.setBoxType(2);content.addSubview(line);}
+   rows.push({top:rowTop,h,at:(t,hh)=>NSMakeRect(0,section.h-rowTop-t-hh,0,hh)});rowTop+=h;
+  });
+  const put=(row,v,x,t,w,hh)=>{v.setFrame(NSMakeRect(x,section.h-row.top-t-hh,w,hh));content.addSubview(v);return v;};
+  return {rows,put};
+ };
+ // Recording: the mode, and a line saying what it does.
+ const rec=group(placed[0]),r0=rec.rows[0];
+ const modeLabel=label('When you edit a document',0,0,0,0);rec.put(r0,modeLabel,S.inset,Math.round((S.row-17)/2),220,17);
+ const popup=NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(0,0,10,10),false);
+ for(const [,title] of MODES)popup.addItemWithTitle(title);
+ popup.selectItemAtIndex(Math.max(0,MODES.findIndex(m=>m[0]===mode)));popup.sizeToFit();
+ const pw=Math.max(200,Number(popup.frame().size.width));rec.put(r0,popup,boxW-S.inset-pw+3,Math.round((S.row-25)/2),pw,25);
+ const note=label('',M+2,placed[0].note,boxW-4,30,{size:11,secondary:true,wrap:true});view.addSubview(note);
+ const describe=()=>note.setStringValue(MODE_NOTES[MODES[Number(popup.indexOfSelectedItem())][0]]);describe();
+ popup.setCOSJSTargetFunction(describe);
+ // Save recordings to: the folder's icon, name and location, with Show in Finder and Change….
+ const save=group(placed[1]),r1=save.rows[0];let folder=root;
+ const icon=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,32,32));save.put(r1,icon,S.inset-2,Math.round((S.tallRow-32)/2),32,32);
+ const change=NSButton.alloc().initWithFrame(NSMakeRect(0,0,10,10));change.setTitle('Change…');change.setBezelStyle(1);change.sizeToFit();
+ const cw=Math.max(84,Number(change.frame().size.width));save.put(r1,change,boxW-S.inset-cw+6,Math.round((S.tallRow-28)/2),cw,28);
+ const show=NSButton.alloc().initWithFrame(NSMakeRect(0,0,10,10));show.setTitle('Show in Finder');show.setBezelStyle(1);show.sizeToFit();
+ const sw=Number(show.frame().size.width);save.put(r1,show,boxW-S.inset-cw+6-sw-S.buttonGap,Math.round((S.tallRow-28)/2),sw,28);
+ const textX=S.inset+38,textW=boxW-textX-(S.inset+cw+sw+S.buttonGap)-4;
+ const name=save.put(r1,label('',0,0,0,0,{weight:0.23}),textX,10,textW,17),where=save.put(r1,label('',0,0,0,0,{size:11,secondary:true}),textX,30,textW,15);
+ name.setLineBreakMode(5);where.setLineBreakMode(5);
+ const showFolderInfo=()=>{
+  const parts=folderParts(folder);name.setStringValue(parts.name);where.setStringValue(parts.where);where.setToolTip(folder||'');name.setToolTip(folder||'');
+  // A folder that can't be found (moved, or on a drive that isn't connected) still shows as a folder.
+  try{const ws=NSWorkspace.sharedWorkspace(),there=folder&&NSFileManager.defaultManager().fileExistsAtPath(folder);icon.setImage(there?ws.iconForFile(folder):ws.iconForFileType('public.folder'));}catch(_){}
+  // Without a folder there is nothing to show, so the button goes and the text takes its room.
+  show.setHidden(!folder);
+  const w=folder?textW:boxW-textX-(S.inset+cw)-4;
+  for(const field of [name,where]){const f=field.frame();field.setFrame(NSMakeRect(f.origin.x,f.origin.y,w,f.size.height));}
+ };showFolderInfo();
+ change.setCOSJSTargetFunction(()=>{const picked=chooseFolder&&chooseFolder();if(picked){folder=picked;showFolderInfo();}});
+ show.setCOSJSTargetFunction(()=>{if(folder&&showFolder)showFolder(folder);});
+ // Frames: two switches with what each one means.
+ const frames=group(placed[2]);
+ const option=(row,title,detail,on)=>{
+  frames.put(row,label(title,0,0,0,0),S.inset,10,boxW-S.inset*2-60,17);
+  frames.put(row,label(detail,0,0,0,0,{size:11,secondary:true}),S.inset,30,boxW-S.inset*2-60,15);
+  let toggle;
+  try{toggle=NSSwitch.alloc().initWithFrame(NSMakeRect(0,0,38,22));}catch(_){toggle=NSButton.alloc().initWithFrame(NSMakeRect(0,0,22,22));toggle.setButtonType(3);toggle.setTitle('');}
+  toggle.setState(on?1:0);frames.put(row,toggle,boxW-S.inset-38,Math.round((S.tallRow-22)/2),38,22);return toggle;
+ };
+ const remove=option(frames.rows[0],'Delete frames after the video is made','Each recording folder then keeps only its video.',deleteFrames);
+ const png=option(frames.rows[1],'Lossless frames (PNG)','About four times larger. Applies to new recordings.',lossless);
+ // Cancel and Save, bottom right.
+ const bw=S.button.w,bh=S.button.h,bt=H-M-bh;
+ const saveButton=NSButton.alloc().initWithFrame(NSMakeRect(W-M-bw,y(bt,bh),bw,bh));saveButton.setTitle('Save');saveButton.setBezelStyle(1);saveButton.setKeyEquivalent('\r');
+ const cancel=NSButton.alloc().initWithFrame(NSMakeRect(W-M-bw*2-10,y(bt,bh),bw,bh));cancel.setTitle('Cancel');cancel.setBezelStyle(1);cancel.setKeyEquivalent('\u001b');
+ view.addSubview(saveButton);view.addSubview(cancel);
+ // A normal window, not a panel: a panel hides when you switch apps, which would leave Sketch
+ // waiting on a dialog you can't see.
+ const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
+ window.setTitle('Time-lapse Settings');window.setContentView(view);window.setReleasedWhenClosed(false);
+ saveButton.setCOSJSTargetFunction(()=>NSApp.stopModalWithCode(1000));cancel.setCOSJSTargetFunction(()=>NSApp.stopModalWithCode(1001));
+ return {window,view,read:()=>({mode:MODES[Number(popup.indexOfSelectedItem())][0],root:folder,deleteFrames:Number(remove.state())===1,lossless:Number(png.state())===1})};
+}
+function settingsWindow(options){
+ const {window,read}=buildSettings(options);window.center();
+ try{const code=Number(NSApp.runModalForWindow(window));return code===1000?read():null;}
+ finally{window.orderOut(null);window.close();}
+}
 // Recording indicator, inside the recorded document's own window in the widest empty stretch of
 // Sketch's toolbar row (Sketch draws its toolbar in SwiftUI without an NSToolbar, so free space is
 // found through the window's accessibility tree). Two glass groups, like Sketch's own tool groups:
@@ -665,4 +750,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

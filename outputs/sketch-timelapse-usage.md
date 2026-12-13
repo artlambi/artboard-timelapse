@@ -29,14 +29,14 @@ Snapshots are JPEG at 90% quality, about a quarter of the size of PNG and quicke
 
 ## Settings
 
-**Plugins → Artboard Time-lapse → Settings…** has:
+**Plugins → Artboard Time-lapse → Settings…** opens a small window in three groups, laid out like System Settings:
 
-- **When you edit a document**: Ask before recording (default), Record automatically, or Only when I start it.
-- **Save recordings to**: the time-lapse folder, with **Change…** and **Show in Finder**.
-- **Delete frames after the video is made**: off by default. When on, Finish keeps only the video in the recording's folder.
-- **Lossless frames (PNG)**: off by default. About four times larger; applies to new recordings.
+- **Recording › When you edit a document**: Ask before recording (default), Record automatically, or Only when I start it. A line underneath says what the chosen mode does.
+- **Save recordings to**: the time-lapse folder's icon, name and location, with **Show in Finder** and **Change…**.
+- **Frames › Delete frames after the video is made** (switch): off by default. When on, Finish keeps only the video in the recording's folder.
+- **Frames › Lossless frames (PNG)** (switch): off by default. About four times larger; applies to new recordings.
 
-**Start / Continue…** manually starts or restores a recording at any time when another recording is not active. If no artboard is selected, it asks **Which artboard do you want to record?** and lists the current page's artboards first, with their sizes. If the document has only one artboard, it records that one without asking.
+**Start / Continue…** manually starts or restores a recording at any time when this document isn't already recording. If no artboard is selected, it asks **Which artboard do you want to record?** and lists the current page's artboards first, with their sizes. If the document has only one artboard, it records that one without asking.
 
 ## Coming back tomorrow
 
