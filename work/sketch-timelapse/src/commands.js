@@ -1,13 +1,13 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
-const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange}=require('./follow');
+const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange,onlyTouches}=require('./follow');
 const {createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),ui=require('./native-ui');
-const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2';
+const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2',IDLE_MS=1000;
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
 // One recording per document: each open document can record at the same time.
@@ -131,7 +131,14 @@ function launch(session,restore=false){
   validateSavedTarget(doc,session);const claimed=id();claim(settings,claimed,doc.id);token=claimed;bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
   rememberSession(settings,session,doc.path,fileBorn(doc.path));settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
   const lastChangeAt=()=>{const changes=settings.sessionVariable(CHANGED)||{};return changes[session.manifest.documentId]||0;};
-  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,capture:target=>adapter.capture(target,frameFormat(session.manifest)),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
+  // Captures and toolbar rescans wait until the pointer has been still for a second.
+  const activity=ui.activityMonitor(),idle=()=>activity.idleFor(IDLE_MS);
+  // Whether the document is still open, checked at most once a second rather than every tick.
+  let openAt=-Infinity,open=true;
+  const stillOpen=id=>{const now=Date.now();if(now-openAt>=1000){open=adapter.documentIsOpen(id);openAt=now;}return open;};
+  // The recorder itself checks right before each capture, so a capture never runs against a
+  // document that has just been closed (that would end the recording in an error, not suspend it).
+  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,isIdle:idle,capture:target=>adapter.capture(target,frameFormat(session.manifest),session.folder),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
   let timer,busyTick=false,cleaned=false,controls,published='';
   function publish(extra={}){
    const status=recorder.status(),value={token,...status,...extra},serial=JSON.stringify(value);
@@ -143,6 +150,7 @@ function launch(session,restore=false){
   async function run(){
    if(busyTick||cleaned)return;busyTick=true;
    try{
+    activity.sample();
     if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
@@ -153,7 +161,7 @@ function launch(session,restore=false){
       try{await encode(saved,{finishing:true});}finally{cleanup();fiber.cleanup();}return;
      }
     }
-    if(!adapter.documentIsOpen(doc.id)){await recorder.suspend();cleanup();fiber.cleanup();return;}
+    if(!stillOpen(doc.id)){await recorder.suspend();cleanup();fiber.cleanup();return;}
     await recorder.tick();publish();
     if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();}
    }catch(e){report(e);cleanup();fiber.cleanup();}finally{busyTick=false;}
@@ -162,7 +170,7 @@ function launch(session,restore=false){
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
    // The indicator's buttons belong to this recording, whichever document is in front.
    const ask=action=>{try{enqueue(settings,token,action);}catch(e){report(e);}};
-   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onShowFolder:()=>reveal(recordingFolder(session))});publish();
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onShowFolder:()=>reveal(recordingFolder(session)),isIdle:idle});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});
@@ -228,7 +236,8 @@ function considerDocument(doc,event,target){
  const record=recordFor(doc);let session=null;
  try{session=savedFor(doc);}catch(_){}
  const action=entryAction({event,hasTarget:!!target,mode:mode(),record,manifest:session&&session.manifest});
- if(action==='none')return;
+ // A document whose offer was dismissed stays quiet; marking it seen skips this work on later edits.
+ if(action==='none'){if(record&&record.dismissed&&!record.folder)settings.setSessionVariable(seenKey(doc),true);return;}
  settings.setSessionVariable(seenKey(doc),true);
  if(action==='recover'&&missingFolder(record)){try{recoverMoved(doc,target);}catch(e){report(e);}return;}
  if(action==='recover'){report(Error('This document’s recording needs attention. Its saved frames have been kept. Use Start Recording to retry, Export Time-lapse Video to choose its folder, or Start New Recording.'));return;}
@@ -251,13 +260,21 @@ function onDocumentChanged(context){
  try{
   const doc=sketch.getSelectedDocument();if(!doc)return;
   const changes=Array.from(context.actionContext||[]).map(change=>({path:String(change.fullPath()),type:Number(change.type())}));
-  const target=findEditedTarget(doc,changes),active=recordingIn(doc);
+  // This runs for every change Sketch commits, drags included, so the cheap checks come first.
+  // Finding which artboard an edit touched wraps the page's layers (~10 ms); it's only done when
+  // the edit is outside the recorded artboard, or when the document may still be offered.
+  if(!hasArtworkChange(changes))return;
+  const active=recordingIn(doc);
   if(active){
    if(!['recording','paused'].includes(active.state))return;
-   if(hasArtworkChange(changes))settings.setSessionVariable(CHANGED,{...(settings.sessionVariable(CHANGED)||{}),[doc.id]:Date.now()});
+   settings.setSessionVariable(CHANGED,{...(settings.sessionVariable(CHANGED)||{}),[doc.id]:Date.now()});
+   if(onlyTouches(doc,changes,active.layerId))return;
+   const target=findEditedTarget(doc,changes);
    if(target&&target.width===active.width&&target.height===active.height)enqueue(settings,active.token,'follow',target);
    return;
   }
+  if(mode()==='manual'||settings.sessionVariable(seenKey(doc)))return;
+  const target=findEditedTarget(doc,changes);
   if(target)considerDocument(doc,'edit',target);
  }catch(e){console.error('Time-lapse edit handler: '+String(e.message||e));}
 }

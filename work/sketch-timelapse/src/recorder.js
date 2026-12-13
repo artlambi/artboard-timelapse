@@ -3,8 +3,10 @@ const {appendFrame,setSessionState,retargetSession}=require('./session');
 // With lastChangeAt, ticks export only after an artwork edit, once the canvas has
 // been quiet for SETTLE_MS (or after MAX_WAIT_MS of continuous editing), and
 // never more often than INTERVAL_MS. Without it, ticks sample every interval.
-const INTERVAL_MS=5000,SETTLE_MS=2000,MAX_WAIT_MS=20000;
-function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true,lastChangeAt=null}) {
+// It also waits until the person isn't using Sketch (isIdle), so the export doesn't land
+// mid-drag or mid-pan, unless that has kept it waiting for MAX_IDLE_WAIT_MS.
+const INTERVAL_MS=5000,SETTLE_MS=2000,MAX_WAIT_MS=20000,MAX_IDLE_WAIT_MS=45000;
+function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=>{},documentIsOpen=()=>true,lastChangeAt=null,isIdle=()=>true}) {
  let state=session.manifest.finishedAt||session.manifest.state==='stopped'?'stopped':'paused',error=null,pending=null,finishing=false,nextAt=0,disposed=false;
  let sampledAt=-Infinity,waitingSince=null;
  function due(now){
@@ -12,7 +14,7 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
   const changed=Number(lastChangeAt())||0;
   if(!(changed>=sampledAt)){waitingSince=null;return false;}
   if(waitingSince===null)waitingSince=now;
-  return now>=nextAt&&(now-changed>=SETTLE_MS||now-waitingSince>=MAX_WAIT_MS);
+  return now>=nextAt&&(now-changed>=SETTLE_MS||now-waitingSince>=MAX_WAIT_MS)&&(isIdle()||now-waitingSince>=MAX_IDLE_WAIT_MS);
  }
  function transition(next,message,extra={}) {
   state=next;error=message||null;
@@ -72,4 +74,4 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
   status(){return {documentId:session.manifest.documentId,layerId:session.manifest.layerId,width:session.manifest.width,height:session.manifest.height,state,error,count:session.manifest.frames.length,folder:session.folder,name:session.manifest.name,lastCaptureMs:session.lastCaptureMs||0};}
  };
 }
-module.exports={createRecorder};
+module.exports={createRecorder,INTERVAL_MS,SETTLE_MS,MAX_WAIT_MS,MAX_IDLE_WAIT_MS};
