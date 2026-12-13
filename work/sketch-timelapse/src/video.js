@@ -1,6 +1,7 @@
 const fs=require('fs'),path=require('path');
 const {id,loadSession,recordingFolder,uniquePath,safeName}=require('./session');
 const {fullPlan,shortPlan,needsShort,FPS,HOLD,SHORT}=require('./video-plan'),{keptFrames}=require('./review');
+const {videoSpaceNeeded,videoSpaceError,readFree}=require('./disk');
 // The plugin clears the download flag before running the encoder, so this should only happen if
 // macOS has since blocked it some other way.
 const BLOCKED='In System Settings › Privacy & Security, click Open Anyway for “timelapse-encoder”, then use Export Time-lapse Video. Your frames are safe.';
@@ -42,7 +43,7 @@ function runEncoder(encoderPath,spawn,job,jobFile,{timeoutMs=60000+job.frames.le
   if(child.stdin)child.stdin.end();
  });
 }
-async function exportVideo(session,{encoderPath,spawn}) {
+async function exportVideo(session,{encoderPath,spawn,freeSpace=()=>null}) {
  session=loadSession(session.folder);
  const m=session.manifest;
  if(!m.frames.length)throw Error('No frames have been saved in this session.');
@@ -50,7 +51,13 @@ async function exportVideo(session,{encoderPath,spawn}) {
  const kept=keptFrames(m),count=kept.length;
  if(!count)throw Error('Every snapshot is left out of this recording. Put some back in the review window to make a video.');
  if(!encoderPath||encoderPath[0]!=='/'||!fs.existsSync(encoderPath))throw Error('The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.');
- const size=videoSize(m),staging=path.join(session.folder,'.encoding-'+id());
+ // Refused up front rather than failing halfway through, when the videos clearly won't fit.
+ const size=videoSize(m),free=readFree(freeSpace,session.folder);
+ if(free!==null){
+  const need=videoSpaceNeeded({...size,seconds:fullPlan(count).end+(needsShort(count)?shortPlan(count).end:0)});
+  if(free<need)throw videoSpaceError(need,free);
+ }
+ const staging=path.join(session.folder,'.encoding-'+id());
  fs.mkdirSync(staging);
  try {
   const files=kept.map(f=>path.join(session.folder,f.file));
