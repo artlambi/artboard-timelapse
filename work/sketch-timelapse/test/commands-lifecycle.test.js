@@ -318,3 +318,12 @@ test('Finish asks before ending the front document\'s saved recording while anot
  assert.ok(loadSession(f.session.folder).manifest.finishedAt);assert.equal(f.exports.length,1);
  f.close();await f.tickAll();
 });
+
+test('a new document that Sketch saved at an earlier document’s path is not given that recording',async t=>{
+ const f=fixture(t);await f.start();f.close();await f.tick();
+ // A different, brand-new document at the same "Untitled" path: no identity, none of its artboards.
+ delete f.metadata.recordingIdentity;f.doc.id='brand-new';f.doc.getLayerWithID=()=>null;f.reopen();
+ f.values.recordingMode='auto';f.commands.considerDocument(f.doc,'open');await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[],'no “recorded artboard is missing” error');
+ assert.notEqual(loadSession(f.session.folder).manifest.documentId,'brand-new','the old recording isn’t taken over');
+});

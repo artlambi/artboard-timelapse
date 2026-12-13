@@ -66,7 +66,16 @@ function deleteFrames(session){
   return true;
  }catch(e){console.error('Time-lapse frame cleanup: '+String(e.message||e));return false;}
 }
-function recordFor(doc){const pathRecord=doc.path&&lookup(settings,'path:'+doc.path);if(pathRecord)return pathRecord;const record=lookup(settings,documentKey(doc));return record&&record.path&&doc.path&&record.path!==doc.path?null:record;}
+// Sketch saves new documents as "Untitled 2" and so on, and can give a brand-new document the path
+// of an earlier one. A record found by path alone (the identity doesn't match) only counts when the
+// recorded artboard is in this document; otherwise it belonged to that earlier document.
+function reusedPath(doc,record){
+ if(!record||!record.folder)return false;
+ let m;try{m=JSON.parse(fs.readFileSync(path.join(record.folder,'session.json'),'utf8'));}catch(_){return false;}
+ if(m.documentId===doc.id||m.documentKey&&m.documentKey===documentKey(doc))return false;
+ try{return !doc.getLayerWithID(m.layerId);}catch(_){return false;}
+}
+function recordFor(doc){const pathRecord=doc.path&&lookup(settings,'path:'+doc.path);if(pathRecord&&!reusedPath(doc,pathRecord))return pathRecord;const record=lookup(settings,documentKey(doc));return record&&record.path&&doc.path&&record.path!==doc.path?null:record;}
 function savedFor(doc){
  const record=recordFor(doc);if(!record||!record.folder)return null;
  if(record.finished&&!fs.existsSync(path.join(record.folder,'session.json')))return null;
