@@ -1668,16 +1668,51 @@ var TimeLapse = (() => {
     }
   });
 
+  // src/disk.js
+  var require_disk = __commonJS({
+    "src/disk.js"(exports, module) {
+      var LOW_SPACE = 1e9;
+      var MARGIN = 2e8;
+      function formatBytes(n) {
+        n = Math.max(0, Number(n) || 0);
+        if (n < 1e9) return Math.round(n / 1e6) + " MB";
+        const gb = n / 1e9;
+        return (gb < 10 ? Math.round(gb * 10) / 10 : Math.round(gb)) + " GB";
+      }
+      function lowSpaceMessage(free) {
+        return "Your disk is almost full (" + formatBytes(free) + " left), so recording is paused. Free up some space, then Resume.";
+      }
+      function videoSpaceNeeded({ width, height, seconds }) {
+        return Math.max(4e6, width * height * 4) / 8 * seconds * 1.25 + MARGIN;
+      }
+      function videoSpaceError(need, free) {
+        const e = Error("Not enough disk space to make the video: it needs about " + formatBytes(need) + " and " + formatBytes(free) + " is free. Free up some space, then use Export Time-lapse Video.");
+        e.lowSpace = true;
+        return e;
+      }
+      function readFree(freeSpace, folder) {
+        try {
+          const n = freeSpace(folder);
+          return Number.isFinite(n) ? n : null;
+        } catch (_) {
+          return null;
+        }
+      }
+      module.exports = { LOW_SPACE, formatBytes, lowSpaceMessage, videoSpaceNeeded, videoSpaceError, readFree };
+    }
+  });
+
   // src/recorder.js
   var require_recorder = __commonJS({
     "src/recorder.js"(exports, module) {
       var { appendFrame, setSessionState, retargetSession } = require_session();
+      var { LOW_SPACE, lowSpaceMessage, readFree } = require_disk();
       var INTERVAL_MS = 5e3;
       var SETTLE_MS = 2e3;
       var MAX_WAIT_MS = 2e4;
       var MAX_IDLE_WAIT_MS = 45e3;
       function createRecorder({ session, capture, resolveTarget, clock = Date.now, notify = () => {
-      }, documentIsOpen = () => true, lastChangeAt = null, isIdle = () => true }) {
+      }, documentIsOpen = () => true, lastChangeAt = null, isIdle = () => true, freeSpace = () => null }) {
         let state = session.manifest.finishedAt || session.manifest.state === "stopped" ? "stopped" : "paused", error = null, pending = null, finishing = false, nextAt = 0, disposed = false;
         let sampledAt = -Infinity, waitingSince = null;
         function due(now) {
@@ -1712,6 +1747,11 @@ var TimeLapse = (() => {
               }
               if (target.width !== session.manifest.width || target.height !== session.manifest.height) {
                 transition("paused", "Artboard dimensions changed. Restore the original size to resume, or Finish the saved frames.");
+                return;
+              }
+              const free = readFree(freeSpace, session.folder);
+              if (free !== null && free < LOW_SPACE) {
+                transition("paused", lowSpaceMessage(free));
                 return;
               }
               const started = clock();
@@ -1900,10 +1940,24 @@ var TimeLapse = (() => {
           }
         };
       }
+      function freeSpace(folder) {
+        try {
+          const values = NSURL.fileURLWithPath(folder).resourceValuesForKeys_error(["NSURLVolumeAvailableCapacityForImportantUsageKey"], null);
+          const important = values && values.objectForKey("NSURLVolumeAvailableCapacityForImportantUsageKey");
+          if (important != null && Number.isFinite(Number(important))) return Number(important);
+        } catch (_) {
+        }
+        try {
+          const attributes = NSFileManager.defaultManager().attributesOfFileSystemForPath_error(folder, null), free = attributes && attributes.objectForKey("NSFileSystemFreeSize");
+          return free != null && Number.isFinite(Number(free)) ? Number(free) : null;
+        } catch (_) {
+          return null;
+        }
+      }
       function documentIsOpen(documentId) {
         return sketch.getDocuments().some((d) => d.id === documentId);
       }
-      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen };
+      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen, freeSpace };
     }
   });
 
@@ -2069,6 +2123,7 @@ var TimeLapse = (() => {
       var { id, loadSession, recordingFolder, uniquePath, safeName } = require_session();
       var { fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT } = require_video_plan();
       var { keptFrames } = require_review();
+      var { videoSpaceNeeded, videoSpaceError, readFree } = require_disk();
       var BLOCKED = "In System Settings \u203A Privacy & Security, click Open Anyway for \u201Ctimelapse-encoder\u201D, then use Export Time-lapse Video. Your frames are safe.";
       function videoPath(session, suffix = "") {
         const m = session.manifest, name = safeName(m.title || m.name || "Time-lapse");
@@ -2125,14 +2180,19 @@ var TimeLapse = (() => {
           if (child.stdin) child.stdin.end();
         });
       }
-      async function exportVideo(session, { encoderPath, spawn }) {
+      async function exportVideo(session, { encoderPath, spawn, freeSpace = () => null }) {
         session = loadSession(session.folder);
         const m = session.manifest;
         if (!m.frames.length) throw Error("No frames have been saved in this session.");
         const kept = keptFrames(m), count = kept.length;
         if (!count) throw Error("Every snapshot is left out of this recording. Put some back in the review window to make a video.");
         if (!encoderPath || encoderPath[0] !== "/" || !fs.existsSync(encoderPath)) throw Error("The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.");
-        const size = videoSize(m), staging = path.join(session.folder, ".encoding-" + id());
+        const size = videoSize(m), free = readFree(freeSpace, session.folder);
+        if (free !== null) {
+          const need = videoSpaceNeeded({ ...size, seconds: fullPlan(count).end + (needsShort(count) ? shortPlan(count).end : 0) });
+          if (free < need) throw videoSpaceError(need, free);
+        }
+        const staging = path.join(session.folder, ".encoding-" + id());
         fs.mkdirSync(staging);
         try {
           const files = kept.map((f) => path.join(session.folder, f.file));
@@ -4120,7 +4180,18 @@ var TimeLapse = (() => {
           saveEdit(session, edit);
         }
         sketch.UI.message("Creating your time-lapse\u2026");
-        const result = await exportVideo(session, { encoderPath: encoder(), spawn });
+        let result;
+        try {
+          result = await exportVideo(session, { encoderPath: encoder(), spawn, freeSpace: adapter.freeSpace });
+        } catch (e) {
+          if (finishing && e && e.lowSpace && !session.manifest.videoPending) {
+            try {
+              setSessionState(session, session.manifest.state, session.manifest.error, { videoPending: true });
+            } catch (_) {
+            }
+          }
+          throw e;
+        }
         const cleared = owed && flag("deleteFrames") && deleteFrames(session);
         if (!cleared && session.manifest.videoPending) {
           try {

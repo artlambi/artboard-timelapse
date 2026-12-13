@@ -117,3 +117,17 @@ test('a due capture waits while the person is using Sketch, up to forty-five sec
  now=64999;await recorder.tick();assert.equal(calls,2);
  now=65000;await recorder.tick();assert.equal(calls,3,'never held back longer than forty-five seconds');
 });
+test('a nearly full disk pauses the recording instead of failing, and Resume checks again',async t=>{
+ let free=500e6,asked=null;const session=createSession(root(t),target);
+ const recorder=createRecorder({session,capture:()=>png([255,0,0,255]),resolveTarget:()=>target,clock:()=>0,freeSpace:folder=>{asked=folder;return free;}});
+ await recorder.start();
+ assert.equal(asked,session.folder);assert.equal(recorder.status().state,'paused');assert.equal(session.manifest.frames.length,0);
+ assert.equal(recorder.status().error,'Your disk is almost full (500 MB left), so recording is paused. Free up some space, then Resume.');
+ await recorder.resume();assert.equal(recorder.status().state,'paused');assert.equal(session.manifest.frames.length,0);
+ free=5e9;await recorder.resume();assert.equal(recorder.status().state,'recording');assert.equal(recorder.status().error,null);assert.equal(session.manifest.frames.length,1);
+});
+test('free space that can’t be read never stops a recording',async t=>{
+ const session=createSession(root(t),target);
+ const recorder=createRecorder({session,capture:()=>png([255,0,0,255]),resolveTarget:()=>target,clock:()=>0,freeSpace:()=>{throw Error('no volume');}});
+ await recorder.start();assert.equal(recorder.status().state,'recording');assert.equal(session.manifest.frames.length,1);
+});

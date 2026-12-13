@@ -20,9 +20,9 @@ function fixture(t){
   'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
    capture(_target,format){assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
-   documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
+   freeSpace:()=>5e9,documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
   './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:typeof ui.review==='function'?ui.review(options):ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
-  './video':{exportVideo:async session=>{exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
+  './video':{exportVideo:async(session,options)=>{ui.videoOptions=options;if(ui.exportError)throw ui.exportError;exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
   NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
@@ -418,4 +418,20 @@ test('if the review window fails, the recording carries on',async t=>{
  const m=loadSession(f.session.folder).manifest;
  assert.equal(m.state,'recording');assert.equal(m.finishedAt,undefined);assert.equal(f.exports.length,0);
  f.ui.review=undefined;f.commands.finish();await f.tick();assert.equal(f.exports.length,1,'Finish still works afterwards');
+});
+test('a Finish whose video fails for lack of space keeps the frames and owes the video to the next Export',async t=>{
+ const f=fixture(t);f.values.deleteFrames=true;appendFrame(f.session,png([200,0,0,255]),0);appendFrame(f.session,png([0,200,0,255]),1);
+ f.ui.exportError=Error('Not enough disk space to make the video: it needs about 1.2 GB and 640 MB is free. Free up some space, then use Export Time-lapse Video.');f.ui.exportError.lowSpace=true;
+ f.commands.exportFolder(f.session.folder,{finishing:true});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(typeof f.ui.videoOptions.freeSpace,'function','the export is given the disk check');
+ assert.deepEqual(f.alerts,[f.ui.exportError.message]);
+ const saved=loadSession(f.session.folder).manifest;assert.equal(saved.videoPending,true);assert.equal(saved.frames.length,2);
+ f.ui.exportError=null;f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.exports.length,1);assert.equal(f.exports[0].videoPending,true,'the later export still counts as finishing');
+});
+test('a Finish whose video fails for another reason doesn’t owe it, so a later Export keeps the frames',async t=>{
+ const f=fixture(t);f.values.deleteFrames=true;appendFrame(f.session,png([200,0,0,255]),0);appendFrame(f.session,png([0,200,0,255]),1);
+ f.ui.exportError=Error('The video encoder is missing from the plugin.');
+ f.commands.exportFolder(f.session.folder,{finishing:true});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal('videoPending' in loadSession(f.session.folder).manifest,false);
 });
