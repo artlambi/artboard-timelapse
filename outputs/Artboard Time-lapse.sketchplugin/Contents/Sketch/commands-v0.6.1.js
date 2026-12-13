@@ -1949,6 +1949,7 @@ var TimeLapse = (() => {
       var HOLD = 2;
       var SHORT = 30;
       var SHORT_FPS = 30;
+      var BLOCKED = "In System Settings \u203A Privacy & Security, click Open Anyway for \u201Ctimelapse-encoder\u201D, then use Export Time-lapse Video. Your frames are safe.";
       function fullPlan(count) {
         return { frames: Array.from({ length: count }, (_, i) => ({ index: i, start: i / FPS })), end: count / FPS + HOLD };
       }
@@ -1964,15 +1965,15 @@ var TimeLapse = (() => {
         return { frames: Array.from({ length: most }, (_, i) => ({ index: Math.round(i * (count - 1) / (most - 1)), start: i / SHORT_FPS })), end: SHORT };
       }
       function videoPath(session, suffix = "") {
-        const m = session.manifest;
-        return uniquePath(recordingFolder(session), safeName((m.title || m.name || "Time-lapse") + suffix), ".mp4");
+        const m = session.manifest, name = safeName(m.title || m.name || "Time-lapse");
+        return uniquePath(recordingFolder(session), (suffix ? name.slice(0, 80 - suffix.length).trim() : name) + suffix, ".mp4");
       }
       function videoSize(m) {
         const width = Math.ceil(m.pixelWidth / 2) * 2, height = Math.ceil(m.pixelHeight / 2) * 2;
         if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw Error("Invalid video dimensions.");
         return { width, height };
       }
-      function runEncoder(encoderPath, spawn, job, jobFile) {
+      function runEncoder(encoderPath, spawn, job, jobFile, { timeoutMs = 6e4 + job.frames.length * 1e3 } = {}) {
         fs.writeFileSync(jobFile, JSON.stringify(job), "utf8");
         return new Promise((resolve, reject) => {
           let stderr = "", settled = false;
@@ -1989,16 +1990,29 @@ var TimeLapse = (() => {
             failed(e);
             return;
           }
-          child.on("error", failed);
+          const timer = setTimeout(() => {
+            try {
+              child.kill("SIGKILL");
+            } catch (_) {
+            }
+            failed(Error("Video encoding took too long and was stopped."));
+          }, timeoutMs);
+          const settle = () => clearTimeout(timer);
+          child.on("error", (e) => {
+            settle();
+            failed(e);
+          });
           if (child.stderr) child.stderr.on("data", (chunk) => {
             stderr = (stderr + String(chunk)).slice(-32e3);
           });
           if (child.stdout) child.stdout.on("data", () => {
           });
-          child.on("close", (code) => {
+          child.on("close", (code, signal) => {
+            settle();
             if (settled) return;
             settled = true;
-            if (code !== 0) reject(Error("Video encoding failed (" + code + "). " + stderr.trim()));
+            if ((signal || code === 9) && !stderr.trim()) reject(Error("macOS stopped the plugin\u2019s video encoder from running (" + signal + "). " + BLOCKED));
+            else if (code !== 0) reject(Error("Video encoding failed (" + (code === null ? signal : code) + "). " + stderr.trim()));
             else if (!fs.existsSync(job.output) || fs.statSync(job.output).size === 0) reject(Error("The encoder produced no video."));
             else resolve();
           });
@@ -2041,7 +2055,7 @@ var TimeLapse = (() => {
           }
         }
       }
-      module.exports = { exportVideo, videoPath, fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT };
+      module.exports = { exportVideo, runEncoder, videoPath, fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT };
     }
   });
 

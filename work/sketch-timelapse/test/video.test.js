@@ -65,3 +65,17 @@ test('a long recording gets a full-length video and a 30-second version beside i
  assert.ok(Math.abs(Number(info(result.path).format.duration)-32)<0.11,'300 frames at 10 per second, plus the hold');
  assert.ok(Math.abs(Number(info(result.short).format.duration)-30)<0.11);
 });
+
+test('a long title keeps the 30-second suffix, and a stuck or blocked encoder fails with a clear reason',async t=>{
+ const {videoPath}=require('../src/video');
+ const s=createSession(root(t),target,{title:'A very long document name that goes on and on — A very long artboard name too',stamp:'4 Dec 2026 14.32'});
+ const full=path.basename(videoPath(s)),short=path.basename(videoPath(s,' — 30 s'));
+ assert.ok(short.endsWith(' — 30 s.mp4'),short);assert.ok(short.length<=84,short);assert.notEqual(full,short);
+ appendFrame(s,png(),1);
+ const dir=root(t),stuck=path.join(dir,'stuck'),blocked=path.join(dir,'blocked');
+ fs.writeFileSync(stuck,'#!/bin/sh\nsleep 30\n',{mode:0o755});fs.writeFileSync(blocked,'#!/bin/sh\nkill -9 $$\n',{mode:0o755});
+ const {runEncoder}=require('../src/video');
+ const job={output:path.join(dir,'x.mp4'),frames:[]};
+ await assert.rejects(runEncoder(stuck,spawn,job,path.join(dir,'j.json'),{timeoutMs:300}),/took too long/);
+ await assert.rejects(runEncoder(blocked,spawn,job,path.join(dir,'j2.json')),/macOS stopped the plugin’s video encoder/);
+});
