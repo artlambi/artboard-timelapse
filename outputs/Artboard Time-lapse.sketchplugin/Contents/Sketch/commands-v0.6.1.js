@@ -1513,7 +1513,7 @@ var TimeLapse = (() => {
           return;
         }
         const status = recordings(settings)[token];
-        if (!live(status)) throw Error("No active recording. Use Export Saved Session for previous frames.");
+        if (!live(status)) throw Error("No active recording. Use Export Time-lapse Video for previous frames.");
         const queues = settings.sessionVariable(QUEUE) || {}, requests = (queues[token] || []).slice();
         const previous = requests[requests.length - 1];
         if (action === "follow" && previous && previous.action === "follow" && previous.target.layerId === target.layerId) return;
@@ -1847,7 +1847,7 @@ var TimeLapse = (() => {
       async function exportVideo(session, { ffmpegPath, spawn }) {
         session = loadSession(session.folder);
         if (!session.manifest.frames.length) throw Error("No frames have been saved in this session.");
-        if (!ffmpegPath || ffmpegPath[0] !== "/" || !fs.existsSync(ffmpegPath)) throw Error("FFmpeg encoder not found. Install FFmpeg, then use Export Saved Session.");
+        if (!ffmpegPath || ffmpegPath[0] !== "/" || !fs.existsSync(ffmpegPath)) throw Error("FFmpeg encoder not found. Install FFmpeg, then use Export Time-lapse Video.");
         const token = id(), staging = path.join(session.folder, ".encoding-" + token);
         fs.mkdirSync(staging);
         const ext = frameFormat(session.manifest), temporary = path.join(staging, "result.mp4");
@@ -2065,7 +2065,7 @@ var TimeLapse = (() => {
       var MODE_NOTES = {
         ask: "Your first edit in a document asks whether to record it.",
         auto: "Recording starts on your first edit and continues when you reopen a document.",
-        manual: "Nothing starts on its own. Use Plugins \u203A Artboard Time-lapse \u203A Start / Continue."
+        manual: "Nothing starts on its own. Use Plugins \u203A Artboard Time-lapse \u203A Start Recording."
       };
       var SETTINGS = { buttonGap: 8, width: 480, margin: 20, header: 16, headerGap: 6, sectionGap: 18, row: 44, tallRow: 58, inset: 14, radius: 10, button: { w: 88, h: 28 } };
       function folderParts(folder, home) {
@@ -3447,12 +3447,12 @@ var TimeLapse = (() => {
           launch(session, true);
           return true;
         }
-        sketch.UI.message("Found it. That recording is already finished; choose Start / Continue to begin a new one.", doc);
+        sketch.UI.message("Found it. That recording is already finished; choose Start Recording to begin a new one.", doc);
         return true;
       }
       function validateSavedTarget(doc, session) {
         const layer = doc.getLayerWithID(session.manifest.layerId);
-        if (!layer || !layer.isFrame) throw Error("The recorded artboard is missing. Your frames are safe. Use Start New Recording to begin a separate session.");
+        if (!layer || !layer.isFrame) throw Error("The recorded artboard is missing. Your frames are safe. Use New Recording to begin a separate session.");
       }
       function launch(session, restore = false) {
         let fiber, recorder, token;
@@ -3689,7 +3689,7 @@ var TimeLapse = (() => {
           return;
         }
         if (action === "recover") {
-          report(Error("This document\u2019s recording needs attention. Its saved frames have been kept. Use Start / Continue to retry, Export Saved Session to choose its folder, or Start New Recording."));
+          report(Error("This document\u2019s recording needs attention. Its saved frames have been kept. Use Start Recording to retry, Export Time-lapse Video to choose its folder, or Start New Recording."));
           return;
         }
         if (action === "resume" || action === "restore-paused") {
@@ -3771,7 +3771,7 @@ var TimeLapse = (() => {
       function toggle() {
         try {
           const active = recordingIn(sketch.getSelectedDocument());
-          if (!active) throw Error("This document isn\u2019t recording. Choose Start / Continue to record an artboard.");
+          if (!active) throw Error("This document isn\u2019t recording. Choose Start Recording to record an artboard.");
           enqueue(settings, active.token, "toggle");
         } catch (e) {
           report(e);
@@ -3802,7 +3802,7 @@ var TimeLapse = (() => {
             exportFolder(active.folder, { finishing: true });
             return;
           }
-          throw Error("No recording for this document. Use Export Saved Session to choose one.");
+          throw Error("No recording for this document. Use Export Time-lapse Video to choose one.");
         } catch (e) {
           report(e);
         }
@@ -3811,7 +3811,7 @@ var TimeLapse = (() => {
         const doc = sketch.getSelectedDocument(), mine = doc && recordingFor(settings, doc.id);
         const list = [...mine ? [mine] : [], ...liveRecordings(settings).filter((s) => !mine || s.token !== mine.token)];
         if (!list.length) {
-          sketch.UI.alert("Artboard Time-lapse", "No active recording. Choose Start / Continue to record an artboard.");
+          sketch.UI.alert("Artboard Time-lapse", "No active recording. Choose Start Recording to record an artboard.");
           return;
         }
         sketch.UI.alert("Artboard Time-lapse", list.map((active) => `${active.name || "Artboard"}
@@ -3875,8 +3875,8 @@ var startNew = function(context) { return TimeLapse.startNew(context); };
 var toggle = function(context) { return TimeLapse.toggle(context); };
 var finish = function(context) { return TimeLapse.finish(context); };
 var status = function(context) { return TimeLapse.status(context); };
-var preferences = function(context) { return TimeLapse.preferences(context); };
 var exportSaved = function(context) { return TimeLapse.exportSaved(context); };
+var preferences = function(context) { return TimeLapse.preferences(context); };
 var onDocumentChanged = function(context) { return TimeLapse.onDocumentChanged(context); };
 var onOpenDocument = function(context) { return TimeLapse.onOpenDocument(context); };
 var onCloseDocument = function(context) { return TimeLapse.onCloseDocument(context); };

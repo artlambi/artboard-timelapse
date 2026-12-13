@@ -8,46 +8,46 @@
   "compatibleVersion": "2026.3",
   "commands": [
     {
-      "name": "Start / Continue…",
+      "name": "Start Recording…",
       "identifier": "start",
       "script": "commands-v0.6.1.js",
       "handler": "start"
     },
     {
-      "name": "Start New Recording…",
+      "name": "New Recording…",
       "identifier": "startNew",
       "script": "commands-v0.6.1.js",
       "handler": "startNew"
     },
     {
-      "name": "Pause / Resume",
+      "name": "Pause or Resume",
       "identifier": "toggle",
       "script": "commands-v0.6.1.js",
       "handler": "toggle"
     },
     {
-      "name": "Finish & Create Video",
+      "name": "Finish Recording",
       "identifier": "finish",
       "script": "commands-v0.6.1.js",
       "handler": "finish"
     },
     {
-      "name": "Status",
+      "name": "Show Recordings",
       "identifier": "status",
       "script": "commands-v0.6.1.js",
       "handler": "status"
+    },
+    {
+      "name": "Export Time-lapse Video…",
+      "identifier": "exportSaved",
+      "script": "commands-v0.6.1.js",
+      "handler": "exportSaved"
     },
     {
       "name": "Settings…",
       "identifier": "preferences",
       "script": "commands-v0.6.1.js",
       "handler": "preferences"
-    },
-    {
-      "name": "Export Saved Session…",
-      "identifier": "exportSaved",
-      "script": "commands-v0.6.1.js",
-      "handler": "exportSaved"
     },
     {
       "identifier": "follow-edits",
@@ -66,11 +66,14 @@
     "items": [
       "start",
       "startNew",
+      "-",
       "toggle",
       "finish",
+      "-",
       "status",
-      "preferences",
-      "exportSaved"
+      "exportSaved",
+      "-",
+      "preferences"
     ]
   }
 }
