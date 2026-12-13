@@ -1,9 +1,9 @@
 const asyncAPI=require('sketch/async'),timers=require('timers');
-// The Record / Continue prompt: a small alert-style panel centred over the document's window, with a
-// red record mark, the question, the document's name, an "always" switch-style checkbox, and
+// The Record / Continue prompt: a small alert-style panel centred over the document's window, with
+// the question, the document's name, an "always" switch-style checkbox, and
 // Not now / Record (Esc and Return). It doesn't block editing: it hides while its document isn't in
 // front and closes on its own once the document is recording or gone.
-const OFFER={width:380,margin:20,icon:44,gap:14,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10};
+const OFFER={width:340,margin:20,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10};
 function offerText({resume,name}){
  const title=resume?'Continue this recording?':'Record this exploration?';
  const quoted='“'+String(name||'This document')+'”';
@@ -16,7 +16,7 @@ function centreOver(frame,size,screen){
  return {x:Math.round(box.origin.x+(box.size.width-size.width)/2),y:Math.round(box.origin.y+(box.size.height-size.height)/2)};
 }
 function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDismiss}){
- const O=OFFER,W=O.width,M=O.margin,text=offerText({resume,name}),textX=M+O.icon+O.gap,textW=W-textX-M;
+ const O=OFFER,W=O.width,M=O.margin,text=offerText({resume,name}),textX=M,textW=W-M*2;
  const fiber=asyncAPI.createFiber();let closed=false,timer,shown=false;
  const field=(value,{size=13,weight=0,secondary=false,wrap=false}={})=>{
   const f=wrap?NSTextField.wrappingLabelWithString(String(value)):NSTextField.labelWithString(String(value));
@@ -31,19 +31,12 @@ function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDis
  try{always.setControlSize(1);always.setFont(NSFont.systemFontOfSize(11));}catch(_){}
  // Laid out top-down; y() turns a distance from the top into AppKit's bottom-up coordinates.
  const titleTop=M+2,bodyTop=titleTop+20+O.titleGap,checkTop=bodyTop+bodyH+O.checkGap,buttonTop=checkTop+18+O.buttonGap;
- const H=Math.max(buttonTop+O.button.h+M,M+O.icon+M),y=(t,h)=>H-t-h;
+ const H=buttonTop+O.button.h+M,y=(t,h)=>H-t-h;
  const window=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|128|(1<<15),2,false);
  window.setTitle('Artboard Time-lapse');window.setFloatingPanel(true);window.setHidesOnDeactivate(true);window.setReleasedWhenClosed(false);
  try{window.setTitlebarAppearsTransparent(true);window.setTitleVisibility(1);window.setMovableByWindowBackground(true);
   for(const kind of [0,1,2]){const b=window.standardWindowButton(kind);if(b)b.setHidden(true);}}catch(_){}
  const content=window.contentView();
- // The record mark: a soft red disc with a solid red dot, like the recording indicator's.
- try{
-  const mark=NSView.alloc().initWithFrame(NSMakeRect(M,y(M,O.icon),O.icon,O.icon));mark.setWantsLayer(true);
-  const red=NSColor.systemRedColor();mark.layer().setBackgroundColor(red.colorWithAlphaComponent(0.14).CGColor());mark.layer().setCornerRadius(O.icon/2);
-  const dot=CALayer.layer(),d=16;dot.setFrame(NSMakeRect((O.icon-d)/2,(O.icon-d)/2,d,d));dot.setCornerRadius(d/2);dot.setBackgroundColor(red.CGColor());
-  mark.layer().addSublayer(dot);content.addSubview(mark);
- }catch(_){}
  title.setFrame(NSMakeRect(textX,y(titleTop,20),textW,20));title.setLineBreakMode(4);content.addSubview(title);
  body.setFrame(NSMakeRect(textX,y(bodyTop,bodyH),textW,bodyH));content.addSubview(body);
  always.setFrame(NSMakeRect(textX,y(checkTop,18),textW,18));content.addSubview(always);

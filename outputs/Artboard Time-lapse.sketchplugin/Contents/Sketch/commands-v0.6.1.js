@@ -1910,7 +1910,7 @@ var TimeLapse = (() => {
     "src/native-ui.js"(exports, module) {
       var asyncAPI = __require("sketch/async");
       var timers = __require("timers");
-      var OFFER = { width: 380, margin: 20, icon: 44, gap: 14, titleGap: 4, checkGap: 14, buttonGap: 20, button: { w: 96, h: 28 }, between: 10 };
+      var OFFER = { width: 340, margin: 20, titleGap: 4, checkGap: 14, buttonGap: 20, button: { w: 96, h: 28 }, between: 10 };
       function offerText({ resume, name }) {
         const title = resume ? "Continue this recording?" : "Record this exploration?";
         const quoted = "\u201C" + String(name || "This document") + "\u201D";
@@ -1922,7 +1922,7 @@ var TimeLapse = (() => {
         return { x: Math.round(box.origin.x + (box.size.width - size.width) / 2), y: Math.round(box.origin.y + (box.size.height - size.height) / 2) };
       }
       function offer({ resume = false, name, getWindow, isAvailable, isVisible, onAccept, onDismiss }) {
-        const O = OFFER, W = O.width, M = O.margin, text = offerText({ resume, name }), textX = M + O.icon + O.gap, textW = W - textX - M;
+        const O = OFFER, W = O.width, M = O.margin, text = offerText({ resume, name }), textX = M, textW = W - M * 2;
         const fiber = asyncAPI.createFiber();
         let closed = false, timer, shown = false;
         const field = (value, { size = 13, weight = 0, secondary = false, wrap = false } = {}) => {
@@ -1954,7 +1954,7 @@ var TimeLapse = (() => {
         } catch (_) {
         }
         const titleTop = M + 2, bodyTop = titleTop + 20 + O.titleGap, checkTop = bodyTop + bodyH + O.checkGap, buttonTop = checkTop + 18 + O.buttonGap;
-        const H = Math.max(buttonTop + O.button.h + M, M + O.icon + M), y = (t, h) => H - t - h;
+        const H = buttonTop + O.button.h + M, y = (t, h) => H - t - h;
         const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1 | 128 | 1 << 15, 2, false);
         window.setTitle("Artboard Time-lapse");
         window.setFloatingPanel(true);
@@ -1971,20 +1971,6 @@ var TimeLapse = (() => {
         } catch (_) {
         }
         const content = window.contentView();
-        try {
-          const mark = NSView.alloc().initWithFrame(NSMakeRect(M, y(M, O.icon), O.icon, O.icon));
-          mark.setWantsLayer(true);
-          const red = NSColor.systemRedColor();
-          mark.layer().setBackgroundColor(red.colorWithAlphaComponent(0.14).CGColor());
-          mark.layer().setCornerRadius(O.icon / 2);
-          const dot = CALayer.layer(), d = 16;
-          dot.setFrame(NSMakeRect((O.icon - d) / 2, (O.icon - d) / 2, d, d));
-          dot.setCornerRadius(d / 2);
-          dot.setBackgroundColor(red.CGColor());
-          mark.layer().addSublayer(dot);
-          content.addSubview(mark);
-        } catch (_) {
-        }
         title.setFrame(NSMakeRect(textX, y(titleTop, 20), textW, 20));
         title.setLineBreakMode(4);
         content.addSubview(title);

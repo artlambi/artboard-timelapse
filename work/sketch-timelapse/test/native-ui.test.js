@@ -217,13 +217,13 @@ test('settings show the save folder by name, with its location shortened to ~, a
 test('the Record prompt opens centred over its document window, or the screen without one',()=>{
  const {centreOver,offerText}=fixture().ui;
  const screen={origin:{x:0,y:0},size:{width:1000,height:800}};
- assert.deepEqual({...centreOver({origin:{x:100,y:50},size:{width:1200,height:900}},{width:380,height:180},screen)},{x:510,y:410});
- assert.deepEqual({...centreOver(null,{width:380,height:180},screen)},{x:310,y:310});
+ assert.deepEqual({...centreOver({origin:{x:100,y:50},size:{width:1200,height:900}},{width:340,height:180},screen)},{x:530,y:410});
+ assert.deepEqual({...centreOver(null,{width:340,height:180},screen)},{x:330,y:310});
  assert.match(offerText({resume:false,name:'Logo'}).body,/“Logo”/);
  assert.equal(offerText({resume:true,name:'Logo'}).accept,'Continue');
 });
 test('the Record prompt is placed over the document window when it opens',()=>{
  const f=fixture();
  f.ui.offer({name:'Test',getWindow:()=>({frame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})}),isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept(){}});
- assert.equal(f.visible(),true);assert.equal(f.window.origin.x,310,'centred across the window');
+ assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');
 });
