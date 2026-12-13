@@ -10,7 +10,7 @@ A local Sketch plugin that follows your artwork across artboards and records its
 4. The recording indicator sits in the recorded document's toolbar, centred in the window, as two glass groups like Sketch's own: a round **recording light**, then a capsule with **Pause** (▶ **Resume** while paused), **Stop** and the frame count, **120f** (f for frames). It stays where it is while you work, even as Sketch's toolbar changes with your selection, and only moves if a toolbar group would cover it. The light's red dot beats gently while a red halo ripples out and fades, every 1.6 seconds. While paused the dot stays still and turns grey; the animation also stops when macOS Reduce Motion is on. The icons and count are drawn at 70% like Sketch's own toolbar icons, the count in SF Mono. **Stop** asks *Finish this time-lapse?* before it ends the recording and makes the video. Hover over a button or the count for a moment and a small tooltip appears below it, as in Sketch's own toolbar: the buttons show what they do, and the count shows the frames and how long the video will run (*120 frames · 14 s of video*). Click the light for a menu with **Pause / Resume Recording**, **Finish & Create Video** and **Show Recording Folder**. On a narrower window the capsule drops the count, then the indicator shrinks to the light alone (which shows pause bars while paused, since there is no Resume button beside it), and it hides if the toolbar has no room. The same commands are under **Plugins → Artboard Time-lapse**.
 5. **Finish & Create Video** ends that recording permanently and creates the MP4 in the recording's folder. A **Time-lapse saved** banner appears at the bottom of the canvas, in the same liquid glass and size as Sketch's own export banner: click its arrow to show the video in Finder, or its ⓧ to close it. A ring around the ⓧ fills as the banner counts down; it closes by itself after ten seconds, and Finder does not open unless you click the arrow. **Start New Recording…** creates a separate recording.
 
-Every open document can record at the same time, one recording per document, each with its own indicator in its own window. The menu's **Pause / Resume**, **Finish** and **Status** act on the document in front.
+Every open document can record at the same time, one recording per document, each with its own indicator in its own window. The menu's **Pause or Resume Recording**, **Finish** and **Status** act on the document in front.
 
 ## Where recordings are saved
 
@@ -36,7 +36,7 @@ Snapshots are JPEG at 90% quality, about a quarter of the size of PNG and quicke
 - **Frames › Delete frames after the video is made** (switch): off by default. When on, Finish keeps only the video in the recording's folder.
 - **Frames › Lossless frames (PNG)** (switch): off by default. About four times larger; applies to new recordings.
 
-**Start / Continue…** manually starts or restores a recording at any time when this document isn't already recording. If no artboard is selected, it asks **Which artboard do you want to record?** and lists the current page's artboards first, with their sizes. If the document has only one artboard, it records that one without asking.
+**Start or Continue Recording…** manually starts or restores a recording at any time when this document isn't already recording. If no artboard is selected, it asks **Which artboard do you want to record?** and lists the current page's artboards first, with their sizes. If the document has only one artboard, it records that one without asking.
 
 ## Coming back tomorrow
 
@@ -54,7 +54,7 @@ The video plays ten captured snapshots per second, then holds the last image for
 
 Duplicate your artboard, then keep drawing on the copy. The first artwork edit moves recording to that copy, with a short message. The previous artboard’s final state and the copy’s changes stay in the same session and video. You can repeat this, or return to an earlier version and edit it again.
 
-While paused, artwork edits can change the target but add no frames. Resume captures the latest target. Status shows which artboard is being recorded. Copies must keep the original dimensions.
+While paused, artwork edits can change the target but add no frames. Resume captures the latest target. **Recording Status** shows which artboard is being recorded. Copies must keep the original dimensions.
 
 Automatic following applies to any same-sized artboard you edit in the original active document; it does not identify a copy’s ancestry. If you work on an unrelated artboard of that size, it will follow that too. Editing background documents through scripts is outside this workflow.
 
@@ -68,8 +68,8 @@ Tested with Sketch **2026.3.1** on this Mac. FFmpeg is required for MP4 export a
 
 - Keep the recorded artboard at its original size. Resizing pauses capture; restore the dimensions and Resume, or Finish to export the existing frames.
 - Closing the document suspends an unfinished recording. Deleting its target interrupts capture; saved frames remain available.
-- After Sketch quits or a recording runtime stops, choose **Export Saved Session…** and select the recording's `Frames` folder (or, for recordings before 0.5.0, the folder containing `session.json`). It creates a new video without overwriting a prior one.
-- A failure after video preparation begins leaves the frames intact and writes `encoding-error.log` in the `Frames` folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Export Saved Session after resolving the error.
+- After Sketch quits or a recording runtime stops, choose **Make Video from Saved Frames…** and select the recording's `Frames` folder (or, for recordings before 0.5.0, the folder containing `session.json`). It creates a new video without overwriting a prior one.
+- A failure after video preparation begins leaves the frames intact and writes `encoding-error.log` in the `Frames` folder. A missing encoder or failure to create its staging folder is reported in an alert without a log. Retry with Make Video from Saved Frames after resolving the error.
 - Moved a recording's folder, for example into iCloud? The next time you open, continue or finish that document, the plugin asks **Can’t find this document’s recording**. Choose **Find Folder…** and select the recording's `Frames` folder (or, before 0.5.0, the folder with `session.json`) to carry on where you left off, or **Start New Recording** to leave it behind.
 - Reopening an unfinished recording uses your Ask / Automatic / Only manual preference. Missing files or an interrupted error state show a recovery message instead of silently losing history.
 
