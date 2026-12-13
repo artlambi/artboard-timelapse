@@ -4,11 +4,14 @@
 // doesn't show in a frame): then the artboard is cut back out; otherwise the result is unknown.
 // Frames in points at 1×, the artboard's on the canvas, its layers' relative to it; Sketch exports
 // to the whole pixels around them.
-function artboardCrop(artboard,layers,image){
+// `expected` is the size the recording's snapshots already have, if any: a recording that began
+// before cropping existed, with layers over the edge, keeps that larger size.
+function artboardCrop(artboard,layers,image,expected=null){
  const x0=artboard.x,y0=artboard.y;
  const own={width:Math.ceil(x0+artboard.width)-Math.floor(x0),height:Math.ceil(y0+artboard.height)-Math.floor(y0)};
  // Already the artboard's size (Clip Content on, or nothing over the edges): nothing to cut.
  if(image.width===own.width&&image.height===own.height)return {crop:null};
+ if(expected&&image.width===expected.width&&image.height===expected.height)return {crop:null};
  let minX=x0,minY=y0,maxX=x0+artboard.width,maxY=y0+artboard.height;
  for(const l of layers){
   if(l.hidden)continue;

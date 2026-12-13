@@ -1866,10 +1866,11 @@ var TimeLapse = (() => {
   // src/overflow.js
   var require_overflow = __commonJS({
     "src/overflow.js"(exports, module) {
-      function artboardCrop(artboard, layers, image) {
+      function artboardCrop(artboard, layers, image, expected = null) {
         const x0 = artboard.x, y0 = artboard.y;
         const own = { width: Math.ceil(x0 + artboard.width) - Math.floor(x0), height: Math.ceil(y0 + artboard.height) - Math.floor(y0) };
         if (image.width === own.width && image.height === own.height) return { crop: null };
+        if (expected && image.width === expected.width && image.height === expected.height) return { crop: null };
         let minX = x0, minY = y0, maxX = x0 + artboard.width, maxY = y0 + artboard.height;
         for (const l of layers) {
           if (l.hidden) continue;
@@ -1894,6 +1895,7 @@ var TimeLapse = (() => {
     "src/sketch-adapter.js"(exports, module) {
       var sketch = __require("sketch");
       var { artboardCrop, overflowMessage } = require_overflow();
+      var { imageSize } = require_session();
       function resolveTarget(documentId, layerId) {
         const doc = sketch.getDocuments().find((d) => d.id === documentId);
         const layer = doc && doc.getLayerWithID(layerId);
@@ -1903,8 +1905,8 @@ var TimeLapse = (() => {
       function captureOptions(format) {
         return format === "jpg" ? { formats: "jpg", compression: 0.9, scales: "1", output: false, trimmed: false } : { formats: "png", scales: "1", output: false, trimmed: false, saveForWeb: true };
       }
-      function capture(target, format = "png", folder = null) {
-        if (!folder) return sketch.export(target.layer, captureOptions(format));
+      function capture(target, format, folder, expected = null) {
+        if (!folder) throw Error("No recording folder to capture into.");
         const files = NSFileManager.defaultManager(), scratch = folder + "/.capture";
         files.removeItemAtPath_error(scratch, null);
         sketch.export(target.layer, { ...captureOptions(format), output: scratch, overwriting: true });
@@ -1922,27 +1924,44 @@ var TimeLapse = (() => {
           throw Error("Sketch didn\u2019t export the frame.");
         }
         try {
-          fitToArtboard(target, file, format);
+          fitToArtboard(target, file, format, expected);
         } catch (e) {
           files.removeItemAtPath_error(scratch, null);
           throw e;
         }
         return nativeFrame(file, scratch);
       }
-      function fitToArtboard(target, file, format) {
+      function fitToArtboard(target, file, format, expected) {
         const layer = target.layer, frame = layer.frame;
+        const image = exportedSize(file, format);
         const layers = (layer.layers || []).map((l) => ({ x: l.frame.x, y: l.frame.y, width: l.frame.width, height: l.frame.height, hidden: !!l.hidden }));
-        if (!layers.some((l) => !l.hidden && (l.x < 0 || l.y < 0 || l.x + l.width > frame.width || l.y + l.height > frame.height))) return;
-        const rep = NSBitmapImageRep.imageRepWithData(NSData.dataWithContentsOfFile(file));
-        if (!rep) throw Error("Sketch didn\u2019t export the frame.");
-        const image = { width: Number(rep.pixelsWide()), height: Number(rep.pixelsHigh()) };
-        const fit = artboardCrop({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }, layers, image);
+        const fit = artboardCrop({ x: frame.x, y: frame.y, width: frame.width, height: frame.height }, layers, image, expected);
+        if (!fit.crop && !fit.unknown) return;
         if (fit.unknown) {
           const e = Error(overflowMessage(layer.name || "the artboard", image, { width: Math.round(frame.width), height: Math.round(frame.height) }));
           e.overflow = true;
           throw e;
         }
-        if (fit.crop) cropImage(rep, fit.crop, file, format);
+        const rep = NSBitmapImageRep.imageRepWithData(NSData.dataWithContentsOfFile(file));
+        if (!rep) throw Error("Sketch didn\u2019t export the frame.");
+        cropImage(rep, fit.crop, file, format);
+      }
+      function exportedSize(file, format) {
+        const handle = NSFileHandle.fileHandleForReadingAtPath(file);
+        if (!handle) throw Error("Sketch didn\u2019t export the frame.");
+        let header;
+        try {
+          header = Buffer.from(handle.readDataOfLength(65536));
+        } finally {
+          handle.closeFile();
+        }
+        try {
+          return imageSize(header, format);
+        } catch (_) {
+          const data = NSData.dataWithContentsOfFile(file);
+          if (!data) throw Error("Sketch didn\u2019t export the frame.");
+          return imageSize(Buffer.from(data), format);
+        }
       }
       function cropImage(rep, crop, file, format) {
         const blank = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(null, crop.width, crop.height, 8, 4, true, false, "NSCalibratedRGBColorSpace", 0, 0);
@@ -4460,7 +4479,10 @@ var TimeLapse = (() => {
             return open;
           };
           fiber = asyncAPI.createFiber();
-          recorder = createRecorder({ session, ...adapter, isIdle: idle, capture: (target) => adapter.capture(target, frameFormat(session.manifest), session.folder), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
+          recorder = createRecorder({ session, ...adapter, isIdle: idle, capture: (target) => {
+            const m = session.manifest;
+            return adapter.capture(target, frameFormat(m), session.folder, m.pixelWidth ? { width: m.pixelWidth, height: m.pixelHeight } : null);
+          }, lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
           let timer, busyTick = false, cleaned = false, controls, published = "";
           fiber.onCleanup(cleanup2);
           async function run() {
