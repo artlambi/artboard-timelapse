@@ -3840,7 +3840,7 @@ var TimeLapse = (() => {
             }
             menu.addItem(item);
           }
-          menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -6), lightGroup.view);
+          menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -1.5), lightGroup.view);
         });
         function colour() {
           const paused = status.state === "paused";

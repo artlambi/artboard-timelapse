@@ -957,7 +957,9 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(entry.action){const action=entry.action;item.setCOSJSTargetFunction(()=>run(action));}
    menu.addItem(item);
   }
-  menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-6),lightGroup.view);
+  // Like Sketch's own toolbar menus (the + menu): the menu's top tucks 3.5 pt up over the group's
+  // bottom edge. Measured from screenshots; at -6 it sat 1 pt below instead.
+  menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-1.5),lightGroup.view);
  });
  function colour(){
   const paused=status.state==='paused';
