@@ -4,7 +4,7 @@ const path = require('path');
 function id() { return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10); }
 function persist(session, manifest) {
  const temporary=path.join(session.folder,'session-'+id()+'.tmp');
- session.io.writeFileSync(temporary,JSON.stringify(manifest,null,2),'utf8');
+ session.io.writeFileSync(temporary,JSON.stringify(manifest),'utf8');
  try { session.io.renameSync(temporary,path.join(session.folder,'session.json')); }
  catch(error) { try{session.io.unlinkSync(temporary);}catch(_){} throw error; }
  session.manifest=manifest;
@@ -66,8 +66,11 @@ function pngInfo(bytes) {
 // pixels. Dimensions come from the start-of-frame marker.
 function invalidJpeg(){return Error('Captured image is not a valid JPEG.');}
 function jpegInfo(bytes) {
+ if(!bytes||bytes.length<4||bytes[bytes.length-2]!==0xFF||bytes[bytes.length-1]!==0xD9) throw invalidJpeg();
+ return {...jpegDimensions(bytes),bytes};
+}
+function jpegDimensions(bytes) {
  if(!bytes||bytes.length<4||bytes[0]!==0xFF||bytes[1]!==0xD8) throw invalidJpeg();
- if(bytes[bytes.length-2]!==0xFF||bytes[bytes.length-1]!==0xD9) throw invalidJpeg();
  let offset=2;
  while(offset+9<bytes.length){
   if(bytes[offset]!==0xFF) throw invalidJpeg();
@@ -78,7 +81,7 @@ function jpegInfo(bytes) {
   if(marker>=0xC0&&marker<=0xCF&&marker!==0xC4&&marker!==0xC8&&marker!==0xCC){
    const height=(bytes[offset+5]<<8)|bytes[offset+6],width=(bytes[offset+7]<<8)|bytes[offset+8];
    if(!width||!height) throw invalidJpeg();
-   return {width,height,bytes};
+   return {width,height};
   }
   if(length<2) throw invalidJpeg();
   offset+=2+length;
@@ -86,6 +89,23 @@ function jpegInfo(bytes) {
  throw invalidJpeg();
 }
 function imageInfo(bytes,format){return format==='jpg'?jpegInfo(bytes):pngInfo(bytes);}
+function completeImage(tail,format){
+ if(!tail||tail.length<12) return false;
+ const n=tail.length;
+ if(format==='jpg') return tail[n-2]===0xFF&&tail[n-1]===0xD9;
+ return String.fromCharCode(tail[n-8],tail[n-7],tail[n-6],tail[n-5])==='IEND';
+}
+// Pixel size from the start of a file: PNG's IHDR, or JPEG's start-of-frame marker.
+function imageSize(bytes,format){
+ if(format!=='jpg'){
+  if(!bytes||bytes.length<24)throw invalid();
+  for(let i=0;i<SIGNATURE.length;i++)if(bytes[i]!==SIGNATURE[i])throw invalid();
+  if(String.fromCharCode(bytes[12],bytes[13],bytes[14],bytes[15])!=='IHDR')throw invalid();
+  const u32=at=>bytes[at]*16777216+(bytes[at+1]<<16)+(bytes[at+2]<<8)+bytes[at+3];
+  return {width:u32(16),height:u32(20)};
+ }
+ return jpegDimensions(bytes);
+}
 function sameImage(a,b){
  if(!a||!b||a.width!==b.width||a.height!==b.height) return false;
  if(a.chunks&&b.chunks) return samePixels(a,b);
@@ -102,7 +122,36 @@ function samePixels(a,b) {
  }
  return true;
 }
+// A frame Sketch already wrote to disk (see sketch-adapter): its bytes stay native. It is compared
+// with the last frame natively and moved into place; only its first bytes are read, for the size.
+function appendNativeFrame(session,frame,timestamp) {
+ const m=session.manifest,format=frameFormat(m);
+ try{
+  // A complete file only: a JPEG ends with its end-of-image marker, a PNG with its IEND chunk.
+  if(!completeImage(frame.tail(),format)) throw format==='jpg'?invalidJpeg():invalid();
+  // The size is usually in the first 64 KB; a JPEG with large metadata first is read in full.
+  let picture;try{picture=imageSize(frame.header(),format);}catch(_){picture=imageSize(frame.bytes(),format);}
+  if(m.pixelWidth && (picture.width!==m.pixelWidth||picture.height!==m.pixelHeight)) throw Error('Image dimensions changed. Restore the original artboard size.');
+  const last=m.frames.length?path.join(session.folder,m.frames[m.frames.length-1].file):null;
+  if(last&&frame.sameAs(last)) return {retained:false,count:m.frames.length};
+  // PNGs that differ only in metadata or trailing bytes show the same pixels: compare their image
+  // chunks, as the Buffer path does (pngInfo also checks the whole file's structure).
+  if(format==='png'){
+   const current=pngInfo(frame.bytes());
+   let previous=null;if(last){try{previous=pngInfo(session.io.readFileSync(last));}catch(_){previous=null;}}
+   if(previous&&samePixels(previous,current)) return {retained:false,count:m.frames.length};
+  }
+  let n=m.frames.length+1, file;
+  do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
+  frame.moveTo(path.join(session.folder,file));
+  const next={...m,pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
+  persist(session,next);
+  session.previous=null;
+  return {retained:true,count:next.frames.length};
+ }finally{frame.discard();}
+}
 function appendFrame(session,bytes,timestamp) {
+ if(bytes&&bytes.native) return appendNativeFrame(session,bytes,timestamp);
  const m=session.manifest,format=frameFormat(m),picture=imageInfo(bytes,format);
  if(m.pixelWidth && (picture.width!==m.pixelWidth||picture.height!==m.pixelHeight)) throw Error('Image dimensions changed. Restore the original artboard size.');
  if(!session.previous && m.frames.length) {
@@ -142,4 +191,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={createSession,appendFrame,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

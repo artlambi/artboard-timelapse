@@ -26,4 +26,13 @@ function findEditedTarget(doc,changes){
  else if(ids.length>1){try{layer=affected[selectedTarget(doc).layerId];}catch(_){}}
  return layer?{documentId:doc.id,layerId:layer.id,name:layer.name,width:layer.frame.width,height:layer.frame.height}:null;
 }
-module.exports={findEditedTarget,hasArtworkChange,artworkChange};
+// Whether every artwork change is inside the given artboard. One layer lookup instead of wrapping
+// the page's layers: edits to the artboard being recorded (most of them) stop here.
+function onlyTouches(doc,changes,layerId){
+ let layer;try{layer=doc&&doc.getLayerWithID(layerId);}catch(_){layer=null;}
+ if(!layer||!layer.parent)return false;
+ let page=-1;try{page=doc.pages.findIndex(p=>p.id===layer.parent.id);}catch(_){return false;}
+ const index=layer.index;
+ return changes.every(change=>{const hit=artworkChange(change.path);return !hit||hit.page===page&&hit.index===index;});
+}
+module.exports={findEditedTarget,hasArtworkChange,artworkChange,onlyTouches};

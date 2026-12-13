@@ -508,8 +508,7 @@ var TimeLapse = (() => {
       var lastError;
       module.exports = createCheckedIO(fs, (file, data, encoding, exclusive) => {
         const error = MOPointer.alloc().init();
-        const bytes = Buffer2.from(data, encoding).toNSData();
-        const written = bytes.writeToFile_options_error(file, exclusive ? 2 : 1, error);
+        const written = typeof data === "string" && !exclusive && (!encoding || /^utf-?8$/i.test(encoding)) ? NSString.stringWithString(data).writeToFile_atomically_encoding_error(file, false, 4, error) : Buffer2.from(data, encoding).toNSData().writeToFile_options_error(file, exclusive ? 2 : 1, error);
         lastError = error.value() ? String(error.value().localizedDescription()) : null;
         return Boolean(written);
       }, () => lastError);
@@ -1244,7 +1243,27 @@ var TimeLapse = (() => {
         }
         return layer ? { documentId: doc.id, layerId: layer.id, name: layer.name, width: layer.frame.width, height: layer.frame.height } : null;
       }
-      module.exports = { findEditedTarget, hasArtworkChange, artworkChange };
+      function onlyTouches(doc, changes, layerId) {
+        let layer;
+        try {
+          layer = doc && doc.getLayerWithID(layerId);
+        } catch (_) {
+          layer = null;
+        }
+        if (!layer || !layer.parent) return false;
+        let page = -1;
+        try {
+          page = doc.pages.findIndex((p) => p.id === layer.parent.id);
+        } catch (_) {
+          return false;
+        }
+        const index = layer.index;
+        return changes.every((change) => {
+          const hit = artworkChange(change.path);
+          return !hit || hit.page === page && hit.index === index;
+        });
+      }
+      module.exports = { findEditedTarget, hasArtworkChange, artworkChange, onlyTouches };
     }
   });
 
@@ -1258,7 +1277,7 @@ var TimeLapse = (() => {
       }
       function persist(session, manifest) {
         const temporary = path.join(session.folder, "session-" + id() + ".tmp");
-        session.io.writeFileSync(temporary, JSON.stringify(manifest, null, 2), "utf8");
+        session.io.writeFileSync(temporary, JSON.stringify(manifest), "utf8");
         try {
           session.io.renameSync(temporary, path.join(session.folder, "session.json"));
         } catch (error) {
@@ -1337,8 +1356,11 @@ var TimeLapse = (() => {
         return Error("Captured image is not a valid JPEG.");
       }
       function jpegInfo(bytes) {
+        if (!bytes || bytes.length < 4 || bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) throw invalidJpeg();
+        return { ...jpegDimensions(bytes), bytes };
+      }
+      function jpegDimensions(bytes) {
         if (!bytes || bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216) throw invalidJpeg();
-        if (bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) throw invalidJpeg();
         let offset = 2;
         while (offset + 9 < bytes.length) {
           if (bytes[offset] !== 255) throw invalidJpeg();
@@ -1355,7 +1377,7 @@ var TimeLapse = (() => {
           if (marker >= 192 && marker <= 207 && marker !== 196 && marker !== 200 && marker !== 204) {
             const height = bytes[offset + 5] << 8 | bytes[offset + 6], width = bytes[offset + 7] << 8 | bytes[offset + 8];
             if (!width || !height) throw invalidJpeg();
-            return { width, height, bytes };
+            return { width, height };
           }
           if (length < 2) throw invalidJpeg();
           offset += 2 + length;
@@ -1364,6 +1386,22 @@ var TimeLapse = (() => {
       }
       function imageInfo(bytes, format) {
         return format === "jpg" ? jpegInfo(bytes) : pngInfo(bytes);
+      }
+      function completeImage(tail, format) {
+        if (!tail || tail.length < 12) return false;
+        const n = tail.length;
+        if (format === "jpg") return tail[n - 2] === 255 && tail[n - 1] === 217;
+        return String.fromCharCode(tail[n - 8], tail[n - 7], tail[n - 6], tail[n - 5]) === "IEND";
+      }
+      function imageSize(bytes, format) {
+        if (format !== "jpg") {
+          if (!bytes || bytes.length < 24) throw invalid();
+          for (let i = 0; i < SIGNATURE.length; i++) if (bytes[i] !== SIGNATURE[i]) throw invalid();
+          if (String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]) !== "IHDR") throw invalid();
+          const u32 = (at) => bytes[at] * 16777216 + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+          return { width: u32(16), height: u32(20) };
+        }
+        return jpegDimensions(bytes);
       }
       function sameImage(a, b) {
         if (!a || !b || a.width !== b.width || a.height !== b.height) return false;
@@ -1381,7 +1419,46 @@ var TimeLapse = (() => {
         }
         return true;
       }
+      function appendNativeFrame(session, frame, timestamp) {
+        const m = session.manifest, format = frameFormat(m);
+        try {
+          if (!completeImage(frame.tail(), format)) throw format === "jpg" ? invalidJpeg() : invalid();
+          let picture;
+          try {
+            picture = imageSize(frame.header(), format);
+          } catch (_) {
+            picture = imageSize(frame.bytes(), format);
+          }
+          if (m.pixelWidth && (picture.width !== m.pixelWidth || picture.height !== m.pixelHeight)) throw Error("Image dimensions changed. Restore the original artboard size.");
+          const last = m.frames.length ? path.join(session.folder, m.frames[m.frames.length - 1].file) : null;
+          if (last && frame.sameAs(last)) return { retained: false, count: m.frames.length };
+          if (format === "png") {
+            const current = pngInfo(frame.bytes());
+            let previous = null;
+            if (last) {
+              try {
+                previous = pngInfo(session.io.readFileSync(last));
+              } catch (_) {
+                previous = null;
+              }
+            }
+            if (previous && samePixels(previous, current)) return { retained: false, count: m.frames.length };
+          }
+          let n = m.frames.length + 1, file;
+          do {
+            file = "frame-" + String(n++).padStart(6, "0") + "." + format;
+          } while (session.io.existsSync(path.join(session.folder, file)));
+          frame.moveTo(path.join(session.folder, file));
+          const next = { ...m, pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+          persist(session, next);
+          session.previous = null;
+          return { retained: true, count: next.frames.length };
+        } finally {
+          frame.discard();
+        }
+      }
       function appendFrame(session, bytes, timestamp) {
+        if (bytes && bytes.native) return appendNativeFrame(session, bytes, timestamp);
         const m = session.manifest, format = frameFormat(m), picture = imageInfo(bytes, format);
         if (m.pixelWidth && (picture.width !== m.pixelWidth || picture.height !== m.pixelHeight)) throw Error("Image dimensions changed. Restore the original artboard size.");
         if (!session.previous && m.frames.length) {
@@ -1428,7 +1505,7 @@ var TimeLapse = (() => {
         }
         return { folder, manifest: m, io: fs };
       }
-      module.exports = { createSession, appendFrame, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
+      module.exports = { createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -1590,8 +1667,9 @@ var TimeLapse = (() => {
       var INTERVAL_MS = 5e3;
       var SETTLE_MS = 2e3;
       var MAX_WAIT_MS = 2e4;
+      var MAX_IDLE_WAIT_MS = 45e3;
       function createRecorder({ session, capture, resolveTarget, clock = Date.now, notify = () => {
-      }, documentIsOpen = () => true, lastChangeAt = null }) {
+      }, documentIsOpen = () => true, lastChangeAt = null, isIdle = () => true }) {
         let state = session.manifest.finishedAt || session.manifest.state === "stopped" ? "stopped" : "paused", error = null, pending = null, finishing = false, nextAt = 0, disposed = false;
         let sampledAt = -Infinity, waitingSince = null;
         function due(now) {
@@ -1602,7 +1680,7 @@ var TimeLapse = (() => {
             return false;
           }
           if (waitingSince === null) waitingSince = now;
-          return now >= nextAt && (now - changed >= SETTLE_MS || now - waitingSince >= MAX_WAIT_MS);
+          return now >= nextAt && (now - changed >= SETTLE_MS || now - waitingSince >= MAX_WAIT_MS) && (isIdle() || now - waitingSince >= MAX_IDLE_WAIT_MS);
         }
         function transition(next, message, extra = {}) {
           state = next;
@@ -1723,7 +1801,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { createRecorder };
+      module.exports = { createRecorder, INTERVAL_MS, SETTLE_MS, MAX_WAIT_MS, MAX_IDLE_WAIT_MS };
     }
   });
 
@@ -1740,8 +1818,70 @@ var TimeLapse = (() => {
       function captureOptions(format) {
         return format === "jpg" ? { formats: "jpg", compression: 0.9, scales: "1", output: false, trimmed: false } : { formats: "png", scales: "1", output: false, trimmed: false, saveForWeb: true };
       }
-      function capture(target, format = "png") {
-        return sketch.export(target.layer, captureOptions(format));
+      function capture(target, format = "png", folder = null) {
+        if (!folder) return sketch.export(target.layer, captureOptions(format));
+        const files = NSFileManager.defaultManager(), scratch = folder + "/.capture";
+        files.removeItemAtPath_error(scratch, null);
+        sketch.export(target.layer, { ...captureOptions(format), output: scratch, overwriting: true });
+        const found = files.subpathsAtPath(scratch);
+        let file = null;
+        for (let i = 0; found && i < found.count(); i++) {
+          const sub = String(found.objectAtIndex(i));
+          if (sub.toLowerCase().endsWith("." + format)) {
+            file = scratch + "/" + sub;
+            break;
+          }
+        }
+        if (!file) {
+          files.removeItemAtPath_error(scratch, null);
+          throw Error("Sketch didn\u2019t export the frame.");
+        }
+        return nativeFrame(file, scratch);
+      }
+      function nativeFrame(file, scratch) {
+        const files = NSFileManager.defaultManager();
+        const open = () => {
+          const handle = NSFileHandle.fileHandleForReadingAtPath(file);
+          if (!handle) throw Error("Sketch didn\u2019t export the frame.");
+          return handle;
+        };
+        return {
+          native: true,
+          header() {
+            const handle = open();
+            try {
+              return Buffer.from(handle.readDataOfLength(65536));
+            } finally {
+              handle.closeFile();
+            }
+          },
+          tail() {
+            const handle = open();
+            try {
+              const end = Number(handle.seekToEndOfFile());
+              handle.seekToFileOffset(Math.max(0, end - 16));
+              return Buffer.from(handle.readDataToEndOfFile());
+            } finally {
+              handle.closeFile();
+            }
+          },
+          bytes() {
+            const data = NSData.dataWithContentsOfFile(file);
+            if (!data) throw Error("Sketch didn\u2019t export the frame.");
+            return Buffer.from(data);
+          },
+          sameAs(other) {
+            const a = NSData.dataWithContentsOfFile(other), b = NSData.dataWithContentsOfFile(file);
+            return !!(a && b && a.isEqualToData(b));
+          },
+          moveTo(destination) {
+            const error = MOPointer.alloc().init();
+            if (!files.moveItemAtPath_toPath_error(file, destination, error)) throw Error("Unable to save " + destination + ": " + (error.value() ? String(error.value().localizedDescription()) : "move failed"));
+          },
+          discard() {
+            files.removeItemAtPath_error(scratch, null);
+          }
+        };
       }
       function documentIsOpen(documentId) {
         return sketch.getDocuments().some((d) => d.id === documentId);
@@ -2907,7 +3047,34 @@ var TimeLapse = (() => {
         const screen = own.convertRectToScreen(view.convertRect_toView(view.bounds(), null));
         return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen), null);
       }
-      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish }) {
+      function activityMonitor({ clock = Date.now } = {}) {
+        let last = null, activeAt = clock();
+        const appActive = () => {
+          try {
+            return !!NSApp.isActive();
+          } catch (_) {
+            return true;
+          }
+        };
+        return {
+          sample() {
+            try {
+              if (!appActive()) {
+                last = null;
+                return;
+              }
+              const p = NSEvent.mouseLocation(), key = Math.round(Number(p.x)) + "," + Math.round(Number(p.y));
+              if (Number(NSEvent.pressedMouseButtons()) > 0 || last !== null && key !== last) activeAt = clock();
+              last = key;
+            } catch (_) {
+            }
+          },
+          idleFor(ms) {
+            return !appActive() || clock() - activeAt >= ms;
+          }
+        };
+      }
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish, isIdle = () => true }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
         holder.setAutoresizingMask(1 | 4 | 8);
@@ -3223,7 +3390,7 @@ var TimeLapse = (() => {
               colour();
             }
             const now = clock(), size = window.contentView().frame().size, contentWidth = Number(size.width), contentHeight = Number(size.height);
-            if (contentWidth !== width || now - scannedAt >= RESCAN_MS) {
+            if (contentWidth !== width || scannedAt === -Infinity || now - scannedAt >= RESCAN_MS && isIdle()) {
               const current = holder.isHidden() ? null : { x: Number(holder.frame().origin.x), w: Number(holder.frame().size.width) };
               items = toolbarItems(window, current);
               scannedAt = now;
@@ -3250,7 +3417,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
@@ -3264,7 +3431,7 @@ var TimeLapse = (() => {
       var fs = require_sketch_io();
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
-      var { findEditedTarget, hasArtworkChange } = require_follow();
+      var { findEditedTarget, hasArtworkChange, onlyTouches } = require_follow();
       var { createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
       var path = __require("path");
       var { stamp, recordingTitle } = require_naming();
@@ -3277,6 +3444,7 @@ var TimeLapse = (() => {
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
       var CHANGED = "lastArtworkChangeV2";
+      var IDLE_MS = 1e3;
       function report(error) {
         sketch.UI.alert("Artboard Time-lapse", String(error.message || error));
       }
@@ -3489,14 +3657,25 @@ var TimeLapse = (() => {
             const changes = settings.sessionVariable(CHANGED) || {};
             return changes[session.manifest.documentId] || 0;
           };
+          const activity = ui.activityMonitor(), idle = () => activity.idleFor(IDLE_MS);
+          let openAt = -Infinity, open = true;
+          const stillOpen = (id2) => {
+            const now = Date.now();
+            if (now - openAt >= 1e3) {
+              open = adapter.documentIsOpen(id2);
+              openAt = now;
+            }
+            return open;
+          };
           fiber = asyncAPI.createFiber();
-          recorder = createRecorder({ session, ...adapter, capture: (target) => adapter.capture(target, frameFormat(session.manifest)), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
+          recorder = createRecorder({ session, ...adapter, isIdle: idle, capture: (target) => adapter.capture(target, frameFormat(session.manifest), session.folder), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
           let timer, busyTick = false, cleaned = false, controls, published = "";
           fiber.onCleanup(cleanup2);
           async function run() {
             if (busyTick || cleaned) return;
             busyTick = true;
             try {
+              activity.sample();
               if (session.manifest.documentId !== doc.id) {
                 bindDocument(session, doc.id, documentKey(doc));
                 rememberSession(settings, session, doc.path);
@@ -3525,7 +3704,7 @@ var TimeLapse = (() => {
                   return;
                 }
               }
-              if (!adapter.documentIsOpen(doc.id)) {
+              if (!stillOpen(doc.id)) {
                 await recorder.suspend();
                 cleanup2();
                 fiber.cleanup();
@@ -3559,7 +3738,7 @@ var TimeLapse = (() => {
                 report(e);
               }
             };
-            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onShowFolder: () => reveal(recordingFolder(session)) });
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onShowFolder: () => reveal(recordingFolder(session)), isIdle: idle });
             publish2();
             sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
             timer = timers.setInterval(run, 250);
@@ -3678,7 +3857,10 @@ var TimeLapse = (() => {
         } catch (_) {
         }
         const action = entryAction({ event, hasTarget: !!target, mode: mode(), record, manifest: session && session.manifest });
-        if (action === "none") return;
+        if (action === "none") {
+          if (record && record.dismissed && !record.folder) settings.setSessionVariable(seenKey(doc), true);
+          return;
+        }
         settings.setSessionVariable(seenKey(doc), true);
         if (action === "recover" && missingFolder(record)) {
           try {
@@ -3726,13 +3908,18 @@ var TimeLapse = (() => {
           const doc = sketch.getSelectedDocument();
           if (!doc) return;
           const changes = Array.from(context.actionContext || []).map((change) => ({ path: String(change.fullPath()), type: Number(change.type()) }));
-          const target = findEditedTarget(doc, changes), active = recordingIn(doc);
+          if (!hasArtworkChange(changes)) return;
+          const active = recordingIn(doc);
           if (active) {
             if (!["recording", "paused"].includes(active.state)) return;
-            if (hasArtworkChange(changes)) settings.setSessionVariable(CHANGED, { ...settings.sessionVariable(CHANGED) || {}, [doc.id]: Date.now() });
-            if (target && target.width === active.width && target.height === active.height) enqueue(settings, active.token, "follow", target);
+            settings.setSessionVariable(CHANGED, { ...settings.sessionVariable(CHANGED) || {}, [doc.id]: Date.now() });
+            if (onlyTouches(doc, changes, active.layerId)) return;
+            const target2 = findEditedTarget(doc, changes);
+            if (target2 && target2.width === active.width && target2.height === active.height) enqueue(settings, active.token, "follow", target2);
             return;
           }
+          if (mode() === "manual" || settings.sessionVariable(seenKey(doc))) return;
+          const target = findEditedTarget(doc, changes);
           if (target) considerDocument(doc, "edit", target);
         } catch (e) {
           console.error("Time-lapse edit handler: " + String(e.message || e));

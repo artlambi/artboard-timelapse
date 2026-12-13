@@ -106,3 +106,14 @@ test('an ended recording ignores leftover requests, and a recording from an earl
  assert.throws(()=>claim(settings,'new','doc-b'),/already recording/);
  enqueue(settings,'old','finish');assert.deepEqual(values.requests,[{token:'old',action:'finish'}],'the old build reads its own queue');
 });
+test('a due capture waits while the person is using Sketch, up to forty-five seconds',async t=>{
+ let now=0,changedAt=0,calls=0,idle=true,color=[255,0,0,255];const session=createSession(root(t),target);
+ const recorder=createRecorder({session,capture:()=>{calls++;return png(color);},resolveTarget:()=>target,clock:()=>now,lastChangeAt:()=>changedAt,isIdle:()=>idle});
+ await recorder.start();assert.equal(calls,1);
+ now=6000;changedAt=6000;color=[0,255,0,255];idle=false;await recorder.tick();
+ now=9000;await recorder.tick();assert.equal(calls,1,'settled, but the pointer is moving');
+ idle=true;now=9250;await recorder.tick();assert.equal(calls,2,'captured once the person is idle');
+ now=20000;changedAt=20000;color=[0,0,255,255];idle=false;await recorder.tick();
+ now=64999;await recorder.tick();assert.equal(calls,2);
+ now=65000;await recorder.tick();assert.equal(calls,3,'never held back longer than forty-five seconds');
+});
