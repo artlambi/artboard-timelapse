@@ -174,12 +174,50 @@ function settingsWindow(options){
 }
 // Review window, before a video is made (Finish and Export Time-lapse Video). A header with the
 // recording's name and span; the snapshot at the playhead, with its position in a pill and a badge
-// when it's cut; a filmstrip scrubber (thumbnails, trimmed parts darkened, left-out snapshots red,
-// an accent frame round the kept range, a playhead); step, Start Here, End Here and Leave Out;
-// then what the video will be, Reset, Cancel and Create Video. ← → step, ⌫ leaves out or puts back,
-// Return makes the video, Esc cancels. Returns the edit (review.js) or null.
-const REVIEW={width:780,margin:20,top:18,header:54,gap:12,strip:48,overhang:5,row:28,divider:16,minImage:220,maxImage:500,
+// when it's cut; a filmstrip with a yellow trim frame (drag its handles to set the start and end,
+// like QuickTime's trim bar), trimmed parts washed out, left-out snapshots red, and a playhead; step
+// and Leave Out; then what the video will be, Reset, Cancel and Create Video. Click or drag on the
+// strip to scrub, ← → step, I and O set the start and end, ⌫ leaves out or puts back, Return makes
+// the video, Esc cancels. Returns the edit (review.js) or null.
+const REVIEW={width:780,margin:20,top:18,header:54,gap:12,strip:48,overhang:5,handle:14,grab:6,row:28,divider:16,minImage:220,maxImage:500,
  button:{w:112,h:28},step:{w:34,h:28},between:8,footer:{w:96,create:120}};
+// Filmstrip geometry, in the trim view's coordinates: snapshots start at `pad` (a handle's width)
+// and are `unit` wide. What a press at x grabs: the start or end handle (with `grab` points of slack
+// inside the frame; the nearer one when they overlap), or the strip itself to scrub.
+function stripHit(x,{start,end,unit,pad,grab}){
+ const left=pad+start*unit,right=pad+(end+1)*unit;
+ const onStart=x>=left-pad&&x<=left+grab,onEnd=x>=right-grab&&x<=right+pad;
+ if(onStart&&onEnd)return Math.abs(x-(left-pad/2))<=Math.abs(x-(right+pad/2))?'start':'end';
+ return onStart?'start':onEnd?'end':'scrub';
+}
+const clampTo=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+// The snapshot under x, and the gap between snapshots nearest x (0 to n) for a dragged handle.
+function stripIndex(x,{unit,pad,n}){return clampTo(Math.floor((x-pad)/unit),0,n-1);}
+function stripBoundary(x,{unit,pad,n}){return clampTo(Math.round((x-pad)/unit),0,n);}
+// A dragged handle stops at the other one: the start can't pass the end, nor the end the start.
+function dragTrim(edit,which,x,geometry){
+ const n=geometry.n,b=stripBoundary(x,geometry),end=edit.end===null?n-1:edit.end;
+ if(which==='start'){const start=clampTo(b,0,end);return {edit:{...edit,start},at:start};}
+ const last=clampTo(b-1,edit.start,n-1);return {edit:{...edit,end:last===n-1?null:last},at:last};
+}
+// Fine trimming: after a press-and-hold on a handle (or with Option held), each snapshot takes at
+// least FINE points of pointer travel. From the point fine mode starts (anchorX, where the handle's
+// edge was: anchorEdge), travel is scaled by unit/fine, so the handle doesn't jump.
+const FINE={points:10,hold:0.45};
+function fineX(x,{anchorX,anchorEdge,unit,fine=FINE.points}){return anchorEdge+(x-anchorX)*Math.min(1,unit/fine);}
+// The trim view: AppKit sends its mouse events to an Objective-C view, so register one small class
+// per plugin load and pass the events to whichever review window is open (only one at a time).
+let trimClass=null,trimMouse=null;
+function trimViewClass(){
+ if(trimClass)return trimClass;
+ const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLTrimStrip'+Date.now()+Math.floor(Math.random()*1e6),NSView);
+ const call=(name,arg)=>{try{if(trimMouse&&trimMouse[name])trimMouse[name](arg);}catch(_){}};
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseDown:'),function(e){call('down',e);});
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseDragged:'),function(e){call('drag',e);});
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('mouseUp:'),function(e){call('up',e);});
+ d.addInstanceMethodWithSelector_function(NSSelectorFromString('resetCursorRects'),function(){call('cursors');});
+ trimClass=d.registerClass();return trimClass;
+}
 function reviewLayout(screenHeight){
  const R=REVIEW,rest=R.top+R.header+R.gap+R.overhang*2+R.strip+R.gap+R.row+R.divider*2+R.row+R.margin;
  const image=Math.max(R.minImage,Math.min(R.maxImage,Math.floor(Number(screenHeight)-rest-80)));
@@ -218,7 +256,7 @@ function buildReview({name,folder,frames,edit:initial}){
  const cg=c=>c.CGColor();
  // Header.
  put(text(name||'Recording',{size:15,weight:0.4}),M,R.top,innerW,20);
- put(text(reviewSpan(frames)+' · Leave out what you don’t want; your snapshots stay in the folder.',{size:12,secondary:true}),M,R.top+22,innerW,16);
+ put(text(reviewSpan(frames)+' · Drag the yellow handles to trim, or leave out single snapshots. Your snapshots stay in the folder.',{size:12,secondary:true}),M,R.top+22,innerW,16);
  // The snapshot on a soft backdrop, with a position pill (bottom) and a cut badge (top left).
  const stage=NSView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));stage.setWantsLayer(true);
  try{stage.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));stage.layer().setCornerRadius(10);stage.layer().setMasksToBounds(true);}catch(_){}
@@ -229,11 +267,12 @@ function buildReview({name,folder,frames,edit:initial}){
  const where=pill(NSColor.blackColor().colorWithAlphaComponent(0.6)),badge=pill(NSColor.systemRedColor());
  stage.addSubview(where.v);stage.addSubview(badge.v);
  const fit=(p,value,x,top,centre=false)=>{p.t.setStringValue(value);const w=Math.ceil(Number(p.t.fittingSize().width))+20;p.v.setFrame(NSMakeRect(centre?Math.round((innerW-w)/2):x,L.image-top-22,w,22));p.t.setFrame(NSMakeRect(10,3,w-20,15));};
- // Filmstrip scrubber: thumbnails, overlays for cuts, the kept-range frame and the playhead.
- const stripX=M,stripW=innerW,unit=stripW/Math.max(n,1);
+ // Filmstrip: thumbnails inset by a handle's width each side, so the handles fit at the very ends.
+ const P=R.handle,trimX=M,trimW=innerW,stripW=innerW-P*2,unit=stripW/Math.max(n,1),TH=R.strip+R.overhang*2;
+ const geometry={unit,pad:P,n,grab:R.grab};
  const strip=NSView.alloc().initWithFrame(NSMakeRect(0,0,stripW,R.strip));strip.setWantsLayer(true);
- try{strip.layer().setCornerRadius(6);strip.layer().setMasksToBounds(true);strip.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));}catch(_){}
- put(strip,stripX,L.stripTop,stripW,R.strip);
+ try{strip.layer().setMasksToBounds(true);strip.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));}catch(_){}
+ put(strip,trimX+P,L.stripTop,stripW,R.strip);
  let aspect=1;try{const first=loadImage(folder+'/'+frames[0].file);if(first)aspect=Number(first.size().width)/Number(first.size().height)||1;}catch(_){}
  const tileW=Math.max(24,Math.round(R.strip*aspect)),tiles=Math.ceil(stripW/tileW),thumbs={};
  for(let k=0;k<tiles;k++){
@@ -244,40 +283,73 @@ function buildReview({name,folder,frames,edit:initial}){
   strip.layer().addSublayer(tile);
  }
  const cuts=CALayer.layer();cuts.setFrame(NSMakeRect(0,0,stripW,R.strip));strip.layer().addSublayer(cuts);
- const over=NSView.alloc().initWithFrame(NSMakeRect(0,0,stripW,R.strip+R.overhang*2));over.setWantsLayer(true);
- put(over,stripX,L.stripTop-R.overhang,stripW,R.strip+R.overhang*2);
- // Left-out snapshots also get red ticks above and below the strip, which stay visible on busy thumbnails.
- const ticks=CALayer.layer();ticks.setFrame(NSMakeRect(0,0,stripW,R.strip+R.overhang*2));over.layer().addSublayer(ticks);
- const range=CALayer.layer();range.setBorderWidth(3);range.setCornerRadius(6);range.setBorderColor(cg(NSColor.controlAccentColor()));over.layer().addSublayer(range);
- const head=CALayer.layer();head.setBackgroundColor(cg(NSColor.whiteColor()));head.setCornerRadius(1.5);
- head.setShadowColor(cg(NSColor.blackColor()));head.setShadowOpacity(0.5);head.setShadowRadius(1.5);head.setShadowOffset(NSMakeSize(0,0));over.layer().addSublayer(head);
- // An invisible slider over the strip does the scrubbing; its knob centres line up with each snapshot.
- const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,100,R.strip));
- let knob=20;try{knob=Number(slider.cell().knobThickness())||20;}catch(_){}
- // With few snapshots, cover the whole strip and widen the range so knob centres still land on each snapshot.
- const wide=unit>knob,low=wide?(knob/unit-1)/2:0;
- slider.setMinValue(low);slider.setMaxValue(Math.max(n-1,0)-low);slider.setContinuous(true);slider.setRefusesFirstResponder(true);slider.setEnabled(n>1);slider.setAlphaValue(0.011);
- if(wide)put(slider,stripX,L.stripTop-R.overhang,stripW,R.strip+R.overhang*2);
- else put(slider,stripX+unit/2-knob/2,L.stripTop-R.overhang,stripW-unit+knob,R.strip+R.overhang*2);
+ // The trim view on top: the yellow frame and its handles, red ticks for left-out snapshots, the playhead.
+ let over;try{over=trimViewClass().alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}catch(_){over=NSView.alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));}
+ over.setWantsLayer(true);put(over,trimX,L.stripTop-R.overhang,trimW,TH);
+ over.setToolTip('Drag the yellow handles to trim (I and O set the start and end here)');
+ const yellow=NSColor.systemYellowColor(),layer=()=>{const l=CALayer.layer();over.layer().addSublayer(l);return l;};
+ const top=layer(),bottom=layer(),leftHandle=layer(),rightHandle=layer();
+ for(const l of [top,bottom,leftHandle,rightHandle])l.setBackgroundColor(cg(yellow));
+ // Rounded outer corners only (min-x corners on the left handle, max-x on the right).
+ for(const [l,corners] of [[leftHandle,1|4],[rightHandle,2|8]]){l.setCornerRadius(6);try{l.setMaskedCorners(corners);}catch(_){}}
+ // Two grip lines in each handle, like ‖.
+ const grips=[leftHandle,rightHandle].map(h=>[-2.5,1].map(dx=>{const g=CALayer.layer();g.setBackgroundColor(cg(NSColor.blackColor().colorWithAlphaComponent(0.55)));g.setCornerRadius(0.75);g.setFrame(NSMakeRect(P/2+dx,TH*0.3,1.5,TH*0.4));h.addSublayer(g);return g;}));
+ const ticks=layer();ticks.setFrame(NSMakeRect(0,0,trimW,TH));
+ const head=layer();head.setBackgroundColor(cg(NSColor.whiteColor()));head.setCornerRadius(1.5);
+ head.setShadowColor(cg(NSColor.blackColor()));head.setShadowOpacity(0.5);head.setShadowRadius(1.5);head.setShadowOffset(NSMakeSize(0,0));
+ const bounds=()=>{const end=edit.end===null?n-1:edit.end;return {left:P+edit.start*unit,right:P+(end+1)*unit};};
  function drawStrip(){
   cuts.setSublayers(null);
   for(const run of review.runs(frames,edit)){
    if(run.kind==='kept')continue;
    const part=CALayer.layer(),w=Math.max((run.to-run.from+1)*unit,run.kind==='out'?3:0);
    part.setFrame(NSMakeRect(run.from*unit,0,w,R.strip));
-   part.setBackgroundColor(cg(run.kind==='out'?NSColor.systemRedColor().colorWithAlphaComponent(0.6):NSColor.blackColor().colorWithAlphaComponent(0.6)));
+   // Trimmed ends are washed out, as in QuickTime; left-out snapshots tinted red.
+   part.setBackgroundColor(cg(run.kind==='out'?NSColor.systemRedColor().colorWithAlphaComponent(0.6):NSColor.windowBackgroundColor().colorWithAlphaComponent(0.7)));
    cuts.addSublayer(part);
   }
   ticks.setSublayers(null);
   edit.leftOut.forEach(file=>{const i=frames.findIndex(f=>f.file===file);if(i<0)return;
-   for(const top of [0,R.strip+R.overhang+1]){const t=CALayer.layer();t.setFrame(NSMakeRect(Math.round((i+0.5)*unit)-1.5,top,3,R.overhang-1));t.setCornerRadius(1);t.setBackgroundColor(cg(NSColor.systemRedColor()));ticks.addSublayer(t);}});
-  const from=edit.start,to=edit.end===null?n-1:edit.end;
+   for(const y of [0,R.strip+R.overhang+1]){const t=CALayer.layer();t.setFrame(NSMakeRect(P+Math.round((i+0.5)*unit)-1.5,y,3,R.overhang-1));t.setCornerRadius(1);t.setBackgroundColor(cg(NSColor.systemRedColor()));ticks.addSublayer(t);}});
+  const {left,right}=bounds();
   CATransaction.begin();CATransaction.setDisableActions(true);
-  range.setFrame(NSMakeRect(from*unit,R.overhang,(to-from+1)*unit,R.strip));
-  head.setFrame(NSMakeRect(Math.round((at+0.5)*unit)-1.5,0,3,R.strip+R.overhang*2));
+  top.setFrame(NSMakeRect(left,R.overhang+R.strip,right-left,R.overhang));bottom.setFrame(NSMakeRect(left,0,right-left,R.overhang));
+  leftHandle.setFrame(NSMakeRect(left-P,0,P,TH));rightHandle.setFrame(NSMakeRect(right,0,P,TH));
+  head.setFrame(NSMakeRect(P+Math.round((at+0.5)*unit)-1.5,0,3,TH));
   CATransaction.commit();
+  try{over.window()&&over.window().invalidateCursorRectsForView(over);}catch(_){}
  }
- // Under the strip: step on the left; Start Here, End Here and Leave Out on the right.
+ // Pressing a handle drags it; pressing anywhere else on the strip scrubs.
+ let dragging=null;const pointX=e=>Number(over.convertPoint_fromView(e.locationInWindow(),null).x);
+ const pointer=x=>{
+  if(dragging==='scrub'){show(stripIndex(x,geometry));return;}
+  x+=grabOffset;const next=dragTrim(edit,dragging,fine?fineX(x,{...fine,unit}):x,geometry);edit=next.edit;show(next.at);
+ };
+ // Fine mode starts when a handle has been held still for FINE.hold seconds, or Option is down.
+ let fine=null,still=0,lastX=0,grabOffset=0;
+ const setFine=(on,x)=>{
+  if(on&&!fine){const {left,right}=bounds();fine={anchorX:x,anchorEdge:dragging==='start'?left:right};}
+  if(!on)fine=null;
+  for(const h of [leftHandle,rightHandle])h.setBackgroundColor(cg(fine?NSColor.systemOrangeColor():yellow));
+ };
+ const mouse={
+  down:e=>{const x=pointX(e),end=edit.end===null?n-1:edit.end;dragging=n>1?stripHit(x,{...geometry,start:edit.start,end}):'scrub';
+   // Keep the handle where it was grabbed relative to the pointer, so pressing it doesn't move it.
+   grabOffset=dragging==='scrub'?0:(dragging==='start'?bounds().left:bounds().right)-x;
+   still=Number(e.timestamp());lastX=x;if(dragging==='scrub')pointer(x);},
+  drag:e=>{
+   if(!dragging)return;const x=pointX(e),t=Number(e.timestamp());
+   if(dragging!=='scrub'){
+    const option=(Number(e.modifierFlags())&(1<<19))!==0;
+    if(!fine&&(option||t-still>=FINE.hold))setFine(true,lastX+grabOffset);
+    if(Math.abs(x-lastX)>=1){still=t;lastX=x;}
+   }
+   pointer(x);
+  },
+  up:()=>{dragging=null;grabOffset=0;setFine(false);},
+  cursors:()=>{const {left,right}=bounds(),c=NSCursor.resizeLeftRightCursor();over.addCursorRect_cursor(NSMakeRect(left-P,0,P+R.grab,TH),c);over.addCursorRect_cursor(NSMakeRect(right-R.grab,0,P+R.grab,TH),c);},
+ };
+ // Under the strip: step on the left, Leave Out on the right.
  const button=(title,x,top,w,key,action,{icon=null,tip=null,label=true}={})=>{
   const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(label||!icon?title:'');
   if(icon){b.setImage(icon);b.setImagePosition(label?2:1);}
@@ -285,7 +357,7 @@ function buildReview({name,folder,frames,edit:initial}){
  };
  const glyph=(name,description)=>symbol(name,description,{size:12,weight:0.3});
  const right=W-M,bw=R.button.w,sw=R.step.w,gap=R.between;
- const show=i=>{at=Math.max(0,Math.min(n-1,i));slider.setDoubleValue(at);update();};
+ const show=i=>{at=clampTo(i,0,n-1);update();};
  button('Previous',M,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{icon:glyph('chevron.left','Previous snapshot'),label:false,tip:'Previous snapshot (←)'});
  button('Next',M+sw+4,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
  const leaveButton=button('Leave Out',right-bw,L.rowTop,bw,'\b',()=>{
@@ -294,8 +366,10 @@ function buildReview({name,folder,frames,edit:initial}){
   if(kind==='trimmed')edit=at<edit.start?review.startAt(edit,at):review.endAt(edit,at,n);else edit=review.toggle(edit,frames[at].file);
   update();
  },{icon:glyph('eye.slash','Leave out'),tip:'Leave this snapshot out of the video, or put it back (⌫)'});
- const endButton=button('End Here',right-bw*2-gap,L.rowTop,bw,null,()=>{edit=review.endAt(edit,at,n);update();},{icon:glyph('arrow.right.to.line','End here'),tip:'Leave out everything after this snapshot'});
- const startButton=button('Start Here',right-bw*3-gap*2,L.rowTop,bw,null,()=>{edit=review.startAt(edit,at);update();},{icon:glyph('arrow.left.to.line','Start here'),tip:'Leave out everything before this snapshot'});
+ // I and O set the start and end at the playhead, as in video editors: invisible buttons for the keys.
+ for(const [key,set] of [['i',()=>review.startAt(edit,at)],['o',()=>review.endAt(edit,at,n)]]){
+  const b=button(key,0,0,1,key,()=>{edit=set();update();});try{b.setTransparent(true);b.setRefusesFirstResponder(true);}catch(_){}
+ }
  // A hairline, then what the video will be, Reset, Cancel and Create Video.
  const line=NSBox.alloc().initWithFrame(NSMakeRect(0,0,W,1));line.setBoxType(2);put(line,0,L.dividerTop,W,1);
  const F=R.footer;
@@ -314,12 +388,10 @@ function buildReview({name,folder,frames,edit:initial}){
   if(kind!=='kept'){try{badge.v.layer().setBackgroundColor(cg(kind==='out'?NSColor.systemRedColor():NSColor.darkGrayColor()));}catch(_){}fit(badge,kind==='out'?'Left out':'Trimmed',12,12);}
   leaveButton.setTitle(kind==='kept'?'Leave Out':'Put Back');
   try{leaveButton.setImage(glyph(kind==='kept'?'eye.slash':'eye',kind==='kept'?'Leave out':'Put back'));}catch(_){}
-  startButton.setEnabled(at!==edit.start);endButton.setEnabled(edit.end===null?at!==n-1:at!==edit.end);
   const sum=review.summary(frames,edit);total.setStringValue(sum.text);create.setEnabled(sum.kept>0);reset.setEnabled(review.isEdited(edit));
   drawStrip();
  }
- slider.setCOSJSTargetFunction(()=>{const i=Math.max(0,Math.min(n-1,Math.round(Number(slider.doubleValue()))));if(i!==at){at=i;update();}});
- update();
+ update();trimMouse=mouse;
  // No title bar to speak of: the header inside says what this is. Esc and Cancel close it.
  const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|(1<<15),2,false);
  window.setTitle('Review Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
@@ -964,4 +1036,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={reviewWindow,buildReview,reviewLayout,REVIEW,activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={reviewWindow,buildReview,reviewLayout,REVIEW,stripHit,stripIndex,stripBoundary,dragTrim,fineX,FINE,activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

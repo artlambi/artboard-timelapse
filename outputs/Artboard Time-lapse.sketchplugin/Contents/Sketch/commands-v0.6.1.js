@@ -2523,6 +2523,8 @@ var TimeLapse = (() => {
         gap: 12,
         strip: 48,
         overhang: 5,
+        handle: 14,
+        grab: 6,
         row: 28,
         divider: 16,
         minImage: 220,
@@ -2532,6 +2534,58 @@ var TimeLapse = (() => {
         between: 8,
         footer: { w: 96, create: 120 }
       };
+      function stripHit(x, { start, end, unit, pad, grab }) {
+        const left = pad + start * unit, right = pad + (end + 1) * unit;
+        const onStart = x >= left - pad && x <= left + grab, onEnd = x >= right - grab && x <= right + pad;
+        if (onStart && onEnd) return Math.abs(x - (left - pad / 2)) <= Math.abs(x - (right + pad / 2)) ? "start" : "end";
+        return onStart ? "start" : onEnd ? "end" : "scrub";
+      }
+      var clampTo = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      function stripIndex(x, { unit, pad, n }) {
+        return clampTo(Math.floor((x - pad) / unit), 0, n - 1);
+      }
+      function stripBoundary(x, { unit, pad, n }) {
+        return clampTo(Math.round((x - pad) / unit), 0, n);
+      }
+      function dragTrim(edit, which, x, geometry) {
+        const n = geometry.n, b = stripBoundary(x, geometry), end = edit.end === null ? n - 1 : edit.end;
+        if (which === "start") {
+          const start = clampTo(b, 0, end);
+          return { edit: { ...edit, start }, at: start };
+        }
+        const last = clampTo(b - 1, edit.start, n - 1);
+        return { edit: { ...edit, end: last === n - 1 ? null : last }, at: last };
+      }
+      var FINE = { points: 10, hold: 0.45 };
+      function fineX(x, { anchorX, anchorEdge, unit, fine = FINE.points }) {
+        return anchorEdge + (x - anchorX) * Math.min(1, unit / fine);
+      }
+      var trimClass = null;
+      var trimMouse = null;
+      function trimViewClass() {
+        if (trimClass) return trimClass;
+        const d = MOClassDescription.allocateDescriptionForClassWithName_superclass("ATLTrimStrip" + Date.now() + Math.floor(Math.random() * 1e6), NSView);
+        const call = (name, arg) => {
+          try {
+            if (trimMouse && trimMouse[name]) trimMouse[name](arg);
+          } catch (_) {
+          }
+        };
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseDown:"), function(e) {
+          call("down", e);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseDragged:"), function(e) {
+          call("drag", e);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("mouseUp:"), function(e) {
+          call("up", e);
+        });
+        d.addInstanceMethodWithSelector_function(NSSelectorFromString("resetCursorRects"), function() {
+          call("cursors");
+        });
+        trimClass = d.registerClass();
+        return trimClass;
+      }
       function reviewLayout(screenHeight) {
         const R = REVIEW, rest = R.top + R.header + R.gap + R.overhang * 2 + R.strip + R.gap + R.row + R.divider * 2 + R.row + R.margin;
         const image = Math.max(R.minImage, Math.min(R.maxImage, Math.floor(Number(screenHeight) - rest - 80)));
@@ -2586,14 +2640,14 @@ var TimeLapse = (() => {
           f.setLineBreakMode(4);
           return f;
         };
-        const put = (v, x, top, w, h, parent = view, ph = H) => {
-          v.setFrame(NSMakeRect(x, ph - top - h, w, h));
+        const put = (v, x, top2, w, h, parent = view, ph = H) => {
+          v.setFrame(NSMakeRect(x, ph - top2 - h, w, h));
           parent.addSubview(v);
           return v;
         };
         const cg = (c) => c.CGColor();
         put(text(name || "Recording", { size: 15, weight: 0.4 }), M, R.top, innerW, 20);
-        put(text(reviewSpan(frames) + " \xB7 Leave out what you don\u2019t want; your snapshots stay in the folder.", { size: 12, secondary: true }), M, R.top + 22, innerW, 16);
+        put(text(reviewSpan(frames) + " \xB7 Drag the yellow handles to trim, or leave out single snapshots. Your snapshots stay in the folder.", { size: 12, secondary: true }), M, R.top + 22, innerW, 16);
         const stage = NSView.alloc().initWithFrame(NSMakeRect(0, 0, innerW, L.image));
         stage.setWantsLayer(true);
         try {
@@ -2622,22 +2676,22 @@ var TimeLapse = (() => {
         const where = pill(NSColor.blackColor().colorWithAlphaComponent(0.6)), badge = pill(NSColor.systemRedColor());
         stage.addSubview(where.v);
         stage.addSubview(badge.v);
-        const fit = (p, value, x, top, centre = false) => {
+        const fit = (p, value, x, top2, centre = false) => {
           p.t.setStringValue(value);
           const w = Math.ceil(Number(p.t.fittingSize().width)) + 20;
-          p.v.setFrame(NSMakeRect(centre ? Math.round((innerW - w) / 2) : x, L.image - top - 22, w, 22));
+          p.v.setFrame(NSMakeRect(centre ? Math.round((innerW - w) / 2) : x, L.image - top2 - 22, w, 22));
           p.t.setFrame(NSMakeRect(10, 3, w - 20, 15));
         };
-        const stripX = M, stripW = innerW, unit = stripW / Math.max(n, 1);
+        const P = R.handle, trimX = M, trimW = innerW, stripW = innerW - P * 2, unit = stripW / Math.max(n, 1), TH = R.strip + R.overhang * 2;
+        const geometry = { unit, pad: P, n, grab: R.grab };
         const strip = NSView.alloc().initWithFrame(NSMakeRect(0, 0, stripW, R.strip));
         strip.setWantsLayer(true);
         try {
-          strip.layer().setCornerRadius(6);
           strip.layer().setMasksToBounds(true);
           strip.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));
         } catch (_) {
         }
-        put(strip, stripX, L.stripTop, stripW, R.strip);
+        put(strip, trimX + P, L.stripTop, stripW, R.strip);
         let aspect = 1;
         try {
           const first = loadImage(folder + "/" + frames[0].file);
@@ -2657,69 +2711,140 @@ var TimeLapse = (() => {
         const cuts = CALayer.layer();
         cuts.setFrame(NSMakeRect(0, 0, stripW, R.strip));
         strip.layer().addSublayer(cuts);
-        const over = NSView.alloc().initWithFrame(NSMakeRect(0, 0, stripW, R.strip + R.overhang * 2));
+        let over;
+        try {
+          over = trimViewClass().alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
+        } catch (_) {
+          over = NSView.alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
+        }
         over.setWantsLayer(true);
-        put(over, stripX, L.stripTop - R.overhang, stripW, R.strip + R.overhang * 2);
-        const ticks = CALayer.layer();
-        ticks.setFrame(NSMakeRect(0, 0, stripW, R.strip + R.overhang * 2));
-        over.layer().addSublayer(ticks);
-        const range = CALayer.layer();
-        range.setBorderWidth(3);
-        range.setCornerRadius(6);
-        range.setBorderColor(cg(NSColor.controlAccentColor()));
-        over.layer().addSublayer(range);
-        const head = CALayer.layer();
+        put(over, trimX, L.stripTop - R.overhang, trimW, TH);
+        over.setToolTip("Drag the yellow handles to trim (I and O set the start and end here)");
+        const yellow = NSColor.systemYellowColor(), layer = () => {
+          const l = CALayer.layer();
+          over.layer().addSublayer(l);
+          return l;
+        };
+        const top = layer(), bottom = layer(), leftHandle = layer(), rightHandle = layer();
+        for (const l of [top, bottom, leftHandle, rightHandle]) l.setBackgroundColor(cg(yellow));
+        for (const [l, corners] of [[leftHandle, 1 | 4], [rightHandle, 2 | 8]]) {
+          l.setCornerRadius(6);
+          try {
+            l.setMaskedCorners(corners);
+          } catch (_) {
+          }
+        }
+        const grips = [leftHandle, rightHandle].map((h) => [-2.5, 1].map((dx) => {
+          const g = CALayer.layer();
+          g.setBackgroundColor(cg(NSColor.blackColor().colorWithAlphaComponent(0.55)));
+          g.setCornerRadius(0.75);
+          g.setFrame(NSMakeRect(P / 2 + dx, TH * 0.3, 1.5, TH * 0.4));
+          h.addSublayer(g);
+          return g;
+        }));
+        const ticks = layer();
+        ticks.setFrame(NSMakeRect(0, 0, trimW, TH));
+        const head = layer();
         head.setBackgroundColor(cg(NSColor.whiteColor()));
         head.setCornerRadius(1.5);
         head.setShadowColor(cg(NSColor.blackColor()));
         head.setShadowOpacity(0.5);
         head.setShadowRadius(1.5);
         head.setShadowOffset(NSMakeSize(0, 0));
-        over.layer().addSublayer(head);
-        const slider = NSSlider.alloc().initWithFrame(NSMakeRect(0, 0, 100, R.strip));
-        let knob = 20;
-        try {
-          knob = Number(slider.cell().knobThickness()) || 20;
-        } catch (_) {
-        }
-        const wide = unit > knob, low = wide ? (knob / unit - 1) / 2 : 0;
-        slider.setMinValue(low);
-        slider.setMaxValue(Math.max(n - 1, 0) - low);
-        slider.setContinuous(true);
-        slider.setRefusesFirstResponder(true);
-        slider.setEnabled(n > 1);
-        slider.setAlphaValue(0.011);
-        if (wide) put(slider, stripX, L.stripTop - R.overhang, stripW, R.strip + R.overhang * 2);
-        else put(slider, stripX + unit / 2 - knob / 2, L.stripTop - R.overhang, stripW - unit + knob, R.strip + R.overhang * 2);
+        const bounds = () => {
+          const end = edit.end === null ? n - 1 : edit.end;
+          return { left: P + edit.start * unit, right: P + (end + 1) * unit };
+        };
         function drawStrip() {
           cuts.setSublayers(null);
           for (const run of review.runs(frames, edit)) {
             if (run.kind === "kept") continue;
             const part = CALayer.layer(), w = Math.max((run.to - run.from + 1) * unit, run.kind === "out" ? 3 : 0);
             part.setFrame(NSMakeRect(run.from * unit, 0, w, R.strip));
-            part.setBackgroundColor(cg(run.kind === "out" ? NSColor.systemRedColor().colorWithAlphaComponent(0.6) : NSColor.blackColor().colorWithAlphaComponent(0.6)));
+            part.setBackgroundColor(cg(run.kind === "out" ? NSColor.systemRedColor().colorWithAlphaComponent(0.6) : NSColor.windowBackgroundColor().colorWithAlphaComponent(0.7)));
             cuts.addSublayer(part);
           }
           ticks.setSublayers(null);
           edit.leftOut.forEach((file) => {
             const i = frames.findIndex((f) => f.file === file);
             if (i < 0) return;
-            for (const top of [0, R.strip + R.overhang + 1]) {
+            for (const y2 of [0, R.strip + R.overhang + 1]) {
               const t = CALayer.layer();
-              t.setFrame(NSMakeRect(Math.round((i + 0.5) * unit) - 1.5, top, 3, R.overhang - 1));
+              t.setFrame(NSMakeRect(P + Math.round((i + 0.5) * unit) - 1.5, y2, 3, R.overhang - 1));
               t.setCornerRadius(1);
               t.setBackgroundColor(cg(NSColor.systemRedColor()));
               ticks.addSublayer(t);
             }
           });
-          const from = edit.start, to = edit.end === null ? n - 1 : edit.end;
+          const { left, right: right2 } = bounds();
           CATransaction.begin();
           CATransaction.setDisableActions(true);
-          range.setFrame(NSMakeRect(from * unit, R.overhang, (to - from + 1) * unit, R.strip));
-          head.setFrame(NSMakeRect(Math.round((at + 0.5) * unit) - 1.5, 0, 3, R.strip + R.overhang * 2));
+          top.setFrame(NSMakeRect(left, R.overhang + R.strip, right2 - left, R.overhang));
+          bottom.setFrame(NSMakeRect(left, 0, right2 - left, R.overhang));
+          leftHandle.setFrame(NSMakeRect(left - P, 0, P, TH));
+          rightHandle.setFrame(NSMakeRect(right2, 0, P, TH));
+          head.setFrame(NSMakeRect(P + Math.round((at + 0.5) * unit) - 1.5, 0, 3, TH));
           CATransaction.commit();
+          try {
+            over.window() && over.window().invalidateCursorRectsForView(over);
+          } catch (_) {
+          }
         }
-        const button = (title, x, top, w, key, action, { icon = null, tip = null, label = true } = {}) => {
+        let dragging = null;
+        const pointX = (e) => Number(over.convertPoint_fromView(e.locationInWindow(), null).x);
+        const pointer = (x) => {
+          if (dragging === "scrub") {
+            show(stripIndex(x, geometry));
+            return;
+          }
+          x += grabOffset;
+          const next = dragTrim(edit, dragging, fine ? fineX(x, { ...fine, unit }) : x, geometry);
+          edit = next.edit;
+          show(next.at);
+        };
+        let fine = null, still = 0, lastX = 0, grabOffset = 0;
+        const setFine = (on, x) => {
+          if (on && !fine) {
+            const { left, right: right2 } = bounds();
+            fine = { anchorX: x, anchorEdge: dragging === "start" ? left : right2 };
+          }
+          if (!on) fine = null;
+          for (const h of [leftHandle, rightHandle]) h.setBackgroundColor(cg(fine ? NSColor.systemOrangeColor() : yellow));
+        };
+        const mouse = {
+          down: (e) => {
+            const x = pointX(e), end = edit.end === null ? n - 1 : edit.end;
+            dragging = n > 1 ? stripHit(x, { ...geometry, start: edit.start, end }) : "scrub";
+            grabOffset = dragging === "scrub" ? 0 : (dragging === "start" ? bounds().left : bounds().right) - x;
+            still = Number(e.timestamp());
+            lastX = x;
+            if (dragging === "scrub") pointer(x);
+          },
+          drag: (e) => {
+            if (!dragging) return;
+            const x = pointX(e), t = Number(e.timestamp());
+            if (dragging !== "scrub") {
+              const option = (Number(e.modifierFlags()) & 1 << 19) !== 0;
+              if (!fine && (option || t - still >= FINE.hold)) setFine(true, lastX + grabOffset);
+              if (Math.abs(x - lastX) >= 1) {
+                still = t;
+                lastX = x;
+              }
+            }
+            pointer(x);
+          },
+          up: () => {
+            dragging = null;
+            grabOffset = 0;
+            setFine(false);
+          },
+          cursors: () => {
+            const { left, right: right2 } = bounds(), c = NSCursor.resizeLeftRightCursor();
+            over.addCursorRect_cursor(NSMakeRect(left - P, 0, P + R.grab, TH), c);
+            over.addCursorRect_cursor(NSMakeRect(right2 - R.grab, 0, P + R.grab, TH), c);
+          }
+        };
+        const button = (title, x, top2, w, key, action, { icon = null, tip = null, label = true } = {}) => {
           const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, R.button.h));
           b.setBezelStyle(1);
           b.setTitle(label || !icon ? title : "");
@@ -2730,13 +2855,12 @@ var TimeLapse = (() => {
           if (key) b.setKeyEquivalent(key);
           if (tip) b.setToolTip(tip);
           b.setCOSJSTargetFunction(action);
-          return put(b, x, top, w, R.button.h);
+          return put(b, x, top2, w, R.button.h);
         };
         const glyph = (name2, description) => symbol(name2, description, { size: 12, weight: 0.3 });
         const right = W - M, bw = R.button.w, sw = R.step.w, gap = R.between;
         const show = (i) => {
-          at = Math.max(0, Math.min(n - 1, i));
-          slider.setDoubleValue(at);
+          at = clampTo(i, 0, n - 1);
           update();
         };
         button("Previous", M, L.rowTop, sw, String.fromCharCode(63234), () => show(at - 1), { icon: glyph("chevron.left", "Previous snapshot"), label: false, tip: "Previous snapshot (\u2190)" });
@@ -2747,14 +2871,17 @@ var TimeLapse = (() => {
           else edit = review.toggle(edit, frames[at].file);
           update();
         }, { icon: glyph("eye.slash", "Leave out"), tip: "Leave this snapshot out of the video, or put it back (\u232B)" });
-        const endButton = button("End Here", right - bw * 2 - gap, L.rowTop, bw, null, () => {
-          edit = review.endAt(edit, at, n);
-          update();
-        }, { icon: glyph("arrow.right.to.line", "End here"), tip: "Leave out everything after this snapshot" });
-        const startButton = button("Start Here", right - bw * 3 - gap * 2, L.rowTop, bw, null, () => {
-          edit = review.startAt(edit, at);
-          update();
-        }, { icon: glyph("arrow.left.to.line", "Start here"), tip: "Leave out everything before this snapshot" });
+        for (const [key, set] of [["i", () => review.startAt(edit, at)], ["o", () => review.endAt(edit, at, n)]]) {
+          const b = button(key, 0, 0, 1, key, () => {
+            edit = set();
+            update();
+          });
+          try {
+            b.setTransparent(true);
+            b.setRefusesFirstResponder(true);
+          } catch (_) {
+          }
+        }
         const line = NSBox.alloc().initWithFrame(NSMakeRect(0, 0, W, 1));
         line.setBoxType(2);
         put(line, 0, L.dividerTop, W, 1);
@@ -2789,22 +2916,14 @@ var TimeLapse = (() => {
             leaveButton.setImage(glyph(kind === "kept" ? "eye.slash" : "eye", kind === "kept" ? "Leave out" : "Put back"));
           } catch (_) {
           }
-          startButton.setEnabled(at !== edit.start);
-          endButton.setEnabled(edit.end === null ? at !== n - 1 : at !== edit.end);
           const sum = review.summary(frames, edit);
           total.setStringValue(sum.text);
           create.setEnabled(sum.kept > 0);
           reset.setEnabled(review.isEdited(edit));
           drawStrip();
         }
-        slider.setCOSJSTargetFunction(() => {
-          const i = Math.max(0, Math.min(n - 1, Math.round(Number(slider.doubleValue()))));
-          if (i !== at) {
-            at = i;
-            update();
-          }
-        });
         update();
+        trimMouse = mouse;
         const window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1 | 1 << 15, 2, false);
         window.setTitle("Review Time-lapse");
         window.setContentView(view);
@@ -3855,7 +3974,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { reviewWindow, buildReview, reviewLayout, REVIEW, activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { reviewWindow, buildReview, reviewLayout, REVIEW, stripHit, stripIndex, stripBoundary, dragTrim, fineX, FINE, activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
