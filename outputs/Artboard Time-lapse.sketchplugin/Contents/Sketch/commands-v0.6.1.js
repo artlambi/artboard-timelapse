@@ -1449,7 +1449,7 @@ var TimeLapse = (() => {
             file = "frame-" + String(n++).padStart(6, "0") + "." + format;
           } while (session.io.existsSync(path.join(session.folder, file)));
           frame.moveTo(path.join(session.folder, file));
-          const next = { ...m, pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+          const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
           persist(session, next);
           session.previous = null;
           return { retained: true, count: next.frames.length };
@@ -1474,7 +1474,7 @@ var TimeLapse = (() => {
           file = "frame-" + String(n++).padStart(6, "0") + "." + format;
         } while (session.io.existsSync(path.join(session.folder, file)));
         session.io.writeFileSync(path.join(session.folder, file), bytes, { flag: "wx" });
-        const next = { ...m, pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+        const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
         persist(session, next);
         session.previous = picture;
         return { retained: true, count: next.frames.length };
@@ -1490,8 +1490,11 @@ var TimeLapse = (() => {
       }
       function saveEdit(session, edit) {
         const { edit: _old, ...rest } = session.manifest;
-        const keep = edit && (edit.start > 0 || edit.end !== null || edit.leftOut && edit.leftOut.length);
-        persist(session, keep ? { ...rest, edit: { start: edit.start, end: edit.end, leftOut: edit.leftOut.slice() } } : rest);
+        const keep = edit && (edit.from || edit.to || edit.leftOut && edit.leftOut.length);
+        persist(session, keep ? { ...rest, edit: { from: edit.from || null, to: edit.to || null, leftOut: (edit.leftOut || []).slice() } } : rest);
+      }
+      function openEnd(m) {
+        return m.edit && (m.edit.to || Number.isInteger(m.edit.end)) ? { edit: { ...m.edit, to: null, end: null } } : {};
       }
       function bindDocument(session, documentId, documentKey) {
         persist(session, { ...session.manifest, documentId, documentKey });
@@ -1973,14 +1976,32 @@ var TimeLapse = (() => {
   var require_review = __commonJS({
     "src/review.js"(exports, module) {
       var { FPS, HOLD, SHORT, needsShort } = require_video_plan();
-      function normalEdit(edit, count) {
-        const e = edit && typeof edit === "object" ? edit : {};
-        const last = count - 1;
-        let start = Number.isInteger(e.start) && e.start > 0 ? Math.min(e.start, last) : 0;
-        let end = Number.isInteger(e.end) && e.end < last ? Math.max(e.end, 0) : null;
+      var number = (file) => {
+        const m = /(\d+)\.\w+$/.exec(String(file));
+        return m ? Number(m[1]) : NaN;
+      };
+      function normalEdit(edit, frames) {
+        const e = edit && typeof edit === "object" ? edit : {}, count = frames.length, last = count - 1;
+        let start = 0, end = null;
+        if (typeof e.from === "string") {
+          const n = number(e.from), i = frames.findIndex((f) => number(f.file) >= n);
+          start = i < 0 ? last : i;
+        } else if (Number.isInteger(e.start) && e.start > 0) start = Math.min(e.start, last);
+        if (typeof e.to === "string") {
+          const n = number(e.to);
+          let i = -1;
+          frames.forEach((f, j) => {
+            if (number(f.file) <= n) i = j;
+          });
+          end = i >= 0 && i < last ? i : null;
+        } else if (Number.isInteger(e.end) && e.end < last) end = Math.max(e.end, 0);
+        start = Math.max(start, 0);
         if (end !== null && end < start) end = null;
         const leftOut = Array.isArray(e.leftOut) ? [...new Set(e.leftOut.filter((f) => typeof f === "string"))] : [];
         return { start, end, leftOut };
+      }
+      function stored(edit, frames) {
+        return { from: edit.start > 0 ? frames[edit.start].file : null, to: edit.end !== null ? frames[edit.end].file : null, leftOut: edit.leftOut.slice() };
       }
       function isEdited(edit) {
         return !!edit && (edit.start > 0 || edit.end !== null || edit.leftOut.length > 0);
@@ -1990,7 +2011,7 @@ var TimeLapse = (() => {
         return edit.leftOut.includes(frames[i].file) ? "out" : "kept";
       }
       function keptFrames(manifest) {
-        const frames = manifest.frames || [], edit = normalEdit(manifest.edit, frames.length), out = new Set(edit.leftOut);
+        const frames = manifest.frames || [], edit = normalEdit(manifest.edit, frames), out = new Set(edit.leftOut);
         return frames.filter((f, i) => i >= edit.start && (edit.end === null || i <= edit.end) && !out.has(f.file));
       }
       function runs(frames, edit) {
@@ -2027,7 +2048,7 @@ var TimeLapse = (() => {
         const kind = kindOf(frames, edit, i), time = clock(frames[i] && frames[i].capturedAt);
         return "Snapshot " + (i + 1) + " of " + frames.length + (time ? " \xB7 " + time : "") + (kind === "out" ? " \xB7 Left out" : kind === "trimmed" ? " \xB7 Trimmed" : "");
       }
-      module.exports = { normalEdit, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
+      module.exports = { normalEdit, stored, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
     }
   });
 
@@ -2517,7 +2538,7 @@ var TimeLapse = (() => {
         } catch (_) {
         }
         const L = reviewLayout(screenH), W = L.width, H = L.height, y = (t, h) => H - t - h, innerW = W - M * 2;
-        let edit = review.normalEdit(initial, frames.length), at = 0;
+        let edit = review.normalEdit(initial, frames), at = 0;
         const view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, W, H));
         const text = (value, { size = 13, weight = 0, secondary = false } = {}) => {
           const f = NSTextField.labelWithString(String(value));
@@ -2616,7 +2637,7 @@ var TimeLapse = (() => {
         const create = button("Create Video", right - bw - 20, L.footTop, bw + 20, "\r", () => NSApp.stopModalWithCode(1e3));
         button("Cancel", right - bw - 20 - gap - bw, L.footTop, bw, "\x1B", () => NSApp.stopModalWithCode(1001));
         const reset = button("Reset", right - bw - 20 - gap * 2 - bw * 2, L.footTop, bw, null, () => {
-          edit = review.normalEdit(null, frames.length);
+          edit = review.normalEdit(null, frames);
           update();
         }, { tip: "Keep every snapshot" });
         let shown = -1;
@@ -2653,7 +2674,7 @@ var TimeLapse = (() => {
         window.setTitle("Artboard Time-lapse");
         window.setContentView(view);
         window.setReleasedWhenClosed(false);
-        return { window, view, read: () => edit, show };
+        return { window, view, read: () => review.stored(edit, frames), show };
       }
       function reviewWindow(options) {
         const { window, read } = buildReview(options);
@@ -3714,6 +3735,7 @@ var TimeLapse = (() => {
       var { claim, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings, latestEnded } = require_control();
       var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
+      var { keptFrames } = require_review();
       var ui = require_native_ui();
       var terminal = ["stopped", "error", "suspended"];
       var CHANGED = "lastArtworkChangeV2";
@@ -3799,9 +3821,11 @@ var TimeLapse = (() => {
         return String(url.path());
       }
       async function encode(session, { finishing = false } = {}) {
-        if (session.manifest.frames.length > 1) {
+        const owed = finishing || !!session.manifest.videoPending;
+        if (session.manifest.frames.length > 1 || !keptFrames(session.manifest).length) {
           const edit = ui.reviewWindow({ name: session.manifest.title || session.manifest.name, folder: session.folder, frames: session.manifest.frames, edit: session.manifest.edit });
           if (!edit) {
+            if (finishing) setSessionState(session, session.manifest.state, session.manifest.error, { videoPending: true });
             sketch.UI.message(finishing ? "No video made yet. Your snapshots are kept: use Export Time-lapse Video when you\u2019re ready." : "No video made.");
             return { cancelled: true };
           }
@@ -3809,7 +3833,14 @@ var TimeLapse = (() => {
         }
         sketch.UI.message("Creating your time-lapse\u2026");
         const result = await exportVideo(session, { encoderPath: encoder(), spawn });
-        const cleared = finishing && flag("deleteFrames") && deleteFrames(session);
+        const cleared = owed && flag("deleteFrames") && deleteFrames(session);
+        if (!cleared && session.manifest.videoPending) {
+          try {
+            const { videoPending: _done, ...rest } = loadSession(session.folder).manifest;
+            setSessionState({ ...session, manifest: rest }, rest.state, rest.error);
+          } catch (_) {
+          }
+        }
         const what = result && result.short ? "Time-lapse and 30-second version saved" : "Time-lapse saved";
         const text = what + " in \u201C" + path.basename(recordingFolder(session)) + "\u201D" + (cleared ? "." : ", with its frames.");
         if (!showSaved(session, text, result && result.path)) sketch.UI.message(text);

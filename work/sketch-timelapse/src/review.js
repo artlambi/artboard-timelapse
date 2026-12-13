@@ -1,17 +1,27 @@
 // What the review window edits: where the video starts and ends, and single snapshots left out.
-// Stored in session.json as `edit: {start, end, leftOut}` (indexes into frames, end inclusive or
-// null for "to the last snapshot", and frame file names). Frames on disk are never touched, so an
-// edit can be changed or undone, and Export Time-lapse Video remakes the video with the same cuts.
+// Stored in session.json as `edit: {from, to, leftOut}`, all by frame file name (from/to null for
+// "from the first" / "to the last"), so the cuts still mean the same snapshots if the frame list
+// changes. While editing it is held as indexes, {start, end, leftOut} (end inclusive, or null).
+// Frames on disk are never touched, so an edit can be changed or undone, and Export Time-lapse
+// Video remakes the video with the same cuts.
 const {FPS,HOLD,SHORT,needsShort}=require('./video-plan');
-function normalEdit(edit,count){
- const e=edit&&typeof edit==='object'?edit:{};
- const last=count-1;
- let start=Number.isInteger(e.start)&&e.start>0?Math.min(e.start,last):0;
- let end=Number.isInteger(e.end)&&e.end<last?Math.max(e.end,0):null;
+// frame-000042.jpg → 42; names sort by this number, so a cut can be found again even if the frame
+// it named is gone (the nearest one inside the cut is used).
+const number=file=>{const m=/(\d+)\.\w+$/.exec(String(file));return m?Number(m[1]):NaN;};
+function normalEdit(edit,frames){
+ const e=edit&&typeof edit==='object'?edit:{},count=frames.length,last=count-1;
+ let start=0,end=null;
+ if(typeof e.from==='string'){const n=number(e.from),i=frames.findIndex(f=>number(f.file)>=n);start=i<0?last:i;}
+ else if(Number.isInteger(e.start)&&e.start>0)start=Math.min(e.start,last);
+ if(typeof e.to==='string'){const n=number(e.to);let i=-1;frames.forEach((f,j)=>{if(number(f.file)<=n)i=j;});end=i>=0&&i<last?i:null;}
+ else if(Number.isInteger(e.end)&&e.end<last)end=Math.max(e.end,0);
+ start=Math.max(start,0);
  if(end!==null&&end<start)end=null;
  const leftOut=Array.isArray(e.leftOut)?[...new Set(e.leftOut.filter(f=>typeof f==='string'))]:[];
  return {start,end,leftOut};
 }
+// The form kept in session.json.
+function stored(edit,frames){return {from:edit.start>0?frames[edit.start].file:null,to:edit.end!==null?frames[edit.end].file:null,leftOut:edit.leftOut.slice()};}
 function isEdited(edit){return !!edit&&(edit.start>0||edit.end!==null||edit.leftOut.length>0);}
 // 'kept', 'trimmed' (before the start or after the end) or 'out' (left out on its own).
 function kindOf(frames,edit,i){
@@ -19,7 +29,7 @@ function kindOf(frames,edit,i){
  return edit.leftOut.includes(frames[i].file)?'out':'kept';
 }
 function keptFrames(manifest){
- const frames=manifest.frames||[],edit=normalEdit(manifest.edit,frames.length),out=new Set(edit.leftOut);
+ const frames=manifest.frames||[],edit=normalEdit(manifest.edit,frames),out=new Set(edit.leftOut);
  return frames.filter((f,i)=>i>=edit.start&&(edit.end===null||i<=edit.end)&&!out.has(f.file));
 }
 // Runs of the same kind, for drawing the timeline: [{from,to,kind}] with `to` inclusive.
@@ -47,4 +57,4 @@ function position(frames,edit,i){
  const kind=kindOf(frames,edit,i),time=clock(frames[i]&&frames[i].capturedAt);
  return 'Snapshot '+(i+1)+' of '+frames.length+(time?' · '+time:'')+(kind==='out'?' · Left out':kind==='trimmed'?' · Trimmed':'');
 }
-module.exports={normalEdit,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};
+module.exports={normalEdit,stored,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};

@@ -59,7 +59,7 @@ Finish and Export Time-lapse Video first open a review window (skipped when a re
 - The line at the bottom says what you'll get, for example "200 of 300 snapshots · 22 s video". **Reset** keeps every snapshot again.
 - **Create Video** (Return) makes the videos from the kept snapshots. **Cancel** (Esc) makes no video: the recording, its snapshots and its earlier cuts stay as they were, and Export Time-lapse Video picks up from there.
 
-Cuts are saved in the recording's `session.json` as `edit` (start, end and the left-out file names); the snapshot files are never deleted by reviewing, so cuts can be changed or undone the next time you export. "Delete frames after the video is made" still deletes the whole Frames folder after Finish, cut or not.
+Cuts are saved in the recording's `session.json` as `edit`, by snapshot file name (`from`, `to` and `leftOut`), so they keep meaning the same snapshots. The snapshot files are never deleted by reviewing, so cuts can be changed or undone the next time you export; snapshots recorded after an export reopen the end. "Delete frames after the video is made" still deletes the whole Frames folder after Finish, cut or not. If you cancel the review at Finish, the export that later makes the video deletes them instead. While the review window is open, other documents' recordings pause, as they do for Sketch's own dialogs.
 
 The video plays ten captured snapshots per second, then holds the last image for two seconds. A session with 300 distinct snapshots produces about 32 seconds of video. Idle periods disappear.
 

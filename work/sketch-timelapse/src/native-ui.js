@@ -189,7 +189,7 @@ function buildReview({name,folder,frames,edit:initial}){
  const R=REVIEW,M=R.margin;
  let screenH=900;try{screenH=Number(NSScreen.mainScreen().visibleFrame().size.height);}catch(_){}
  const L=reviewLayout(screenH),W=L.width,H=L.height,y=(t,h)=>H-t-h,innerW=W-M*2;
- let edit=review.normalEdit(initial,frames.length),at=0;
+ let edit=review.normalEdit(initial,frames),at=0;
  const view=NSView.alloc().initWithFrame(NSMakeRect(0,0,W,H));
  const text=(value,{size=13,weight=0,secondary=false}={})=>{const f=NSTextField.labelWithString(String(value));f.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));if(secondary)f.setTextColor(NSColor.secondaryLabelColor());f.setLineBreakMode(4);return f;};
  const put=(v,x,top,w,h)=>{v.setFrame(NSMakeRect(x,y(top,h),w,h));view.addSubview(v);return v;};
@@ -241,7 +241,7 @@ function buildReview({name,folder,frames,edit:initial}){
  const total=put(text('',{size:12}),M,L.footTop+6,innerW-3*bw-3*gap-24,16);
  const create=button('Create Video',right-bw-20,L.footTop,bw+20,'\r',()=>NSApp.stopModalWithCode(1000));
  button('Cancel',right-bw-20-gap-bw,L.footTop,bw,'\u001b',()=>NSApp.stopModalWithCode(1001));
- const reset=button('Reset',right-bw-20-gap*2-bw*2,L.footTop,bw,null,()=>{edit=review.normalEdit(null,frames.length);update();},{tip:'Keep every snapshot'});
+ const reset=button('Reset',right-bw-20-gap*2-bw*2,L.footTop,bw,null,()=>{edit=review.normalEdit(null,frames);update();},{tip:'Keep every snapshot'});
  let shown=-1;
  function update(){
   const kind=review.kindOf(frames,edit,at);
@@ -257,7 +257,7 @@ function buildReview({name,folder,frames,edit:initial}){
  update();
  const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1,2,false);
  window.setTitle('Artboard Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
- return {window,view,read:()=>edit,show};
+ return {window,view,read:()=>review.stored(edit,frames),show};
 }
 function reviewWindow(options){
  const {window,read}=buildReview(options);window.center();

@@ -6,7 +6,7 @@ const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegac
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
-const {exportVideo}=require('./video'),ui=require('./native-ui');
+const {exportVideo}=require('./video'),{keptFrames}=require('./review'),ui=require('./native-ui');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2',IDLE_MS=1000;
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
@@ -41,18 +41,25 @@ function encoder(){
  try{url.setResourceValue_forKey_error(null,NSURLQuarantinePropertiesKey,null);}catch(e){console.error('Time-lapse encoder flag: '+String(e.message||e));}
  return String(url.path());
 }
-// Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording.
+// Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording,
+// except when Finish was cancelled in the review window: the export that makes that video still
+// deletes them (videoPending).
 async function encode(session,{finishing=false}={}){
+ const owed=finishing||!!session.manifest.videoPending;
  // First the review window, to trim and leave out snapshots. Cancel makes no video; the recording
- // and its snapshots stay as they are, ready for Export Time-lapse Video.
- if(session.manifest.frames.length>1){
+ // and its snapshots stay as they are, ready for Export Time-lapse Video. A single snapshot needs
+ // no review, unless an earlier review left it out.
+ if(session.manifest.frames.length>1||!keptFrames(session.manifest).length){
   const edit=ui.reviewWindow({name:session.manifest.title||session.manifest.name,folder:session.folder,frames:session.manifest.frames,edit:session.manifest.edit});
-  if(!edit){sketch.UI.message(finishing?'No video made yet. Your snapshots are kept: use Export Time-lapse Video when you’re ready.':'No video made.');return {cancelled:true};}
+  if(!edit){
+   if(finishing)setSessionState(session,session.manifest.state,session.manifest.error,{videoPending:true});
+   sketch.UI.message(finishing?'No video made yet. Your snapshots are kept: use Export Time-lapse Video when you’re ready.':'No video made.');return {cancelled:true};}
   saveEdit(session,edit);
  }
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{encoderPath:encoder(),spawn});
- const cleared=finishing&&flag('deleteFrames')&&deleteFrames(session);
+ const cleared=owed&&flag('deleteFrames')&&deleteFrames(session);
+ if(!cleared&&session.manifest.videoPending){try{const {videoPending:_done,...rest}=loadSession(session.folder).manifest;setSessionState({...session,manifest:rest},rest.state,rest.error);}catch(_){}}
  const what=result&&result.short?'Time-lapse and 30-second version saved':'Time-lapse saved';
  const text=what+' in “'+path.basename(recordingFolder(session))+'”'+(cleared?'.':', with its frames.');
  if(!showSaved(session,text,result&&result.path))sketch.UI.message(text);
