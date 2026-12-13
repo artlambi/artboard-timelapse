@@ -1796,11 +1796,11 @@ var TimeLapse = (() => {
               transition("error", String(e.message || e));
             }
           },
-          async finish() {
+          async finish({ sample: last = true } = {}) {
             if (disposed) return session;
             finishing = true;
             if (pending) await pending;
-            if (state === "recording" && documentIsOpen(session.manifest.documentId)) await sample();
+            if (last && state === "recording" && documentIsOpen(session.manifest.documentId)) await sample();
             transition("stopped", null, { finishedAt: clock(), resumeState: null });
             if (state === "error") {
               finishing = false;
@@ -3964,9 +3964,9 @@ var TimeLapse = (() => {
         }
         return String(url.path());
       }
-      function review(session) {
+      function review(session, { always = false } = {}) {
         const m = session.manifest;
-        if (!(m.frames.length > 1 || !keptFrames(m).length)) return void 0;
+        if (!(m.frames.length > 1 || !keptFrames(m).length || always && m.frames.length)) return void 0;
         return ui.reviewWindow({ name: m.title || m.name, folder: session.folder, frames: m.frames, edit: m.edit }) || null;
       }
       async function encode(session, { finishing = false, reviewed = false, edit: chosen } = {}) {
@@ -4189,6 +4189,7 @@ var TimeLapse = (() => {
                 bindDocument(session, doc.id, documentKey(doc));
                 rememberSession(settings, session, doc.path, fileBorn(doc.path));
               }
+              let reviewed = false;
               for (const request of drain(settings, token)) {
                 if (request.action === "suspend") continue;
                 if (request.action === "follow" && adapter.documentIsOpen(doc.id)) await recorder.follow(request.target);
@@ -4197,18 +4198,25 @@ var TimeLapse = (() => {
                   else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
                 }
                 if (request.action === "finish") {
-                  const was = recorder.status().state;
+                  if (reviewed) continue;
+                  reviewed = true;
                   if (adapter.documentIsOpen(doc.id)) await recorder.capture();
-                  recorder.pause();
-                  publish2();
-                  const edit = review(session);
-                  if (edit === null) {
-                    if (was === "recording") await recorder.resume();
-                    publish2();
-                    sketch.UI.message(was === "recording" ? "Still recording." : "Recording still paused.");
+                  if (terminal.includes(recorder.status().state)) break;
+                  let edit;
+                  try {
+                    edit = review(session, { always: true });
+                  } catch (e) {
+                    report(e);
                     continue;
                   }
-                  const saved = await recorder.finish();
+                  if (edit === null) {
+                    const now = recorder.status().state;
+                    publish2();
+                    sketch.UI.message(now === "recording" ? "Still recording." : now === "paused" ? "Recording still paused." : "No video made.");
+                    continue;
+                  }
+                  if (edit) saveEdit(session, edit);
+                  const saved = await recorder.finish({ sample: false });
                   timers.clearInterval(timer);
                   if (controls) {
                     controls.close();

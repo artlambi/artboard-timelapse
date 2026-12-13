@@ -46,9 +46,9 @@ function encoder(){
 // deletes them (videoPending).
 // The review window, to trim and leave out snapshots. Returns the edit, null for Cancel, or
 // undefined when there's nothing to review (a single snapshot, unless an earlier review left it out).
-function review(session){
+function review(session,{always=false}={}){
  const m=session.manifest;
- if(!(m.frames.length>1||!keptFrames(m).length))return undefined;
+ if(!(m.frames.length>1||!keptFrames(m).length||always&&m.frames.length))return undefined;
  return ui.reviewWindow({name:m.title||m.name,folder:session.folder,frames:m.frames,edit:m.edit})||null;
 }
 async function encode(session,{finishing=false,reviewed=false,edit:chosen}={}){
@@ -182,19 +182,25 @@ function launch(session,restore=false){
    try{
     activity.sample();
     if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
+    let reviewed=false;
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
      if(request.action==='finish'){
-      // Review before the recording ends: take a last snapshot and pause, so Cancel carries on
-      // recording exactly as before, and only Create Video ends it.
-      const was=recorder.status().state;
+      // A second Stop queued by a double click is the same request: one review is enough.
+      if(reviewed)continue;reviewed=true;
+      // Review before the recording ends, even with one snapshot, so a stray Stop can be cancelled.
+      // A last snapshot first; no other is taken while the review is open (this tick is busy), so
+      // the recording isn't paused and Cancel leaves it exactly as it was.
       if(adapter.documentIsOpen(doc.id))await recorder.capture();
-      recorder.pause();publish();
-      const edit=review(session);
-      if(edit===null){if(was==='recording')await recorder.resume();publish();sketch.UI.message(was==='recording'?'Still recording.':'Recording still paused.');continue;}
-      const saved=await recorder.finish();timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
+      if(terminal.includes(recorder.status().state))break;
+      let edit;
+      try{edit=review(session,{always:true});}catch(e){report(e);continue;}
+      if(edit===null){const now=recorder.status().state;publish();sketch.UI.message(now==='recording'?'Still recording.':now==='paused'?'Recording still paused.':'No video made.');continue;}
+      // Keep the cut even if ending the recording fails.
+      if(edit)saveEdit(session,edit);
+      const saved=await recorder.finish({sample:false});timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
       try{await encode(saved,{finishing:true,reviewed:true,edit});}finally{cleanup();fiber.cleanup();}return;
      }
     }
