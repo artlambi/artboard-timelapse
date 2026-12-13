@@ -2534,6 +2534,29 @@ var TimeLapse = (() => {
         const review = require_review(), n = frames.length, first = review.clock(frames[0] && frames[0].capturedAt), last = review.clock(frames[n - 1] && frames[n - 1].capturedAt);
         return (n === 1 ? "1 snapshot" : n + " snapshots") + (first ? " \xB7 " + first + (last && last !== first ? " \u2013 " + last : "") : "");
       }
+      function loadImage(file) {
+        try {
+          const img = NSImage.alloc().initByReferencingFile(String(file));
+          return img && img.isValid() ? img : null;
+        } catch (_) {
+          return null;
+        }
+      }
+      function thumbnail(file, w, h) {
+        const full = loadImage(file);
+        if (!full) return null;
+        const sw = Number(full.size().width), sh = Number(full.size().height);
+        if (!(sw > 0 && sh > 0)) return null;
+        const want = w / h, cw = sw / sh > want ? sh * want : sw, ch = sw / sh > want ? sh : sw / want;
+        const small = NSImage.alloc().initWithSize(NSMakeSize(w, h));
+        small.lockFocus();
+        try {
+          full.drawInRect_fromRect_operation_fraction(NSMakeRect(0, 0, w, h), NSMakeRect((sw - cw) / 2, (sh - ch) / 2, cw, ch), 2, 1);
+        } finally {
+          small.unlockFocus();
+        }
+        return small;
+      }
       function buildReview({ name, folder, frames, edit: initial }) {
         const review = require_review();
         const R = REVIEW, M = R.margin, n = frames.length;
@@ -2583,7 +2606,7 @@ var TimeLapse = (() => {
             v.layer().setCornerRadius(11);
           } catch (_) {
           }
-          const t = text("", { size: 11, weight: 0.3, colour: NSColor.whiteColor(), align: typeof NSTextAlignmentCenter !== "undefined" ? NSTextAlignmentCenter : 1 });
+          const t = text("", { size: 11, weight: 0.3, colour: NSColor.whiteColor() });
           v.addSubview(t);
           return { v, t };
         };
@@ -2594,7 +2617,7 @@ var TimeLapse = (() => {
           p.t.setStringValue(value);
           const w = Math.ceil(Number(p.t.fittingSize().width)) + 20;
           p.v.setFrame(NSMakeRect(centre ? Math.round((innerW - w) / 2) : x, L.image - top - 22, w, 22));
-          p.t.setFrame(NSMakeRect(0, 3, w, 15));
+          p.t.setFrame(NSMakeRect(10, 3, w - 20, 15));
         };
         const stripX = M, stripW = innerW, unit = stripW / Math.max(n, 1);
         const strip = NSView.alloc().initWithFrame(NSMakeRect(0, 0, stripW, R.strip));
@@ -2608,24 +2631,18 @@ var TimeLapse = (() => {
         put(strip, stripX, L.stripTop, stripW, R.strip);
         let aspect = 1;
         try {
-          const first = NSImage.alloc().initWithContentsOfFile(folder + "/" + frames[0].file);
-          aspect = Number(first.size().width) / Number(first.size().height) || 1;
+          const first = loadImage(folder + "/" + frames[0].file);
+          if (first) aspect = Number(first.size().width) / Number(first.size().height) || 1;
         } catch (_) {
         }
-        const tileW = Math.max(16, Math.round(R.strip * aspect)), tiles = Math.ceil(stripW / tileW);
+        const tileW = Math.max(24, Math.round(R.strip * aspect)), tiles = Math.ceil(stripW / tileW), thumbs = {};
         for (let k = 0; k < tiles; k++) {
           const i = Math.min(n - 1, Math.floor((k * tileW + tileW / 2) / stripW * n)), tile = CALayer.layer();
           tile.setFrame(NSMakeRect(k * tileW, 0, tileW, R.strip));
           tile.setContentsGravity("resizeAspectFill");
           tile.setMasksToBounds(true);
-          try {
-            const full = NSImage.alloc().initWithContentsOfFile(folder + "/" + frames[i].file), small = NSImage.alloc().initWithSize(NSMakeSize(tileW * 2, R.strip * 2));
-            small.lockFocus();
-            full.drawInRect_fromRect_operation_fraction(NSMakeRect(0, 0, tileW * 2, R.strip * 2), NSZeroRect, 2, 1);
-            small.unlockFocus();
-            tile.setContents(small);
-          } catch (_) {
-          }
+          if (!(i in thumbs)) thumbs[i] = thumbnail(folder + "/" + frames[i].file, tileW * 2, R.strip * 2);
+          if (thumbs[i]) tile.setContents(thumbs[i]);
           strip.layer().addSublayer(tile);
         }
         const cuts = CALayer.layer();
@@ -2656,13 +2673,15 @@ var TimeLapse = (() => {
           knob = Number(slider.cell().knobThickness()) || 20;
         } catch (_) {
         }
-        slider.setMinValue(0);
-        slider.setMaxValue(Math.max(n - 1, 0));
+        const wide = unit > knob, low = wide ? (knob / unit - 1) / 2 : 0;
+        slider.setMinValue(low);
+        slider.setMaxValue(Math.max(n - 1, 0) - low);
         slider.setContinuous(true);
         slider.setRefusesFirstResponder(true);
         slider.setEnabled(n > 1);
         slider.setAlphaValue(0.011);
-        put(slider, stripX + unit / 2 - knob / 2, L.stripTop - R.overhang, stripW - unit + knob, R.strip + R.overhang * 2);
+        if (wide) put(slider, stripX, L.stripTop - R.overhang, stripW, R.strip + R.overhang * 2);
+        else put(slider, stripX + unit / 2 - knob / 2, L.stripTop - R.overhang, stripW - unit + knob, R.strip + R.overhang * 2);
         function drawStrip() {
           cuts.setSublayers(null);
           for (const run of review.runs(frames, edit)) {
@@ -2694,7 +2713,7 @@ var TimeLapse = (() => {
         const button = (title, x, top, w, key, action, { icon = null, tip = null, label = true } = {}) => {
           const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, R.button.h));
           b.setBezelStyle(1);
-          b.setTitle(label ? title : "");
+          b.setTitle(label || !icon ? title : "");
           if (icon) {
             b.setImage(icon);
             b.setImagePosition(label ? 2 : 1);
@@ -2743,11 +2762,7 @@ var TimeLapse = (() => {
           const kind = review.kindOf(frames, edit, at);
           if (shown !== at) {
             shown = at;
-            try {
-              image.setImage(NSImage.alloc().initWithContentsOfFile(folder + "/" + frames[at].file));
-            } catch (_) {
-              image.setImage(null);
-            }
+            image.setImage(loadImage(folder + "/" + frames[at].file));
           }
           image.setAlphaValue(kind === "kept" ? 1 : 0.4);
           const time = review.clock(frames[at] && frames[at].capturedAt);
@@ -2774,7 +2789,7 @@ var TimeLapse = (() => {
           drawStrip();
         }
         slider.setCOSJSTargetFunction(() => {
-          const i = Math.round(Number(slider.doubleValue()));
+          const i = Math.max(0, Math.min(n - 1, Math.round(Number(slider.doubleValue()))));
           if (i !== at) {
             at = i;
             update();

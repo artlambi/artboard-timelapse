@@ -192,6 +192,20 @@ function reviewSpan(frames){
  const review=require('./review'),n=frames.length,first=review.clock(frames[0]&&frames[0].capturedAt),last=review.clock(frames[n-1]&&frames[n-1].capturedAt);
  return (n===1?'1 snapshot':n+' snapshots')+(first?' · '+first+(last&&last!==first?' – '+last:''):'');
 }
+// A small copy of a snapshot, cropped to fill w×h like the thumbnail tile, or null if it can't be read.
+// A snapshot image, or null if it can't be read. initWithContentsOfFile returns nil for an unreadable
+// file, which CocoaScript then over-releases and crashes Sketch; a referenced image is checked instead.
+function loadImage(file){
+ try{const img=NSImage.alloc().initByReferencingFile(String(file));return img&&img.isValid()?img:null;}catch(_){return null;}
+}
+function thumbnail(file,w,h){
+ const full=loadImage(file);if(!full)return null;
+ const sw=Number(full.size().width),sh=Number(full.size().height);if(!(sw>0&&sh>0))return null;
+ const want=w/h,cw=sw/sh>want?sh*want:sw,ch=sw/sh>want?sh:sw/want;
+ const small=NSImage.alloc().initWithSize(NSMakeSize(w,h));small.lockFocus();
+ try{full.drawInRect_fromRect_operation_fraction(NSMakeRect(0,0,w,h),NSMakeRect((sw-cw)/2,(sh-ch)/2,cw,ch),2,1);}finally{small.unlockFocus();}
+ return small;
+}
 function buildReview({name,folder,frames,edit:initial}){
  const review=require('./review');
  const R=REVIEW,M=R.margin,n=frames.length;
@@ -211,23 +225,22 @@ function buildReview({name,folder,frames,edit:initial}){
  put(stage,M,L.imageTop,innerW,L.image);
  const image=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,innerW,L.image));image.setImageScaling(3);image.setImageFrameStyle(0);
  put(image,0,10,innerW,L.image-20,stage,L.image);
- const pill=(colour)=>{const v=NSView.alloc().initWithFrame(NSMakeRect(0,0,10,22));v.setWantsLayer(true);try{v.layer().setBackgroundColor(cg(colour));v.layer().setCornerRadius(11);}catch(_){}const t=text('',{size:11,weight:0.3,colour:NSColor.whiteColor(),align:typeof NSTextAlignmentCenter!=='undefined'?NSTextAlignmentCenter:1});v.addSubview(t);return {v,t};};
+ const pill=(colour)=>{const v=NSView.alloc().initWithFrame(NSMakeRect(0,0,10,22));v.setWantsLayer(true);try{v.layer().setBackgroundColor(cg(colour));v.layer().setCornerRadius(11);}catch(_){}const t=text('',{size:11,weight:0.3,colour:NSColor.whiteColor()});v.addSubview(t);return {v,t};};
  const where=pill(NSColor.blackColor().colorWithAlphaComponent(0.6)),badge=pill(NSColor.systemRedColor());
  stage.addSubview(where.v);stage.addSubview(badge.v);
- const fit=(p,value,x,top,centre=false)=>{p.t.setStringValue(value);const w=Math.ceil(Number(p.t.fittingSize().width))+20;p.v.setFrame(NSMakeRect(centre?Math.round((innerW-w)/2):x,L.image-top-22,w,22));p.t.setFrame(NSMakeRect(0,3,w,15));};
+ const fit=(p,value,x,top,centre=false)=>{p.t.setStringValue(value);const w=Math.ceil(Number(p.t.fittingSize().width))+20;p.v.setFrame(NSMakeRect(centre?Math.round((innerW-w)/2):x,L.image-top-22,w,22));p.t.setFrame(NSMakeRect(10,3,w-20,15));};
  // Filmstrip scrubber: thumbnails, overlays for cuts, the kept-range frame and the playhead.
  const stripX=M,stripW=innerW,unit=stripW/Math.max(n,1);
  const strip=NSView.alloc().initWithFrame(NSMakeRect(0,0,stripW,R.strip));strip.setWantsLayer(true);
  try{strip.layer().setCornerRadius(6);strip.layer().setMasksToBounds(true);strip.layer().setBackgroundColor(cg(NSColor.quaternaryLabelColor()));}catch(_){}
  put(strip,stripX,L.stripTop,stripW,R.strip);
- let aspect=1;try{const first=NSImage.alloc().initWithContentsOfFile(folder+'/'+frames[0].file);aspect=Number(first.size().width)/Number(first.size().height)||1;}catch(_){}
- const tileW=Math.max(16,Math.round(R.strip*aspect)),tiles=Math.ceil(stripW/tileW);
+ let aspect=1;try{const first=loadImage(folder+'/'+frames[0].file);if(first)aspect=Number(first.size().width)/Number(first.size().height)||1;}catch(_){}
+ const tileW=Math.max(24,Math.round(R.strip*aspect)),tiles=Math.ceil(stripW/tileW),thumbs={};
  for(let k=0;k<tiles;k++){
   const i=Math.min(n-1,Math.floor((k*tileW+tileW/2)/stripW*n)),tile=CALayer.layer();
   tile.setFrame(NSMakeRect(k*tileW,0,tileW,R.strip));tile.setContentsGravity('resizeAspectFill');tile.setMasksToBounds(true);
-  // Small copies, so a long recording doesn't hold full-size images in memory.
-  try{const full=NSImage.alloc().initWithContentsOfFile(folder+'/'+frames[i].file),small=NSImage.alloc().initWithSize(NSMakeSize(tileW*2,R.strip*2));
-   small.lockFocus();full.drawInRect_fromRect_operation_fraction(NSMakeRect(0,0,tileW*2,R.strip*2),NSZeroRect,2,1);small.unlockFocus();tile.setContents(small);}catch(_){}
+  if(!(i in thumbs))thumbs[i]=thumbnail(folder+'/'+frames[i].file,tileW*2,R.strip*2);
+  if(thumbs[i])tile.setContents(thumbs[i]);
   strip.layer().addSublayer(tile);
  }
  const cuts=CALayer.layer();cuts.setFrame(NSMakeRect(0,0,stripW,R.strip));strip.layer().addSublayer(cuts);
@@ -241,8 +254,11 @@ function buildReview({name,folder,frames,edit:initial}){
  // An invisible slider over the strip does the scrubbing; its knob centres line up with each snapshot.
  const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,100,R.strip));
  let knob=20;try{knob=Number(slider.cell().knobThickness())||20;}catch(_){}
- slider.setMinValue(0);slider.setMaxValue(Math.max(n-1,0));slider.setContinuous(true);slider.setRefusesFirstResponder(true);slider.setEnabled(n>1);slider.setAlphaValue(0.011);
- put(slider,stripX+unit/2-knob/2,L.stripTop-R.overhang,stripW-unit+knob,R.strip+R.overhang*2);
+ // With few snapshots, cover the whole strip and widen the range so knob centres still land on each snapshot.
+ const wide=unit>knob,low=wide?(knob/unit-1)/2:0;
+ slider.setMinValue(low);slider.setMaxValue(Math.max(n-1,0)-low);slider.setContinuous(true);slider.setRefusesFirstResponder(true);slider.setEnabled(n>1);slider.setAlphaValue(0.011);
+ if(wide)put(slider,stripX,L.stripTop-R.overhang,stripW,R.strip+R.overhang*2);
+ else put(slider,stripX+unit/2-knob/2,L.stripTop-R.overhang,stripW-unit+knob,R.strip+R.overhang*2);
  function drawStrip(){
   cuts.setSublayers(null);
   for(const run of review.runs(frames,edit)){
@@ -263,7 +279,7 @@ function buildReview({name,folder,frames,edit:initial}){
  }
  // Under the strip: step on the left; Start Here, End Here and Leave Out on the right.
  const button=(title,x,top,w,key,action,{icon=null,tip=null,label=true}={})=>{
-  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(label?title:'');
+  const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(label||!icon?title:'');
   if(icon){b.setImage(icon);b.setImagePosition(label?2:1);}
   if(key)b.setKeyEquivalent(key);if(tip)b.setToolTip(tip);b.setCOSJSTargetFunction(action);return put(b,x,top,w,R.button.h);
  };
@@ -290,7 +306,7 @@ function buildReview({name,folder,frames,edit:initial}){
  let shown=-1;
  function update(){
   const kind=review.kindOf(frames,edit,at);
-  if(shown!==at){shown=at;try{image.setImage(NSImage.alloc().initWithContentsOfFile(folder+'/'+frames[at].file));}catch(_){image.setImage(null);}}
+  if(shown!==at){shown=at;image.setImage(loadImage(folder+'/'+frames[at].file));}
   image.setAlphaValue(kind==='kept'?1:0.4);
   const time=review.clock(frames[at]&&frames[at].capturedAt);
   fit(where,(at+1)+' of '+n+(time?' · '+time:''),0,L.image-12-22,true);
@@ -302,7 +318,7 @@ function buildReview({name,folder,frames,edit:initial}){
   const sum=review.summary(frames,edit);total.setStringValue(sum.text);create.setEnabled(sum.kept>0);reset.setEnabled(review.isEdited(edit));
   drawStrip();
  }
- slider.setCOSJSTargetFunction(()=>{const i=Math.round(Number(slider.doubleValue()));if(i!==at){at=i;update();}});
+ slider.setCOSJSTargetFunction(()=>{const i=Math.max(0,Math.min(n-1,Math.round(Number(slider.doubleValue()))));if(i!==at){at=i;update();}});
  update();
  // No title bar to speak of: the header inside says what this is. Esc and Cancel close it.
  const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|(1<<15),2,false);
