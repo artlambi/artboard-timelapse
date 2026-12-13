@@ -1,31 +1,66 @@
 const asyncAPI=require('sketch/async'),timers=require('timers');
-function panel(height){
- const window=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,360,height),1|128,2,false);
+// The Record / Continue prompt: a small alert-style panel centred over the document's window, with
+// the question, the document's name, an "always" switch-style checkbox, and
+// Not now / Record (Esc and Return once clicked into). It doesn't block editing: it hides while its document isn't in
+// front and closes on its own once the document is recording or gone.
+const OFFER={width:340,margin:20,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10};
+function offerText({resume,name}){
+ const title=resume?'Continue this recording?':'Record this exploration?';
+ const quoted='“'+String(name||'This document')+'”';
+ const body=resume?'Add today’s work to the time-lapse of '+quoted+'.':'Save your work on '+quoted+' as a time-lapse you can watch back.';
+ return {title,body,accept:resume?'Continue':'Record',always:'Always start and continue automatically'};
+}
+// Centre of the document window, or of the screen when there is no window to centre on.
+function centreOver(frame,size,screen){
+ const box=frame||screen;
+ const n=v=>Number(v);
+ return {x:Math.round(n(box.origin.x)+(n(box.size.width)-n(size.width))/2),y:Math.round(n(box.origin.y)+(n(box.size.height)-n(size.height))/2)};
+}
+function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDismiss}){
+ const O=OFFER,W=O.width,M=O.margin,text=offerText({resume,name}),textX=M,textW=W-M*2;
+ const fiber=asyncAPI.createFiber();let closed=false,timer,shown=false;
+ const field=(value,{size=13,weight=0,secondary=false,wrap=false}={})=>{
+  const f=wrap?NSTextField.wrappingLabelWithString(String(value)):NSTextField.labelWithString(String(value));
+  f.setFont(weight?NSFont.systemFontOfSize_weight(size,weight):NSFont.systemFontOfSize(size));
+  if(secondary)f.setTextColor(NSColor.secondaryLabelColor());
+  if(wrap){f.setPreferredMaxLayoutWidth(textW);f.setMaximumNumberOfLines(3);try{f.cell().setTruncatesLastVisibleLine(true);}catch(_){}}
+  return f;
+ };
+ const title=field(text.title,{size:15,weight:0.4}),body=field(text.body,{size:12,secondary:true,wrap:true});
+ let bodyH=32;try{bodyH=Math.min(48,Math.ceil(Number(body.fittingSize().height))||32);}catch(_){}
+ const always=NSButton.alloc().initWithFrame(NSMakeRect(0,0,textW,18));always.setButtonType(3);always.setTitle(text.always);
+ try{always.setControlSize(1);always.setFont(NSFont.systemFontOfSize(11));}catch(_){}
+ // Laid out top-down; y() turns a distance from the top into AppKit's bottom-up coordinates.
+ const titleTop=M+2,bodyTop=titleTop+20+O.titleGap,checkTop=bodyTop+bodyH+O.checkGap,buttonTop=checkTop+18+O.buttonGap;
+ const H=buttonTop+O.button.h+M,y=(t,h)=>H-t-h;
+ const window=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|128|(1<<15),2,false);
  window.setTitle('Artboard Time-lapse');window.setFloatingPanel(true);window.setHidesOnDeactivate(true);window.setReleasedWhenClosed(false);
- const screen=NSScreen.mainScreen().visibleFrame();
- window.setFrameTopLeftPoint(NSMakePoint(screen.origin.x+screen.size.width-380,screen.origin.y+screen.size.height-70));
- return window;
-}
-function label(window,text,x,y,w,h,size=13){
- const view=NSTextField.labelWithString(String(text));view.setFrame(NSMakeRect(x,y,w,h));view.setFont(NSFont.systemFontOfSize(size));
- view.setLineBreakMode(0);window.contentView().addSubview(view);return view;
-}
-function button(window,title,x,y,w,callback){
- const view=NSButton.alloc().initWithFrame(NSMakeRect(x,y,w,28));view.setTitle(title);view.setBezelStyle(1);view.setCOSJSTargetFunction(callback);
- window.contentView().addSubview(view);return view;
-}
-function offer({resume=false,name,isAvailable,isVisible,onAccept,onDismiss}){
- const fiber=asyncAPI.createFiber(),window=panel(176);let closed=false,timer;
+ try{window.setTitlebarAppearsTransparent(true);window.setTitleVisibility(1);window.setMovableByWindowBackground(true);
+  for(const kind of [0,1,2]){const b=window.standardWindowButton(kind);if(b)b.setHidden(true);}}catch(_){}
+ const content=window.contentView();
+ title.setFrame(NSMakeRect(textX,y(titleTop,20),textW,20));title.setLineBreakMode(4);content.addSubview(title);
+ body.setFrame(NSMakeRect(textX,y(bodyTop,bodyH),textW,bodyH));content.addSubview(body);
+ always.setFrame(NSMakeRect(textX,y(checkTop,18),textW,18));content.addSubview(always);
+ const bw=O.button.w,bh=O.button.h,by=y(buttonTop,bh);
+ const make=(label,x,key,callback)=>{const b=NSButton.alloc().initWithFrame(NSMakeRect(x,by,bw,bh));b.setTitle(label);b.setBezelStyle(1);b.setKeyEquivalent(key);b.setCOSJSTargetFunction(callback);content.addSubview(b);return b;};
  function close(){if(closed)return;closed=true;if(timer!==undefined)timers.clearInterval(timer);window.orderOut(null);window.close();fiber.cleanup();}
  fiber.onCleanup(()=>{if(timer!==undefined)timers.clearInterval(timer);if(!closed){closed=true;window.orderOut(null);window.close();}});
- label(window,resume?'Continue this recording?':'Record this exploration?',18,134,324,25,16);
- label(window,resume?'Add today’s work to the same time-lapse.':'Save your progress as a time-lapse.',18,105,324,22);
- label(window,name,18,82,324,20,11);
- const always=NSButton.alloc().initWithFrame(NSMakeRect(18,49,324,24));always.setButtonType(3);always.setTitle('Always start and continue automatically');window.contentView().addSubview(always);
- button(window,'Not now',136,12,94,()=>{close();onDismiss();});
- button(window,resume?'Continue':'Record',238,12,104,()=>{const automatic=Number(always.state())===1;close();if(isAvailable())onAccept(automatic);});
- timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible())window.orderFrontRegardless();else window.orderOut(null);},500);
- window.makeKeyAndOrderFront(null);return {close};
+ make('Not now',W-M-bw*2-O.between,'\u001b',()=>{close();onDismiss();});
+ make(text.accept,W-M-bw,'\r',()=>{const automatic=Number(always.state())===1;close();if(isAvailable())onAccept(automatic);});
+ // Centred over the document each time it (re)appears; between appearances it stays where the
+ // person dragged it.
+ function place(){
+  let frame=null;try{const w=getWindow&&getWindow();frame=w?w.frame():null;}catch(_){frame=null;}
+  let screen;try{screen=NSScreen.mainScreen().visibleFrame();}catch(_){screen={origin:{x:0,y:0},size:{width:W,height:H}};}
+  const at=centreOver(frame,{width:W,height:H},screen);window.setFrameOrigin(NSMakePoint(at.x,at.y));
+ }
+ // A panel that hides when Sketch isn't the active app comes back only once Sketch is in front again.
+ const appActive=()=>{try{return !!NSApp.isActive();}catch(_){return true;}};
+ // Shown without taking keyboard focus, so typing, Esc and Return keep going to Sketch. Esc and
+ // Return answer the prompt only after the person clicks into it.
+ function show(){if(!shown){place();shown=true;}window.orderFrontRegardless();}
+ timer=timers.setInterval(()=>{if(closed)return;if(!isAvailable()){close();return;}if(isVisible()){if(!window.isVisible()&&appActive())show();}else{window.orderOut(null);shown=false;}},500);
+ show();return {close};
 }
 // Settings: a small window laid out like macOS System Settings. Grouped rounded sections (Recording,
 // Save recordings to, Frames), labels on the left and controls on the right, switches for the frame
@@ -750,4 +785,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

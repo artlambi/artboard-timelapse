@@ -220,7 +220,7 @@ function considerDocument(doc,event,target){
  if(action==='start-new'&&savedRoot()){beginNew(doc,target,true);return;}
  const resume=action==='prompt-resume';
  ui.offer({resume,name:session?session.manifest.name:(target&&target.name)||'This document',
-  isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
+  getWindow:()=>documentWindow(doc.id),isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
   onDismiss:()=>{if(!resume){const key=ensureDocumentKey(doc);rememberDismissal(settings,key,doc.path);settings.setSessionVariable(seenKey(doc),true);}},
   onAccept:automatic=>{
    if(!getDocument(doc.id)||recordingIn(doc))return;

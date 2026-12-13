@@ -1910,35 +1910,85 @@ var TimeLapse = (() => {
     "src/native-ui.js"(exports, module) {
       var asyncAPI = __require("sketch/async");
       var timers = __require("timers");
-      function panel(height) {
-        const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 360, height), 1 | 128, 2, false);
+      var OFFER = { width: 340, margin: 20, titleGap: 4, checkGap: 14, buttonGap: 20, button: { w: 96, h: 28 }, between: 10 };
+      function offerText({ resume, name }) {
+        const title = resume ? "Continue this recording?" : "Record this exploration?";
+        const quoted = "\u201C" + String(name || "This document") + "\u201D";
+        const body = resume ? "Add today\u2019s work to the time-lapse of " + quoted + "." : "Save your work on " + quoted + " as a time-lapse you can watch back.";
+        return { title, body, accept: resume ? "Continue" : "Record", always: "Always start and continue automatically" };
+      }
+      function centreOver(frame, size, screen) {
+        const box = frame || screen;
+        const n = (v) => Number(v);
+        return { x: Math.round(n(box.origin.x) + (n(box.size.width) - n(size.width)) / 2), y: Math.round(n(box.origin.y) + (n(box.size.height) - n(size.height)) / 2) };
+      }
+      function offer({ resume = false, name, getWindow, isAvailable, isVisible, onAccept, onDismiss }) {
+        const O = OFFER, W = O.width, M = O.margin, text = offerText({ resume, name }), textX = M, textW = W - M * 2;
+        const fiber = asyncAPI.createFiber();
+        let closed = false, timer, shown = false;
+        const field = (value, { size = 13, weight = 0, secondary = false, wrap = false } = {}) => {
+          const f = wrap ? NSTextField.wrappingLabelWithString(String(value)) : NSTextField.labelWithString(String(value));
+          f.setFont(weight ? NSFont.systemFontOfSize_weight(size, weight) : NSFont.systemFontOfSize(size));
+          if (secondary) f.setTextColor(NSColor.secondaryLabelColor());
+          if (wrap) {
+            f.setPreferredMaxLayoutWidth(textW);
+            f.setMaximumNumberOfLines(3);
+            try {
+              f.cell().setTruncatesLastVisibleLine(true);
+            } catch (_) {
+            }
+          }
+          return f;
+        };
+        const title = field(text.title, { size: 15, weight: 0.4 }), body = field(text.body, { size: 12, secondary: true, wrap: true });
+        let bodyH = 32;
+        try {
+          bodyH = Math.min(48, Math.ceil(Number(body.fittingSize().height)) || 32);
+        } catch (_) {
+        }
+        const always = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, textW, 18));
+        always.setButtonType(3);
+        always.setTitle(text.always);
+        try {
+          always.setControlSize(1);
+          always.setFont(NSFont.systemFontOfSize(11));
+        } catch (_) {
+        }
+        const titleTop = M + 2, bodyTop = titleTop + 20 + O.titleGap, checkTop = bodyTop + bodyH + O.checkGap, buttonTop = checkTop + 18 + O.buttonGap;
+        const H = buttonTop + O.button.h + M, y = (t, h) => H - t - h;
+        const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1 | 128 | 1 << 15, 2, false);
         window.setTitle("Artboard Time-lapse");
         window.setFloatingPanel(true);
         window.setHidesOnDeactivate(true);
         window.setReleasedWhenClosed(false);
-        const screen = NSScreen.mainScreen().visibleFrame();
-        window.setFrameTopLeftPoint(NSMakePoint(screen.origin.x + screen.size.width - 380, screen.origin.y + screen.size.height - 70));
-        return window;
-      }
-      function label(window, text, x, y, w, h, size = 13) {
-        const view = NSTextField.labelWithString(String(text));
-        view.setFrame(NSMakeRect(x, y, w, h));
-        view.setFont(NSFont.systemFontOfSize(size));
-        view.setLineBreakMode(0);
-        window.contentView().addSubview(view);
-        return view;
-      }
-      function button(window, title, x, y, w, callback) {
-        const view = NSButton.alloc().initWithFrame(NSMakeRect(x, y, w, 28));
-        view.setTitle(title);
-        view.setBezelStyle(1);
-        view.setCOSJSTargetFunction(callback);
-        window.contentView().addSubview(view);
-        return view;
-      }
-      function offer({ resume = false, name, isAvailable, isVisible, onAccept, onDismiss }) {
-        const fiber = asyncAPI.createFiber(), window = panel(176);
-        let closed = false, timer;
+        try {
+          window.setTitlebarAppearsTransparent(true);
+          window.setTitleVisibility(1);
+          window.setMovableByWindowBackground(true);
+          for (const kind of [0, 1, 2]) {
+            const b = window.standardWindowButton(kind);
+            if (b) b.setHidden(true);
+          }
+        } catch (_) {
+        }
+        const content = window.contentView();
+        title.setFrame(NSMakeRect(textX, y(titleTop, 20), textW, 20));
+        title.setLineBreakMode(4);
+        content.addSubview(title);
+        body.setFrame(NSMakeRect(textX, y(bodyTop, bodyH), textW, bodyH));
+        content.addSubview(body);
+        always.setFrame(NSMakeRect(textX, y(checkTop, 18), textW, 18));
+        content.addSubview(always);
+        const bw = O.button.w, bh = O.button.h, by = y(buttonTop, bh);
+        const make = (label, x, key, callback) => {
+          const b = NSButton.alloc().initWithFrame(NSMakeRect(x, by, bw, bh));
+          b.setTitle(label);
+          b.setBezelStyle(1);
+          b.setKeyEquivalent(key);
+          b.setCOSJSTargetFunction(callback);
+          content.addSubview(b);
+          return b;
+        };
         function close() {
           if (closed) return;
           closed = true;
@@ -1955,32 +2005,60 @@ var TimeLapse = (() => {
             window.close();
           }
         });
-        label(window, resume ? "Continue this recording?" : "Record this exploration?", 18, 134, 324, 25, 16);
-        label(window, resume ? "Add today\u2019s work to the same time-lapse." : "Save your progress as a time-lapse.", 18, 105, 324, 22);
-        label(window, name, 18, 82, 324, 20, 11);
-        const always = NSButton.alloc().initWithFrame(NSMakeRect(18, 49, 324, 24));
-        always.setButtonType(3);
-        always.setTitle("Always start and continue automatically");
-        window.contentView().addSubview(always);
-        button(window, "Not now", 136, 12, 94, () => {
+        make("Not now", W - M - bw * 2 - O.between, "\x1B", () => {
           close();
           onDismiss();
         });
-        button(window, resume ? "Continue" : "Record", 238, 12, 104, () => {
+        make(text.accept, W - M - bw, "\r", () => {
           const automatic = Number(always.state()) === 1;
           close();
           if (isAvailable()) onAccept(automatic);
         });
+        function place() {
+          let frame = null;
+          try {
+            const w = getWindow && getWindow();
+            frame = w ? w.frame() : null;
+          } catch (_) {
+            frame = null;
+          }
+          let screen;
+          try {
+            screen = NSScreen.mainScreen().visibleFrame();
+          } catch (_) {
+            screen = { origin: { x: 0, y: 0 }, size: { width: W, height: H } };
+          }
+          const at = centreOver(frame, { width: W, height: H }, screen);
+          window.setFrameOrigin(NSMakePoint(at.x, at.y));
+        }
+        const appActive = () => {
+          try {
+            return !!NSApp.isActive();
+          } catch (_) {
+            return true;
+          }
+        };
+        function show() {
+          if (!shown) {
+            place();
+            shown = true;
+          }
+          window.orderFrontRegardless();
+        }
         timer = timers.setInterval(() => {
           if (closed) return;
           if (!isAvailable()) {
             close();
             return;
           }
-          if (isVisible()) window.orderFrontRegardless();
-          else window.orderOut(null);
+          if (isVisible()) {
+            if (!window.isVisible() && appActive()) show();
+          } else {
+            window.orderOut(null);
+            shown = false;
+          }
         }, 500);
-        window.makeKeyAndOrderFront(null);
+        show();
         return { close };
       }
       var MODES = [["ask", "Ask before recording"], ["auto", "Record automatically"], ["manual", "Only when I start it"]];
@@ -2023,7 +2101,7 @@ var TimeLapse = (() => {
         const H = top - S.sectionGap + M + S.button.h + M;
         const y = (t, h) => H - t - h;
         const view = NSView.alloc().initWithFrame(NSMakeRect(0, 0, W, H));
-        const label2 = (value, x, t, w, h, { size = 13, weight = 0, secondary = false, wrap = false } = {}) => {
+        const label = (value, x, t, w, h, { size = 13, weight = 0, secondary = false, wrap = false } = {}) => {
           const field = wrap ? NSTextField.wrappingLabelWithString(String(value)) : NSTextField.labelWithString(String(value));
           field.setFont(weight ? NSFont.systemFontOfSize_weight(size, weight) : NSFont.systemFontOfSize(size));
           if (secondary) field.setTextColor(NSColor.secondaryLabelColor());
@@ -2031,7 +2109,7 @@ var TimeLapse = (() => {
           return field;
         };
         const group = (section) => {
-          view.addSubview(label2(section.title, M + 2, section.header, boxW, S.header, { size: 13, weight: 0.3 }));
+          view.addSubview(label(section.title, M + 2, section.header, boxW, S.header, { size: 13, weight: 0.3 }));
           const box = NSBox.alloc().initWithFrame(NSMakeRect(M, y(section.box, section.h), boxW, section.h));
           box.setBoxType(4);
           box.setTitlePosition(0);
@@ -2065,7 +2143,7 @@ var TimeLapse = (() => {
           return { rows, put };
         };
         const rec = group(placed[0]), r0 = rec.rows[0];
-        const modeLabel = label2("When you edit a document", 0, 0, 0, 0);
+        const modeLabel = label("When you edit a document", 0, 0, 0, 0);
         rec.put(r0, modeLabel, S.inset, Math.round((S.row - 17) / 2), 220, 17);
         const popup = NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(0, 0, 10, 10), false);
         for (const [, title] of MODES) popup.addItemWithTitle(title);
@@ -2073,7 +2151,7 @@ var TimeLapse = (() => {
         popup.sizeToFit();
         const pw = Math.max(200, Number(popup.frame().size.width));
         rec.put(r0, popup, boxW - S.inset - pw + 3, Math.round((S.row - 25) / 2), pw, 25);
-        const note = label2("", M + 2, placed[0].note, boxW - 4, 30, { size: 11, secondary: true, wrap: true });
+        const note = label("", M + 2, placed[0].note, boxW - 4, 30, { size: 11, secondary: true, wrap: true });
         view.addSubview(note);
         const describe = () => note.setStringValue(MODE_NOTES[MODES[Number(popup.indexOfSelectedItem())][0]]);
         describe();
@@ -2095,7 +2173,7 @@ var TimeLapse = (() => {
         const sw = Number(show.frame().size.width);
         save.put(r1, show, boxW - S.inset - cw + 6 - sw - S.buttonGap, Math.round((S.tallRow - 28) / 2), sw, 28);
         const textX = S.inset + 38, textW = boxW - textX - (S.inset + cw + sw + S.buttonGap) - 4;
-        const name = save.put(r1, label2("", 0, 0, 0, 0, { weight: 0.23 }), textX, 10, textW, 17), where = save.put(r1, label2("", 0, 0, 0, 0, { size: 11, secondary: true }), textX, 30, textW, 15);
+        const name = save.put(r1, label("", 0, 0, 0, 0, { weight: 0.23 }), textX, 10, textW, 17), where = save.put(r1, label("", 0, 0, 0, 0, { size: 11, secondary: true }), textX, 30, textW, 15);
         name.setLineBreakMode(5);
         where.setLineBreakMode(5);
         const showFolderInfo = () => {
@@ -2129,8 +2207,8 @@ var TimeLapse = (() => {
         });
         const frames = group(placed[2]);
         const option = (row, title, detail, on) => {
-          frames.put(row, label2(title, 0, 0, 0, 0), S.inset, 10, boxW - S.inset * 2 - 60, 17);
-          frames.put(row, label2(detail, 0, 0, 0, 0, { size: 11, secondary: true }), S.inset, 30, boxW - S.inset * 2 - 60, 15);
+          frames.put(row, label(title, 0, 0, 0, 0), S.inset, 10, boxW - S.inset * 2 - 60, 17);
+          frames.put(row, label(detail, 0, 0, 0, 0, { size: 11, secondary: true }), S.inset, 30, boxW - S.inset * 2 - 60, 15);
           let toggle;
           try {
             toggle = NSSwitch.alloc().initWithFrame(NSMakeRect(0, 0, 38, 22));
@@ -2432,23 +2510,23 @@ var TimeLapse = (() => {
         }
       }
       function controlButton() {
-        const { w, h } = INDICATOR.button, button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, h));
-        button2.setTitle("");
-        button2.setImagePosition(1);
+        const { w, h } = INDICATOR.button, button = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, h));
+        button.setTitle("");
+        button.setImagePosition(1);
         try {
-          button2.setBordered(false);
-          button2.setWantsLayer(true);
+          button.setBordered(false);
+          button.setWantsLayer(true);
           const hover = CALayer.layer();
           hover.setFrame(NSMakeRect(0, 0, w, h));
           hover.setCornerRadius(h / 2);
           hover.setHidden(true);
-          button2.layer().insertSublayer_atIndex(hover, 0);
-          return { button: button2, hover, key: null, show(inside) {
-            hover.setHidden(!inside || button2.isHidden());
+          button.layer().insertSublayer_atIndex(hover, 0);
+          return { button, hover, key: null, show(inside) {
+            hover.setHidden(!inside || button.isHidden());
           } };
         } catch (_) {
-          button2.setBezelStyle(11);
-          return { button: button2, hover: null, key: null, show() {
+          button.setBezelStyle(11);
+          return { button, hover: null, key: null, show() {
           } };
         }
       }
@@ -2568,18 +2646,18 @@ var TimeLapse = (() => {
         }
       }
       function iconButton(name, description) {
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, BANNER.icon, BANNER.icon));
-        button2.setBordered(false);
-        button2.setTitle("");
-        button2.setImagePosition(1);
-        button2.setImage(symbol(name, description, { size: BANNER.symbol, weight: 0 }));
+        const button = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, BANNER.icon, BANNER.icon));
+        button.setBordered(false);
+        button.setTitle("");
+        button.setImagePosition(1);
+        button.setImage(symbol(name, description, { size: BANNER.symbol, weight: 0 }));
         try {
-          button2.setContentTintColor(NSColor.secondaryLabelColor());
+          button.setContentTintColor(NSColor.secondaryLabelColor());
         } catch (_) {
         }
-        button2.setToolTip(description);
-        button2.setAccessibilityLabel(description);
-        return button2;
+        button.setToolTip(description);
+        button.setAccessibilityLabel(description);
+        return button;
       }
       function countdownRing(seconds) {
         const { box, radius, width } = BANNER.ring, view = layerView(box, box), c = box / 2;
@@ -2607,12 +2685,12 @@ var TimeLapse = (() => {
       function savedBanner({ window, text, onReveal, showFor = BANNER.showMs }) {
         if (!window) return null;
         if (shownBanner) shownBanner.close();
-        const font = NSFont.systemFontOfSize(BANNER.font), label2 = NSTextField.labelWithString(String(text));
-        label2.setFont(font);
-        label2.setTextColor(NSColor.labelColor());
-        label2.setLineBreakMode(4);
-        label2.sizeToFit();
-        const size = label2.frame().size, area = canvasArea(window);
+        const font = NSFont.systemFontOfSize(BANNER.font), label = NSTextField.labelWithString(String(text));
+        label.setFont(font);
+        label.setTextColor(NSColor.labelColor());
+        label.setLineBreakMode(4);
+        label.sizeToFit();
+        const size = label.frame().size, area = canvasArea(window);
         const layout = bannerLayout({ labelWidth: Number(size.width), labelHeight: Number(size.height), areaX: area.x, areaWidth: area.width });
         if (!layout) return null;
         const container = pillContainer({ width: layout.width, height: BANNER.height, radius: BANNER.radius }), box = container.view, content = container.content;
@@ -2621,7 +2699,7 @@ var TimeLapse = (() => {
         const reveal = iconButton("arrow.up.right.circle", "Show in Finder"), close = iconButton("xmark.circle", "Close");
         box.setFrame(NSMakeRect(layout.x, layout.y, layout.width, BANNER.height));
         content.setFrame(NSMakeRect(0, 0, layout.width, BANNER.height));
-        label2.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
+        label.setFrame(NSMakeRect(layout.label.x, layout.label.y, layout.label.w, layout.label.h));
         reveal.setFrame(NSMakeRect(layout.reveal.x, layout.reveal.y, BANNER.icon, BANNER.icon));
         close.setFrame(NSMakeRect(layout.close.x, layout.close.y, BANNER.icon, BANNER.icon));
         let ring = null;
@@ -2634,7 +2712,7 @@ var TimeLapse = (() => {
           const off = (BANNER.ring.box - BANNER.icon) / 2;
           ring.setFrame(NSMakeRect(layout.close.x - off, layout.close.y - off, BANNER.ring.box, BANNER.ring.box));
         }
-        for (const view of [label2, reveal, ring, close]) if (view) content.addSubview(view);
+        for (const view of [label, reveal, ring, close]) if (view) content.addSubview(view);
         const fiber = asyncAPI.createFiber();
         let closed = false, timer;
         function dismiss() {
@@ -2760,55 +2838,55 @@ var TimeLapse = (() => {
         } };
       }
       function overlayPanel({ margin = 0, passThrough = false } = {}) {
-        const panel2 = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 10, 10), 128, 2, false);
-        panel2.setOpaque(false);
-        panel2.setBackgroundColor(NSColor.clearColor());
-        panel2.setHasShadow(false);
-        panel2.setReleasedWhenClosed(false);
-        panel2.setBecomesKeyOnlyIfNeeded(true);
-        panel2.setHidesOnDeactivate(false);
+        const panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, 10, 10), 128, 2, false);
+        panel.setOpaque(false);
+        panel.setBackgroundColor(NSColor.clearColor());
+        panel.setHasShadow(false);
+        panel.setReleasedWhenClosed(false);
+        panel.setBecomesKeyOnlyIfNeeded(true);
+        panel.setHidesOnDeactivate(false);
         try {
-          panel2.setAnimationBehavior(2);
+          panel.setAnimationBehavior(2);
         } catch (_) {
         }
-        panel2.setIgnoresMouseEvents(passThrough);
+        panel.setIgnoresMouseEvents(passThrough);
         const root = NSView.alloc().initWithFrame(NSMakeRect(0, 0, 10, 10));
-        panel2.setContentView(root);
+        panel.setContentView(root);
         let parent = null, shown = false;
         return {
-          panel: panel2,
+          panel,
           root,
           margin,
           attach(window) {
             if (parent && parent.isEqual(window)) return false;
-            if (parent) parent.removeChildWindow(panel2);
+            if (parent) parent.removeChildWindow(panel);
             parent = window;
-            window.addChildWindow_ordered(panel2, 1);
+            window.addChildWindow_ordered(panel, 1);
             return true;
           },
           // Follow the window's appearance: a panel would otherwise take the app's.
           match(window) {
             try {
               const a = window.effectiveAppearance();
-              if (!panel2.appearance() || String(panel2.appearance().name()) !== String(a.name())) panel2.setAppearance(a);
+              if (!panel.appearance() || String(panel.appearance().name()) !== String(a.name())) panel.setAppearance(a);
             } catch (_) {
             }
           },
           // Place the panel over a rect given in the window's content-view coordinates, plus the margin.
           place(window, rect) {
             const r = NSMakeRect(Number(rect.origin.x) - margin, Number(rect.origin.y) - margin, Number(rect.size.width) + margin * 2, Number(rect.size.height) + margin * 2);
-            panel2.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r, null)), true);
+            panel.setFrame_display(window.convertRectToScreen(window.contentView().convertRect_toView(r, null)), true);
             root.setFrame(NSMakeRect(0, 0, Number(r.size.width), Number(r.size.height)));
             if (!shown) {
-              panel2.setAlphaValue(1);
-              panel2.setIgnoresMouseEvents(passThrough);
+              panel.setAlphaValue(1);
+              panel.setIgnoresMouseEvents(passThrough);
               shown = true;
             }
           },
           hide() {
             if (shown) {
-              panel2.setAlphaValue(0);
-              panel2.setIgnoresMouseEvents(true);
+              panel.setAlphaValue(0);
+              panel.setIgnoresMouseEvents(true);
               shown = false;
             }
           },
@@ -2816,10 +2894,10 @@ var TimeLapse = (() => {
             return shown;
           },
           close() {
-            if (parent) parent.removeChildWindow(panel2);
+            if (parent) parent.removeChildWindow(panel);
             parent = null;
-            panel2.orderOut(null);
-            panel2.close();
+            panel.orderOut(null);
+            panel.close();
           }
         };
       }
@@ -2863,11 +2941,11 @@ var TimeLapse = (() => {
         count.setWantsLayer(true);
         const light = recordingLight();
         lightGroup.content.addSubview(light.view);
-        const button2 = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
-        button2.setBordered(false);
-        button2.setTitle("");
-        button2.setTransparent(true);
-        lightGroup.content.addSubview(button2);
+        const button = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
+        button.setBordered(false);
+        button.setTitle("");
+        button.setTransparent(true);
+        lightGroup.content.addSubview(button);
         const tip = tooltipView();
         const toggleControl = controlButton(), stopControl = controlButton(), toggleButton = toggleControl.button, stopButton = stopControl.button;
         const shields = {
@@ -2895,7 +2973,7 @@ var TimeLapse = (() => {
           const tipPanel = overlayPanel({ margin: TOOLTIP.margin + 16, passThrough: true });
           tipPanel.hide();
           const font = NSFont.systemFontOfSize(TOOLTIP.font);
-          function label2(color) {
+          function label(color) {
             const field = NSTextField.labelWithString("");
             field.setFont(font);
             field.setTextColor(color);
@@ -2923,8 +3001,8 @@ var TimeLapse = (() => {
             if (!text) return;
             if (!box) {
               box = tooltipBox();
-              title = label2(NSColor.labelColor());
-              detail = label2(NSColor.secondaryLabelColor());
+              title = label(NSColor.labelColor());
+              detail = label(NSColor.secondaryLabelColor());
               box.content.addSubview(title);
               box.content.addSubview(detail);
               tipPanel.root.addSubview(box.view);
@@ -2999,8 +3077,8 @@ var TimeLapse = (() => {
         shields.toggle.button.setCOSJSTargetFunction(doToggle);
         stopButton.setCOSJSTargetFunction(doStop);
         shields.stop.button.setCOSJSTargetFunction(doStop);
-        shields.light.button.setCOSJSTargetFunction(() => button2.performClick(null));
-        button2.setCOSJSTargetFunction(() => {
+        shields.light.button.setCOSJSTargetFunction(() => button.performClick(null));
+        button.setCOSJSTargetFunction(() => {
           tip.dismiss();
           if (!status || closed) return;
           const menu = NSMenu.alloc().initWithTitle("Artboard Time-lapse");
@@ -3039,7 +3117,7 @@ var TimeLapse = (() => {
           setPulse(light, !paused);
           toggleButton.setImage(paused ? pillIcon("play", "Resume", "play.fill") : pillIcon("pause", "Pause", "pause.fill"));
           toggleButton.setAccessibilityLabel(paused ? "Resume recording" : "Pause recording");
-          button2.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
+          button.setAccessibilityLabel("Time-lapse " + (paused ? "paused" : "recording") + ", " + frameLabel(status.count));
           count.setAccessibilityLabel(frameLabel(status.count) + ", " + videoLength(status.count, status.fps || 10, status.holdSeconds ?? 2) + " of video");
           tip.refresh();
         }
@@ -3172,7 +3250,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { countdownRing, offer, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
@@ -3626,6 +3704,7 @@ var TimeLapse = (() => {
         ui.offer({
           resume,
           name: session ? session.manifest.name : target && target.name || "This document",
+          getWindow: () => documentWindow(doc.id),
           isAvailable: () => !!getDocument(doc.id) && !recordingIn(doc),
           isVisible: () => visible(doc),
           onDismiss: () => {

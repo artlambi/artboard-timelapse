@@ -4,19 +4,21 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 function fixture(){
  const buttons=[],fibers=[],scheduled=new Map();let visible=false,next=0;
  const noop=()=>{};
- const window={setTitle:noop,setFloatingPanel:noop,setHidesOnDeactivate:noop,setReleasedWhenClosed:noop,setFrameTopLeftPoint:noop,
-  contentView:()=>({addSubview:noop}),orderOut:()=>visible=false,close:()=>visible=false,orderFrontRegardless:()=>visible=true,makeKeyAndOrderFront:()=>visible=true};
+ // Anything the code calls that a test doesn't care about answers with another stub.
+ const stub=(extra={})=>new Proxy(extra,{get:(t,k)=>k in t?t[k]:(k==='then'?undefined:()=>stub())});
+ const window=stub({contentView:()=>stub(),orderOut:()=>visible=false,close:()=>visible=false,orderFrontRegardless:()=>visible=true,makeKeyAndOrderFront:()=>{window.becameKey=true;visible=true;},isVisible:()=>visible,
+  setFrameOrigin:p=>window.origin=p});
  const timers={setInterval:fn=>{const id=next++;scheduled.set(id,fn);return id;},clearInterval:id=>scheduled.delete(id)};
  const asyncAPI={createFiber:()=>{let cb;const fiber={onCleanup:fn=>cb=fn,cleanup:()=>cb&&cb()};fibers.push(fiber);return fiber;}};
- const makeButton=()=>{const b={setTitle:t=>b.title=t,setBezelStyle:noop,setCOSJSTargetFunction:fn=>b.click=fn,setButtonType:noop,state:()=>0};buttons.push(b);return b;};
+ const makeButton=()=>{const b=stub({setTitle:t=>b.title=t,setCOSJSTargetFunction:fn=>b.click=fn,state:()=>0});buttons.push(b);return b;};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/native-ui.js'),'utf8'),{
   module,require:id=>id==='timers'?timers:asyncAPI,
   NSPanel:{alloc:()=>({initWithContentRect_styleMask_backing_defer:()=>window})},
-  NSScreen:{mainScreen:()=>({visibleFrame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})})},NSMakeRect:noop,NSMakePoint:noop,
-  NSTextField:{labelWithString:()=>({setFrame:noop,setFont:noop,setLineBreakMode:noop})},NSFont:{systemFontOfSize:noop},NSButton:{alloc:()=>({initWithFrame:makeButton})}
+  NSScreen:{mainScreen:()=>({visibleFrame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})})},NSMakeRect:noop,NSMakePoint:(x,y)=>({x,y}),
+  NSTextField:stub(),NSFont:stub(),NSColor:stub(),NSView:stub(),CALayer:stub(),NSApp:stub({isActive:()=>true}),NSButton:{alloc:()=>({initWithFrame:makeButton})}
  });
- return {ui:module.exports,buttons,fibers,scheduled,visible:()=>visible,tick:()=>Array.from(scheduled.values()).forEach(fn=>fn())};
+ return {ui:module.exports,window,buttons,fibers,scheduled,visible:()=>visible,tick:()=>Array.from(scheduled.values()).forEach(fn=>fn())};
 }
 for(const action of ['Not now','Record','runtime cleanup'])test(`${action} permanently closes a prompt when its timer ID is zero`,()=>{
  const f=fixture();let dismissed=0,accepted=0;
@@ -210,4 +212,18 @@ test('settings show the save folder by name, with its location shortened to ~, a
  assert.deepEqual({...folderParts('/Volumes/Work/Time-lapses','/Users/me')},{name:'Time-lapses',where:'/Volumes/Work'});
  assert.equal(folderParts(null).name,'Not chosen yet');
  assert.deepEqual(Object.keys(MODE_NOTES).sort(),['ask','auto','manual']);
+});
+
+test('the Record prompt opens centred over its document window, or the screen without one',()=>{
+ const {centreOver,offerText}=fixture().ui;
+ const screen={origin:{x:0,y:0},size:{width:1000,height:800}};
+ assert.deepEqual({...centreOver({origin:{x:100,y:50},size:{width:1200,height:900}},{width:340,height:180},screen)},{x:530,y:410});
+ assert.deepEqual({...centreOver(null,{width:340,height:180},screen)},{x:330,y:310});
+ assert.match(offerText({resume:false,name:'Logo'}).body,/“Logo”/);
+ assert.equal(offerText({resume:true,name:'Logo'}).accept,'Continue');
+});
+test('the Record prompt is placed over the document window when it opens',()=>{
+ const f=fixture();
+ f.ui.offer({name:'Test',getWindow:()=>({frame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})}),isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept(){}});
+ assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');assert.notEqual(f.window.becameKey,true,'never takes focus on its own');
 });
