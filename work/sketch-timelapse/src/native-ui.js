@@ -606,7 +606,25 @@ function rectInContent(view,window){
  const screen=own.convertRectToScreen(view.convertRect_toView(view.bounds(),null));
  return window.contentView().convertRect_fromView(window.convertRectFromScreen(screen),null);
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish}){
+// Whether the person is using Sketch: the pointer moved, or a mouse button was held, within the
+// last `ms` while Sketch is the active app. Polled from the recording's 250 ms tick (no event
+// monitors). Trackpad scrolling and pinching don't move the pointer and aren't seen.
+function activityMonitor({clock=Date.now}={}){
+ let last=null,activeAt=clock();
+ const appActive=()=>{try{return !!NSApp.isActive();}catch(_){return true;}};
+ return {
+  sample(){
+   try{
+    if(!appActive()){last=null;return;}
+    const p=NSEvent.mouseLocation(),key=Math.round(Number(p.x))+','+Math.round(Number(p.y));
+    if(Number(NSEvent.pressedMouseButtons())>0||(last!==null&&key!==last))activeAt=clock();
+    last=key;
+   }catch(_){}
+  },
+  idleFor(ms){return !appActive()||clock()-activeAt>=ms;}
+ };
+}
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,confirm=confirmFinish,isIdle=()=>true}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);holder.setHidden(true);
  // The invisible panel over the indicator: transparent buttons in the same places take the pointer and
@@ -776,7 +794,9 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    if(textKey!==key){render();key=textKey;resized=true;}
    else if(isDark(holder)!==dark){dark=!dark;colour();}
    const now=clock(),size=window.contentView().frame().size,contentWidth=Number(size.width),contentHeight=Number(size.height);
-   if(contentWidth!==width||now-scannedAt>=RESCAN_MS){
+   // The scan walks the toolbar's accessibility tree (~60 ms), so the periodic one waits until the
+   // person is idle; the first placement and window resizes scan right away.
+   if(contentWidth!==width||scannedAt===-Infinity||now-scannedAt>=RESCAN_MS&&isIdle()){
     const current=holder.isHidden()?null:{x:Number(holder.frame().origin.x),w:Number(holder.frame().size.width)};
     items=toolbarItems(window,current);scannedAt=now;width=contentWidth;height=contentHeight;place(window);
    }else if(resized||contentHeight!==height){height=contentHeight;place(window);}
@@ -785,4 +805,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

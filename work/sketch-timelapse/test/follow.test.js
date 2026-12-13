@@ -60,3 +60,12 @@ test('only pixel-affecting changes count as edits worth exporting',()=>{
 test('layer-list disclosure and ruler guides are not artwork edits',()=>{
  for(const suffix of ['.layerListExpandedType','.layers[0].layerListExpandedType','.horizontalRulerData.guides[0]','.verticalRulerData.guides[0]'])assert.equal(findEditedTarget(doc,[change('pages[0].layers[1]'+suffix)]),null);
 });
+test('edits inside the recorded artboard are recognised from one layer lookup',()=>{
+ const pageA={id:'P',type:'Page'},board={id:'A',index:1,parent:pageA},other=(p)=>({path:p,type:1});
+ const d={pages:[{id:'Q'},pageA],getLayerWithID:id=>id==='A'?board:null};
+ const {onlyTouches}=require('../src/follow');
+ assert.equal(onlyTouches(d,[other('pages[1].layers[1].layers[0].style')],'A'),true);
+ assert.equal(onlyTouches(d,[other('pages[1].layers[1].layers[0].style'),other('pages[1].layers[0].layers[2].frame.x')],'A'),false);
+ assert.equal(onlyTouches(d,[other('pages[0].layers[1].layers[0].style')],'A'),false,'same index on another page');
+ assert.equal(onlyTouches(d,[other('pages[1].layers[1].layers[0].style')],'gone'),false);
+});

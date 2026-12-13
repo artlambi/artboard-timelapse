@@ -102,3 +102,18 @@ test('jpegInfo reads the size from the start-of-frame marker and rejects truncat
  assert.deepEqual([jpegInfo(jpeg(0,1920,1440)).width,jpegInfo(jpeg(0,1920,1440)).height],[1920,1440]);
  assert.throws(()=>jpegInfo(jpeg().subarray(0,10)));assert.throws(()=>jpegInfo(png()));
 });
+// A stand-in for a frame Sketch wrote to disk (sketch-adapter's native frame).
+function nativeFrame(dir,bytes){
+ fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,'board.png');fs.writeFileSync(file,bytes);let discarded=false;
+ return {native:true,header:()=>bytes.subarray(0,64),sameAs:other=>Buffer.compare(fs.readFileSync(other),fs.readFileSync(file))===0,
+  moveTo:destination=>{if(fs.existsSync(destination))throw Error('exists');fs.renameSync(file,destination);},discard:()=>{discarded=true;fs.rmSync(dir,{recursive:true,force:true});},discarded:()=>discarded};
+}
+test('frames Sketch wrote to disk are moved into place, duplicates dropped, and the scratch folder cleared',t=>{
+ const s=createSession(root(t),target),scratch=path.join(s.folder,'.capture');
+ const first=nativeFrame(scratch,png());assert.equal(appendFrame(s,first,1).count,1);assert.equal(first.discarded(),true);
+ assert.equal(s.manifest.pixelWidth,3);assert.ok(fs.existsSync(path.join(s.folder,'frame-000001.png')));
+ const same=nativeFrame(scratch,png());assert.equal(appendFrame(s,same,2).retained,false);assert.equal(fs.existsSync(scratch),false);
+ const changed=nativeFrame(scratch,png([0,0,255,255]));assert.equal(appendFrame(s,changed,3).count,2);
+ assert.equal(loadSession(s.folder).manifest.frames.length,2);
+ const wrong=nativeFrame(scratch,png([0,0,0,255],4,4));assert.throws(()=>appendFrame(s,wrong,4),/dimensions changed/);assert.equal(wrong.discarded(),true);
+});

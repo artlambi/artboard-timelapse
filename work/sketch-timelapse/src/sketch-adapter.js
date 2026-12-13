@@ -10,8 +10,29 @@ function resolveTarget(documentId,layerId){
 function captureOptions(format){
  return format==='jpg'?{formats:'jpg',compression:0.9,scales:'1',output:false,trimmed:false}:{formats:'png',scales:'1',output:false,trimmed:false,saveForWeb:true};
 }
-function capture(target,format='png'){
- return sketch.export(target.layer,captureOptions(format));
+// With a folder, Sketch writes the frame to disk itself and the image never becomes a JavaScript
+// Buffer: turning a 0.5 MB frame into a Buffer and back into NSData to save it cost ~50 ms of
+// Sketch's main thread per frame. The export goes to a scratch folder (named by the layer, which
+// can contain slashes), then session.appendFrame compares and moves it natively.
+function capture(target,format='png',folder=null){
+ if(!folder)return sketch.export(target.layer,captureOptions(format));
+ const files=NSFileManager.defaultManager(),scratch=folder+'/.capture';
+ files.removeItemAtPath_error(scratch,null);
+ sketch.export(target.layer,{...captureOptions(format),output:scratch,overwriting:true});
+ const found=files.subpathsAtPath(scratch);let file=null;
+ for(let i=0;found&&i<found.count();i++){const sub=String(found.objectAtIndex(i));if(sub.toLowerCase().endsWith('.'+format)){file=scratch+'/'+sub;break;}}
+ if(!file){files.removeItemAtPath_error(scratch,null);throw Error('Sketch didn’t export the frame.');}
+ return nativeFrame(file,scratch);
+}
+function nativeFrame(file,scratch){
+ const files=NSFileManager.defaultManager();
+ return {
+  native:true,
+  header(){const handle=NSFileHandle.fileHandleForReadingAtPath(file);if(!handle)throw Error('Sketch didn’t export the frame.');try{return Buffer.from(handle.readDataOfLength(65536));}finally{handle.closeFile();}},
+  sameAs(other){const a=NSData.dataWithContentsOfFile(other),b=NSData.dataWithContentsOfFile(file);return !!(a&&b&&a.isEqualToData(b));},
+  moveTo(destination){const error=MOPointer.alloc().init();if(!files.moveItemAtPath_toPath_error(file,destination,error))throw Error('Unable to save '+destination+': '+(error.value()?String(error.value().localizedDescription()):'move failed'));},
+  discard(){files.removeItemAtPath_error(scratch,null);}
+ };
 }
 function documentIsOpen(documentId){return sketch.getDocuments().some(d=>d.id===documentId);}
 module.exports={resolveTarget,capture,captureOptions,documentIsOpen};
