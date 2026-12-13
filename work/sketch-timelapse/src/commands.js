@@ -44,13 +44,19 @@ function encoder(){
 // Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording,
 // except when Finish was cancelled in the review window: the export that makes that video still
 // deletes them (videoPending).
-async function encode(session,{finishing=false}={}){
+// The review window, to trim and leave out snapshots. Returns the edit, null for Cancel, or
+// undefined when there's nothing to review (a single snapshot, unless an earlier review left it out).
+function review(session,{always=false}={}){
+ const m=session.manifest;
+ if(!(m.frames.length>1||!keptFrames(m).length||always&&m.frames.length))return undefined;
+ return ui.reviewWindow({name:m.title||m.name,folder:session.folder,frames:m.frames,edit:m.edit})||null;
+}
+async function encode(session,{finishing=false,reviewed=false,edit:chosen}={}){
  const owed=finishing||!!session.manifest.videoPending;
- // First the review window, to trim and leave out snapshots. Cancel makes no video; the recording
- // and its snapshots stay as they are, ready for Export Time-lapse Video. A single snapshot needs
- // no review, unless an earlier review left it out.
- if(session.manifest.frames.length>1||!keptFrames(session.manifest).length){
-  const edit=ui.reviewWindow({name:session.manifest.title||session.manifest.name,folder:session.folder,frames:session.manifest.frames,edit:session.manifest.edit});
+ // First the review window (unless a live recording's Finish already showed it). Cancel makes no
+ // video; the recording and its snapshots stay as they are, ready for Export Time-lapse Video.
+ const edit=reviewed?chosen:review(session);
+ if(edit!==undefined){
   if(!edit){
    if(finishing)setSessionState(session,session.manifest.state,session.manifest.error,{videoPending:true});
    sketch.UI.message(finishing?'No video made yet. Your snapshots are kept: use Export Time-lapse Video when you’re ready.':'No video made.');return {cancelled:true};}
@@ -176,13 +182,26 @@ function launch(session,restore=false){
    try{
     activity.sample();
     if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
+    let reviewed=false;
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
      if(request.action==='finish'){
-      const saved=await recorder.finish();timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
-      try{await encode(saved,{finishing:true});}finally{cleanup();fiber.cleanup();}return;
+      // A second Stop queued by a double click is the same request: one review is enough.
+      if(reviewed)continue;reviewed=true;
+      // Review before the recording ends, even with one snapshot, so a stray Stop can be cancelled.
+      // A last snapshot first; no other is taken while the review is open (this tick is busy), so
+      // the recording isn't paused and Cancel leaves it exactly as it was.
+      if(adapter.documentIsOpen(doc.id))await recorder.capture();
+      if(terminal.includes(recorder.status().state))break;
+      let edit;
+      try{edit=review(session,{always:true});}catch(e){report(e);continue;}
+      if(edit===null){const now=recorder.status().state;publish();sketch.UI.message(now==='recording'?'Still recording.':now==='paused'?'Recording still paused.':'No video made.');continue;}
+      // Keep the cut even if ending the recording fails.
+      if(edit)saveEdit(session,edit);
+      const saved=await recorder.finish({sample:false});timers.clearInterval(timer);if(controls){controls.close();controls=null;}publish({state:'encoding'});
+      try{await encode(saved,{finishing:true,reviewed:true,edit});}finally{cleanup();fiber.cleanup();}return;
      }
     }
     if(!stillOpen(doc.id)){await recorder.suspend();cleanup();fiber.cleanup();return;}

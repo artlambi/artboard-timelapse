@@ -1760,6 +1760,15 @@ var TimeLapse = (() => {
             await sample();
             nextAt = clock() + INTERVAL_MS;
           },
+          // A snapshot now, if recording (Finish takes one before its review window).
+          async capture() {
+            if (disposed || finishing) return;
+            if (pending) await pending;
+            if (state === "recording" && documentIsOpen(session.manifest.documentId)) {
+              await sample();
+              nextAt = clock() + INTERVAL_MS;
+            }
+          },
           pause() {
             if (state === "recording") transition("paused");
           },
@@ -1787,11 +1796,11 @@ var TimeLapse = (() => {
               transition("error", String(e.message || e));
             }
           },
-          async finish() {
+          async finish({ sample: last = true } = {}) {
             if (disposed) return session;
             finishing = true;
             if (pending) await pending;
-            if (state === "recording" && documentIsOpen(session.manifest.documentId)) await sample();
+            if (last && state === "recording" && documentIsOpen(session.manifest.documentId)) await sample();
             transition("stopped", null, { finishedAt: clock(), resumeState: null });
             if (state === "error") {
               finishing = false;
@@ -3503,7 +3512,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, confirm = confirmFinish, isIdle = () => true }) {
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, isIdle = () => true }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
         holder.setAutoresizingMask(1 | 4 | 8);
@@ -3667,7 +3676,7 @@ var TimeLapse = (() => {
           if (status && !closed) onToggle();
         }, doStop = () => {
           tip.dismiss();
-          if (status && !closed && confirm(status) && !closed) onFinish();
+          if (status && !closed) onFinish();
         };
         toggleButton.setCOSJSTargetFunction(doToggle);
         shields.toggle.button.setCOSJSTargetFunction(doToggle);
@@ -3955,10 +3964,15 @@ var TimeLapse = (() => {
         }
         return String(url.path());
       }
-      async function encode(session, { finishing = false } = {}) {
+      function review(session, { always = false } = {}) {
+        const m = session.manifest;
+        if (!(m.frames.length > 1 || !keptFrames(m).length || always && m.frames.length)) return void 0;
+        return ui.reviewWindow({ name: m.title || m.name, folder: session.folder, frames: m.frames, edit: m.edit }) || null;
+      }
+      async function encode(session, { finishing = false, reviewed = false, edit: chosen } = {}) {
         const owed = finishing || !!session.manifest.videoPending;
-        if (session.manifest.frames.length > 1 || !keptFrames(session.manifest).length) {
-          const edit = ui.reviewWindow({ name: session.manifest.title || session.manifest.name, folder: session.folder, frames: session.manifest.frames, edit: session.manifest.edit });
+        const edit = reviewed ? chosen : review(session);
+        if (edit !== void 0) {
           if (!edit) {
             if (finishing) setSessionState(session, session.manifest.state, session.manifest.error, { videoPending: true });
             sketch.UI.message(finishing ? "No video made yet. Your snapshots are kept: use Export Time-lapse Video when you\u2019re ready." : "No video made.");
@@ -4175,6 +4189,7 @@ var TimeLapse = (() => {
                 bindDocument(session, doc.id, documentKey(doc));
                 rememberSession(settings, session, doc.path, fileBorn(doc.path));
               }
+              let reviewed = false;
               for (const request of drain(settings, token)) {
                 if (request.action === "suspend") continue;
                 if (request.action === "follow" && adapter.documentIsOpen(doc.id)) await recorder.follow(request.target);
@@ -4183,7 +4198,25 @@ var TimeLapse = (() => {
                   else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
                 }
                 if (request.action === "finish") {
-                  const saved = await recorder.finish();
+                  if (reviewed) continue;
+                  reviewed = true;
+                  if (adapter.documentIsOpen(doc.id)) await recorder.capture();
+                  if (terminal.includes(recorder.status().state)) break;
+                  let edit;
+                  try {
+                    edit = review(session, { always: true });
+                  } catch (e) {
+                    report(e);
+                    continue;
+                  }
+                  if (edit === null) {
+                    const now = recorder.status().state;
+                    publish2();
+                    sketch.UI.message(now === "recording" ? "Still recording." : now === "paused" ? "Recording still paused." : "No video made.");
+                    continue;
+                  }
+                  if (edit) saveEdit(session, edit);
+                  const saved = await recorder.finish({ sample: false });
                   timers.clearInterval(timer);
                   if (controls) {
                     controls.close();
@@ -4191,7 +4224,7 @@ var TimeLapse = (() => {
                   }
                   publish2({ state: "encoding" });
                   try {
-                    await encode(saved, { finishing: true });
+                    await encode(saved, { finishing: true, reviewed: true, edit });
                   } finally {
                     cleanup2();
                     fiber.cleanup();

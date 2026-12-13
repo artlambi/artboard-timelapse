@@ -51,6 +51,8 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
   },
   async start(){if(disposed||finishing||state==='stopped')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
   async tick(){if(!disposed&&!finishing&&!documentIsOpen(session.manifest.documentId)){await suspend();return;}if(disposed||finishing||state!=='recording'||pending||!due(clock()))return;await sample();nextAt=clock()+INTERVAL_MS;},
+  // A snapshot now, if recording (Finish takes one before its review window).
+  async capture(){if(disposed||finishing)return;if(pending)await pending;if(state==='recording'&&documentIsOpen(session.manifest.documentId)){await sample();nextAt=clock()+INTERVAL_MS;}},
   pause(){if(state==='recording')transition('paused');},
   async resume(){if(disposed||finishing||state!=='paused')return;transition('recording');if(state==='recording')await sample();nextAt=clock()+INTERVAL_MS;},
   async follow(target){
@@ -69,7 +71,7 @@ function createRecorder({session,capture,resolveTarget,clock=Date.now,notify=()=
     if(state!=='error')notify('Recording now follows '+target.name+'.');
    }catch(e){transition('error',String(e.message||e));}
   },
-  async finish(){if(disposed)return session;finishing=true;if(pending)await pending;if(state==='recording'&&documentIsOpen(session.manifest.documentId))await sample();transition('stopped',null,{finishedAt:clock(),resumeState:null});if(state==='error'){finishing=false;throw Error(error);}disposed=true;return session;},
+  async finish({sample:last=true}={}){if(disposed)return session;finishing=true;if(pending)await pending;if(last&&state==='recording'&&documentIsOpen(session.manifest.documentId))await sample();transition('stopped',null,{finishedAt:clock(),resumeState:null});if(state==='error'){finishing=false;throw Error(error);}disposed=true;return session;},
   dispose(){if(!disposed&&(state==='recording'||state==='paused'))transition('suspended',null,{resumeState:state});disposed=true;},
   status(){return {documentId:session.manifest.documentId,layerId:session.manifest.layerId,width:session.manifest.width,height:session.manifest.height,state,error,count:session.manifest.frames.length,folder:session.folder,name:session.manifest.name,lastCaptureMs:session.lastCaptureMs||0};}
  };

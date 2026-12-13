@@ -162,7 +162,7 @@ exports.legacy=guard(context=>{
  const after=settings.settingForKey('documentRecordingsV1');
  write({renamed,legacyQA:after.legacyQA});
 });
-// Press the running pill's Stop button, as a click would (shows the confirmation).
+// Press the running pill's Stop button, as a click would (opens the review window).
 exports.stopclick=guard(()=>{
  const win=doc().sketchObject.windowForSheet(),subs=win.contentView().subviews();
  for(let i=0;i<subs.count();i++){const v=subs.objectAtIndex(i);if(String(v.identifier())!=='timelapse-indicator')continue;
