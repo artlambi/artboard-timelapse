@@ -545,10 +545,13 @@ function recordingLight(){
  // Plain sublayers scale about their centre (a view's own layer scales from its corner).
  const dot=()=>{const layer=CALayer.layer();layer.setFrame(NSMakeRect((box-i.dot)/2,(box-i.dot)/2,i.dot,i.dot));layer.setCornerRadius(i.dot/2);return layer;};
  const halo=dot(),core=dot();halo.setOpacity(0);
+ // The light opens a menu, so it shows the same hover fill as Pause and Stop: a circle as tall as
+ // their 28 pt capsules, centred behind the dot.
+ const hover=CALayer.layer(),hs=i.button.h;hover.setFrame(NSMakeRect((box-hs)/2,(box-hs)/2,hs,hs));hover.setCornerRadius(hs/2);hover.setHidden(true);
  const pause=CALayer.layer(),bars=[0,5].map(x=>{const bar=CALayer.layer();bar.setFrame(NSMakeRect(x,0,3,10));bar.setCornerRadius(1);pause.addSublayer(bar);return bar;});
  pause.setFrame(NSMakeRect((box-8)/2,(box-10)/2,8,10));
- for(const layer of [halo,core,pause])view.layer().addSublayer(layer);
- return {view,halo,core,pause,bars};
+ for(const layer of [hover,halo,core,pause])view.layer().addSublayer(layer);
+ return {view,hover,halo,core,pause,bars};
 }
 // While paused the light goes still and grey. When the light is shown alone
 // there is no Resume button beside it, so pause bars show instead: colour alone is too weak a cue.
@@ -887,9 +890,10 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  button.setBordered(false);button.setTitle('');button.setTransparent(true);lightGroup.content.addSubview(button);
  const tip=tooltipView();
+ const lightHover={button:light.view,hover:light.hover,show(inside){light.hover.setHidden(!inside);}};
  const toggleControl=controlButton(),stopControl=controlButton(),toggleButton=toggleControl.button,stopButton=stopControl.button;
  const shields={
-  light:shieldButton(()=>{}),
+  light:shieldButton(inside=>lightHover.show(inside)),
   toggle:shieldButton(inside=>{toggleControl.show(inside);tip.hover('toggle',inside);}),
   stop:shieldButton(inside=>{stopControl.show(inside);tip.hover('stop',inside);}),
   count:shieldButton(inside=>tip.hover('count',inside))
@@ -960,10 +964,13 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   // Like Sketch's own toolbar menus (the + menu): the menu's top tucks 3.5 pt up over the group's
   // bottom edge. Measured from screenshots; at -6 it sat 1 pt below instead.
   menu.popUpMenuPositioningItem_atLocation_inView(null,NSMakePoint(0,-1.5),lightGroup.view);
+  // The menu takes the pointer while it is open, so the exit can be missed: once it closes, show the
+  // hover only if the pointer is still over the light.
+  try{const b=shields.light.button,at=b.convertPoint_fromView(b.window().mouseLocationOutsideOfEventStream(),null);lightHover.show(NSPointInRect(at,b.bounds()));}catch(_){}
  });
  function colour(){
   const paused=status.state==='paused';
-  setLightColors(light,paused,dark);for(const c of [toggleControl,stopControl])setButtonColors(c,dark);
+  setLightColors(light,paused,dark);for(const c of [toggleControl,stopControl])setButtonColors(c,dark);setHoverColor(lightHover,dark);
   for(const d of dividers)setDividerColors(d,dark);
   // The text's colour lives in its attributed string, so set the string again in the new colour. A
   // label draws its text twice, which would stack 70% ink to about 91%: draw it opaque and fade the

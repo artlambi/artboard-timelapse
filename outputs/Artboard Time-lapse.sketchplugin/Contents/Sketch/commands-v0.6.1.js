@@ -3275,6 +3275,10 @@ var TimeLapse = (() => {
         };
         const halo = dot(), core = dot();
         halo.setOpacity(0);
+        const hover = CALayer.layer(), hs = i.button.h;
+        hover.setFrame(NSMakeRect((box - hs) / 2, (box - hs) / 2, hs, hs));
+        hover.setCornerRadius(hs / 2);
+        hover.setHidden(true);
         const pause = CALayer.layer(), bars = [0, 5].map((x) => {
           const bar = CALayer.layer();
           bar.setFrame(NSMakeRect(x, 0, 3, 10));
@@ -3283,8 +3287,8 @@ var TimeLapse = (() => {
           return bar;
         });
         pause.setFrame(NSMakeRect((box - 8) / 2, (box - 10) / 2, 8, 10));
-        for (const layer of [halo, core, pause]) view.layer().addSublayer(layer);
-        return { view, halo, core, pause, bars };
+        for (const layer of [hover, halo, core, pause]) view.layer().addSublayer(layer);
+        return { view, hover, halo, core, pause, bars };
       }
       function pillGlyph(state, layout) {
         if (state !== "paused") return "red-dot";
@@ -3843,10 +3847,12 @@ var TimeLapse = (() => {
         button.setTransparent(true);
         lightGroup.content.addSubview(button);
         const tip = tooltipView();
+        const lightHover = { button: light.view, hover: light.hover, show(inside) {
+          light.hover.setHidden(!inside);
+        } };
         const toggleControl = controlButton(), stopControl = controlButton(), toggleButton = toggleControl.button, stopButton = stopControl.button;
         const shields = {
-          light: shieldButton(() => {
-          }),
+          light: shieldButton((inside) => lightHover.show(inside)),
           toggle: shieldButton((inside) => {
             toggleControl.show(inside);
             tip.hover("toggle", inside);
@@ -3993,11 +3999,17 @@ var TimeLapse = (() => {
             menu.addItem(item);
           }
           menu.popUpMenuPositioningItem_atLocation_inView(null, NSMakePoint(0, -1.5), lightGroup.view);
+          try {
+            const b = shields.light.button, at = b.convertPoint_fromView(b.window().mouseLocationOutsideOfEventStream(), null);
+            lightHover.show(NSPointInRect(at, b.bounds()));
+          } catch (_) {
+          }
         });
         function colour() {
           const paused = status.state === "paused";
           setLightColors(light, paused, dark);
           for (const c of [toggleControl, stopControl]) setButtonColors(c, dark);
+          setHoverColor(lightHover, dark);
           for (const d of dividers) setDividerColors(d, dark);
           const ink = inkTone(dark);
           count.setAttributedStringValue(countString(countText(status), mono, grey({ white: ink.white, alpha: 1 })));
