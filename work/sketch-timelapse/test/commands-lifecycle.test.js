@@ -421,11 +421,17 @@ test('if the review window fails, the recording carries on',async t=>{
 });
 test('a Finish whose video fails for lack of space keeps the frames and owes the video to the next Export',async t=>{
  const f=fixture(t);f.values.deleteFrames=true;appendFrame(f.session,png([200,0,0,255]),0);appendFrame(f.session,png([0,200,0,255]),1);
- f.ui.exportError=Error('Not enough disk space to make the video: it needs about 1.2 GB and 640 MB is free. Free up some space, then use Export Time-lapse Video.');
+ f.ui.exportError=Error('Not enough disk space to make the video: it needs about 1.2 GB and 640 MB is free. Free up some space, then use Export Time-lapse Video.');f.ui.exportError.lowSpace=true;
  f.commands.exportFolder(f.session.folder,{finishing:true});await new Promise(resolve=>setImmediate(resolve));
  assert.equal(typeof f.ui.videoOptions.freeSpace,'function','the export is given the disk check');
  assert.deepEqual(f.alerts,[f.ui.exportError.message]);
  const saved=loadSession(f.session.folder).manifest;assert.equal(saved.videoPending,true);assert.equal(saved.frames.length,2);
  f.ui.exportError=null;f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);assert.equal(f.exports[0].videoPending,true,'the later export still counts as finishing');
+});
+test('a Finish whose video fails for another reason doesn’t owe it, so a later Export keeps the frames',async t=>{
+ const f=fixture(t);f.values.deleteFrames=true;appendFrame(f.session,png([200,0,0,255]),0);appendFrame(f.session,png([0,200,0,255]),1);
+ f.ui.exportError=Error('The video encoder is missing from the plugin.');
+ f.commands.exportFolder(f.session.folder,{finishing:true});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal('videoPending' in loadSession(f.session.folder).manifest,false);
 });

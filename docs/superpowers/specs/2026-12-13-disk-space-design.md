@@ -27,6 +27,9 @@ safe (written to a temporary file and renamed), and saved frames are kept.
 - Free space is read through an injected `freeSpace(folder)` (NSFileManager
   `attributesOfFileSystemForPath_error`, `NSFileSystemFreeSize`), so the recorder and export logic
   stay testable in node. If it can't be read, recording carries on as today.
-- Video estimate: total size of the frames that go into the video × 1.5, plus 200 MB margin
-  (measured: 300 snapshots = 32 MB of frames, about 45 MB for both videos).
+- Video estimate (revised after code review): from the encoder's bitrate, max(4 Mbit/s,
+  width×height×4 bit/s), times the full and 30-second videos' running time, × 1.25, plus 200 MB.
+  Snapshot file size was a poor guide: lossless PNG frames made it many times too high.
+- Only a refusal for space marks a Finish's video as owed (videoPending); other failures don't.
+- 0 bytes free is a real reading (pauses), not "unknown".
 - Sizes in messages are rounded: "640 MB", "1.2 GB".

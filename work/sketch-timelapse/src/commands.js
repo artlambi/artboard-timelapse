@@ -63,10 +63,11 @@ async function encode(session,{finishing=false,reviewed=false,edit:chosen}={}){
   saveEdit(session,edit);
  }
  sketch.UI.message('Creating your time-lapse…');
- // A finished recording whose video fails (no space, say) still owes it: the next Export makes it.
+ // A Finish refused for disk space still owes its video: the next Export makes it (and, with Delete
+ // frames on, deletes them then). Other failures leave it as it was.
  let result;
  try{result=await exportVideo(session,{encoderPath:encoder(),spawn,freeSpace:adapter.freeSpace});}
- catch(e){if(finishing&&!session.manifest.videoPending){try{setSessionState(session,session.manifest.state,session.manifest.error,{videoPending:true});}catch(_){}}throw e;}
+ catch(e){if(finishing&&e&&e.lowSpace&&!session.manifest.videoPending){try{setSessionState(session,session.manifest.state,session.manifest.error,{videoPending:true});}catch(_){}}throw e;}
  const cleared=owed&&flag('deleteFrames')&&deleteFrames(session);
  if(!cleared&&session.manifest.videoPending){try{const {videoPending:_done,...rest}=loadSession(session.folder).manifest;setSessionState({...session,manifest:rest},rest.state,rest.error);}catch(_){}}
  const what=result&&result.short?'Time-lapse and 30-second version saved':'Time-lapse saved';

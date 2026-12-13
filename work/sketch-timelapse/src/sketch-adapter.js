@@ -42,9 +42,9 @@ function freeSpace(folder){
  try{
   const values=NSURL.fileURLWithPath(folder).resourceValuesForKeys_error(['NSURLVolumeAvailableCapacityForImportantUsageKey'],null);
   const important=values&&values.objectForKey('NSURLVolumeAvailableCapacityForImportantUsageKey');
-  if(important&&Number(important)>0)return Number(important);
+  if(important!=null&&Number.isFinite(Number(important)))return Number(important);
  }catch(_){}
- try{const attributes=NSFileManager.defaultManager().attributesOfFileSystemForPath_error(folder,null),free=attributes&&attributes.objectForKey('NSFileSystemFreeSize');return free?Number(free):null;}catch(_){return null;}
+ try{const attributes=NSFileManager.defaultManager().attributesOfFileSystemForPath_error(folder,null),free=attributes&&attributes.objectForKey('NSFileSystemFreeSize');return free!=null&&Number.isFinite(Number(free))?Number(free):null;}catch(_){return null;}
 }
 function documentIsOpen(documentId){return sketch.getDocuments().some(d=>d.id===documentId);}
 module.exports={resolveTarget,capture,captureOptions,documentIsOpen,freeSpace};

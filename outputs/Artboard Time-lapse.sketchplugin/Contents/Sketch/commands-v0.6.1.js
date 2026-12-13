@@ -1682,11 +1682,13 @@ var TimeLapse = (() => {
       function lowSpaceMessage(free) {
         return "Your disk is almost full (" + formatBytes(free) + " left), so recording is paused. Free up some space, then Resume.";
       }
-      function videoSpaceNeeded(frameBytes) {
-        return frameBytes * 1.5 + MARGIN;
+      function videoSpaceNeeded({ width, height, seconds }) {
+        return Math.max(4e6, width * height * 4) / 8 * seconds * 1.25 + MARGIN;
       }
-      function videoSpaceMessage(need, free) {
-        return "Not enough disk space to make the video: it needs about " + formatBytes(need) + " and " + formatBytes(free) + " is free. Free up some space, then use Export Time-lapse Video.";
+      function videoSpaceError(need, free) {
+        const e = Error("Not enough disk space to make the video: it needs about " + formatBytes(need) + " and " + formatBytes(free) + " is free. Free up some space, then use Export Time-lapse Video.");
+        e.lowSpace = true;
+        return e;
       }
       function readFree(freeSpace, folder) {
         try {
@@ -1696,7 +1698,7 @@ var TimeLapse = (() => {
           return null;
         }
       }
-      module.exports = { LOW_SPACE, formatBytes, lowSpaceMessage, videoSpaceNeeded, videoSpaceMessage, readFree };
+      module.exports = { LOW_SPACE, formatBytes, lowSpaceMessage, videoSpaceNeeded, videoSpaceError, readFree };
     }
   });
 
@@ -1942,12 +1944,12 @@ var TimeLapse = (() => {
         try {
           const values = NSURL.fileURLWithPath(folder).resourceValuesForKeys_error(["NSURLVolumeAvailableCapacityForImportantUsageKey"], null);
           const important = values && values.objectForKey("NSURLVolumeAvailableCapacityForImportantUsageKey");
-          if (important && Number(important) > 0) return Number(important);
+          if (important != null && Number.isFinite(Number(important))) return Number(important);
         } catch (_) {
         }
         try {
           const attributes = NSFileManager.defaultManager().attributesOfFileSystemForPath_error(folder, null), free = attributes && attributes.objectForKey("NSFileSystemFreeSize");
-          return free ? Number(free) : null;
+          return free != null && Number.isFinite(Number(free)) ? Number(free) : null;
         } catch (_) {
           return null;
         }
@@ -2121,7 +2123,7 @@ var TimeLapse = (() => {
       var { id, loadSession, recordingFolder, uniquePath, safeName } = require_session();
       var { fullPlan, shortPlan, needsShort, FPS, HOLD, SHORT } = require_video_plan();
       var { keptFrames } = require_review();
-      var { videoSpaceNeeded, videoSpaceMessage, readFree } = require_disk();
+      var { videoSpaceNeeded, videoSpaceError, readFree } = require_disk();
       var BLOCKED = "In System Settings \u203A Privacy & Security, click Open Anyway for \u201Ctimelapse-encoder\u201D, then use Export Time-lapse Video. Your frames are safe.";
       function videoPath(session, suffix = "") {
         const m = session.manifest, name = safeName(m.title || m.name || "Time-lapse");
@@ -2185,19 +2187,12 @@ var TimeLapse = (() => {
         const kept = keptFrames(m), count = kept.length;
         if (!count) throw Error("Every snapshot is left out of this recording. Put some back in the review window to make a video.");
         if (!encoderPath || encoderPath[0] !== "/" || !fs.existsSync(encoderPath)) throw Error("The video encoder is missing from the plugin. Reinstall Artboard Time-lapse, then use Export Time-lapse Video.");
-        const free = readFree(freeSpace, session.folder);
+        const size = videoSize(m), free = readFree(freeSpace, session.folder);
         if (free !== null) {
-          let bytes = 0;
-          for (const f of kept) {
-            try {
-              bytes += fs.statSync(path.join(session.folder, f.file)).size;
-            } catch (_) {
-            }
-          }
-          const need = videoSpaceNeeded(bytes);
-          if (free < need) throw Error(videoSpaceMessage(need, free));
+          const need = videoSpaceNeeded({ ...size, seconds: fullPlan(count).end + (needsShort(count) ? shortPlan(count).end : 0) });
+          if (free < need) throw videoSpaceError(need, free);
         }
-        const size = videoSize(m), staging = path.join(session.folder, ".encoding-" + id());
+        const staging = path.join(session.folder, ".encoding-" + id());
         fs.mkdirSync(staging);
         try {
           const files = kept.map((f) => path.join(session.folder, f.file));
@@ -4189,7 +4184,7 @@ var TimeLapse = (() => {
         try {
           result = await exportVideo(session, { encoderPath: encoder(), spawn, freeSpace: adapter.freeSpace });
         } catch (e) {
-          if (finishing && !session.manifest.videoPending) {
+          if (finishing && e && e.lowSpace && !session.manifest.videoPending) {
             try {
               setSessionState(session, session.manifest.state, session.manifest.error, { videoPending: true });
             } catch (_) {

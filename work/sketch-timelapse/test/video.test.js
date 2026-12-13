@@ -82,7 +82,7 @@ test('a long title keeps the 30-second suffix, and a stuck or blocked encoder fa
 test('a video that won’t fit is refused before anything is written',async t=>{
  const s=createSession(root(t),target);appendFrame(s,png([255,0,0,255]),1);appendFrame(s,png([0,0,255,255]),2);
  let asked=null;
- await assert.rejects(exportVideo(s,{...options,freeSpace:folder=>{asked=folder;return 150e6;}}),{message:'Not enough disk space to make the video: it needs about 200 MB and 150 MB is free. Free up some space, then use Export Time-lapse Video.'});
+ await assert.rejects(exportVideo(s,{...options,freeSpace:folder=>{asked=folder;return 150e6;}}),{message:'Not enough disk space to make the video: it needs about 201 MB and 150 MB is free. Free up some space, then use Export Time-lapse Video.'});
  assert.equal(asked,s.folder);
  assert.deepEqual(fs.readdirSync(s.folder).filter(f=>f.startsWith('.encoding-')||f.endsWith('.mp4')),[]);
  const made=await exportVideo(s,{...options,freeSpace:()=>5e9});assert.ok(fs.existsSync(made.path));
