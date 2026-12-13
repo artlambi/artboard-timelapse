@@ -67,12 +67,21 @@ function deleteFrames(session){
  }catch(e){console.error('Time-lapse frame cleanup: '+String(e.message||e));return false;}
 }
 // Sketch saves new documents as "Untitled 2" and so on, and can give a brand-new document the path
-// of an earlier one. A record found by path alone (the identity doesn't match) only counts when the
-// recorded artboard is in this document; otherwise it belonged to that earlier document.
+// of an earlier one. Path records keep the file's creation date (Sketch keeps it across saves), so a
+// different file at the same path is told apart. Records from before that are checked by whether
+// the recorded artboard is in this document.
+function fileBorn(docPath){
+ if(!docPath)return null;
+ let file=String(docPath);try{file=decodeURIComponent(file);}catch(_){}
+ if(file.startsWith('file://'))file=file.slice(7);
+ try{const born=Number(fs.statSync(file).birthtimeMs);return Number.isFinite(born)&&born>0?Math.round(born):null;}catch(_){return null;}
+}
 function reusedPath(doc,record){
- if(!record||!record.folder)return false;
+ if(!record)return false;
+ if(record.born){const born=fileBorn(doc.path);return born!==null&&Math.abs(born-record.born)>2000;}
+ if(!record.folder)return false;
  let m;try{m=JSON.parse(fs.readFileSync(path.join(record.folder,'session.json'),'utf8'));}catch(_){return false;}
- if(m.documentId===doc.id||m.documentKey&&m.documentKey===documentKey(doc))return false;
+ if(m.documentId===doc.id||m.documentKey&&m.documentKey===documentKey(doc)||!m.layerId)return false;
  try{return !doc.getLayerWithID(m.layerId);}catch(_){return false;}
 }
 function recordFor(doc){const pathRecord=doc.path&&lookup(settings,'path:'+doc.path);if(pathRecord&&!reusedPath(doc,pathRecord))return pathRecord;const record=lookup(settings,documentKey(doc));return record&&record.path&&doc.path&&record.path!==doc.path?null:record;}
@@ -120,7 +129,7 @@ function launch(session,restore=false){
   const doc=getDocument(session.manifest.documentId);if(!doc)throw Error('Open the recorded document first.');
   if(recordingIn(doc))throw Error(ALREADY);
   validateSavedTarget(doc,session);const claimed=id();claim(settings,claimed,doc.id);token=claimed;bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
-  rememberSession(settings,session,doc.path);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
+  rememberSession(settings,session,doc.path,fileBorn(doc.path));settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
   const lastChangeAt=()=>{const changes=settings.sessionVariable(CHANGED)||{};return changes[session.manifest.documentId]||0;};
   fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,capture:target=>adapter.capture(target,frameFormat(session.manifest)),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
   let timer,busyTick=false,cleaned=false,controls,published='';
@@ -134,7 +143,7 @@ function launch(session,restore=false){
   async function run(){
    if(busyTick||cleaned)return;busyTick=true;
    try{
-    if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path);}
+    if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
@@ -230,7 +239,7 @@ function considerDocument(doc,event,target){
  const resume=action==='prompt-resume';
  ui.offer({resume,name:session?session.manifest.name:(target&&target.name)||'This document',
   getWindow:()=>documentWindow(doc.id),isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
-  onDismiss:()=>{if(!resume){const key=ensureDocumentKey(doc);rememberDismissal(settings,key,doc.path);settings.setSessionVariable(seenKey(doc),true);}},
+  onDismiss:()=>{if(!resume){const key=ensureDocumentKey(doc);rememberDismissal(settings,key,doc.path,fileBorn(doc.path));settings.setSessionVariable(seenKey(doc),true);}},
   onAccept:automatic=>{
    if(!getDocument(doc.id)||recordingIn(doc))return;
    const success=resume?launch(session,true):beginNew(doc,target,automatic);
