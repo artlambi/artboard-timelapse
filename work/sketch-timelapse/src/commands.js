@@ -32,7 +32,7 @@ function tidyNames(){
  try{tidyLegacyNames(settings,{activeFolders:liveRecordings(settings).map(s=>s.folder).filter(Boolean),log:message=>console.error('Time-lapse: '+message)});}catch(e){console.error('Time-lapse tidy-up: '+String(e.message||e));}
 }
 function ffmpeg(){return ['/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'].find(p=>fs.existsSync(p));}
-// Frames are deleted only by Finish, never by Make Video from Saved Frames re-exporting a recording.
+// Frames are deleted only by Finish, never by Export Time-lapse Video re-exporting a recording.
 async function encode(session,{finishing=false}={}){
  sketch.UI.message('Creating your time-lapse…');
  const result=await exportVideo(session,{ffmpegPath:ffmpeg(),spawn});
@@ -98,12 +98,12 @@ function recoverMoved(doc,target,{finishing=false}={}){
  const session=savedFor(doc);
  if(finishing){setSessionState(session,'stopped',null,{finishedAt:session.manifest.finishedAt||Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return true;}
  if(!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return true;}
- sketch.UI.message('Found it. That recording is already finished; choose Start or Continue Recording to begin a new one.',doc);
+ sketch.UI.message('Found it. That recording is already finished; choose Start Recording to begin a new one.',doc);
  return true;
 }
 function validateSavedTarget(doc,session){
  const layer=doc.getLayerWithID(session.manifest.layerId);
- if(!layer||!layer.isFrame)throw Error('The recorded artboard is missing. Your frames are safe. Use Start New Recording to begin a separate session.');
+ if(!layer||!layer.isFrame)throw Error('The recorded artboard is missing. Your frames are safe. Use New Recording to begin a separate session.');
 }
 function launch(session,restore=false){
  let fiber,recorder,token;
@@ -213,7 +213,7 @@ function considerDocument(doc,event,target){
  if(action==='none')return;
  settings.setSessionVariable(seenKey(doc),true);
  if(action==='recover'&&missingFolder(record)){try{recoverMoved(doc,target);}catch(e){report(e);}return;}
- if(action==='recover'){report(Error('This document’s recording needs attention. Its saved frames have been kept. Use Start or Continue Recording to retry, Make Video from Saved Frames to choose its folder, or Start New Recording.'));return;}
+ if(action==='recover'){report(Error('This document’s recording needs attention. Its saved frames have been kept. Use Start Recording to retry, Export Time-lapse Video to choose its folder, or Start New Recording.'));return;}
  if(action==='resume'||action==='restore-paused'){launch(session,true);return;}
  // An automatic start never opens a folder picker mid-edit: without a usable folder it asks
  // with the Record offer instead, and the folder is chosen only after the person clicks Record.
@@ -261,7 +261,7 @@ function onCloseDocument(context){
 }
 // The menu's Pause / Resume and Finish act on the front document's recording.
 function toggle(){
- try{const active=recordingIn(sketch.getSelectedDocument());if(!active)throw Error('This document isn’t recording. Choose Start or Continue Recording to record an artboard.');enqueue(settings,active.token,'toggle');}catch(e){report(e);}
+ try{const active=recordingIn(sketch.getSelectedDocument());if(!active)throw Error('This document isn’t recording. Choose Start Recording to record an artboard.');enqueue(settings,active.token,'toggle');}catch(e){report(e);}
 }
 function finish(){
  const doc=sketch.getSelectedDocument(),running=recordingIn(doc);
@@ -277,14 +277,14 @@ function finish(){
   if(session&&liveRecordings(settings).length&&!ui.confirmFinish({name:session.manifest.name,count:session.manifest.frames.length}))return;
   if(session){setSessionState(session,'stopped',null,{finishedAt:Date.now(),resumeState:null});settings.setSessionVariable(seenKey(doc),true);exportFolder(session.folder,{finishing:true});return;}
   if(active&&active.folder){exportFolder(active.folder,{finishing:true});return;}
-  throw Error('No recording for this document. Use Make Video from Saved Frames to choose one.');
+  throw Error('No recording for this document. Use Export Time-lapse Video to choose one.');
  }catch(e){report(e);}
 }
 function status(){
  // The front document's recording first, then any others.
  const doc=sketch.getSelectedDocument(),mine=doc&&recordingFor(settings,doc.id);
  const list=[...(mine?[mine]:[]),...liveRecordings(settings).filter(s=>!mine||s.token!==mine.token)];
- if(!list.length){sketch.UI.alert('Artboard Time-lapse','No active recording. Choose Start or Continue Recording to record an artboard.');return;}
+ if(!list.length){sketch.UI.alert('Artboard Time-lapse','No active recording. Choose Start Recording to record an artboard.');return;}
  sketch.UI.alert('Artboard Time-lapse',list.map(active=>`${active.name||'Artboard'}\n${active.state} · ${active.count||0} saved frames\n${active.folder||''}${active.error?'\n\n'+active.error:''}`).join('\n\n'));
 }
 function preferences(){

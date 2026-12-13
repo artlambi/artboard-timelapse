@@ -197,7 +197,7 @@ test('choosing Record automatically in Settings without a folder asks for one ri
  f.ui.settings={mode:'auto',root:null,deleteFrames:false,lossless:false};f.commands.preferences();
  assert.equal(f.panels(),1,'not asked again once a folder is saved');
 });
-test('Make Video from Saved Frames never deletes frames, even with Delete frames on',async t=>{
+test('Export Time-lapse Video never deletes frames, even with Delete frames on',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
  f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
  const frames=f.latest.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
@@ -223,7 +223,7 @@ async function movedRecording(t){
  const moved=path.join(root(t),'iCloud copy');fs.renameSync(f.session.folder,moved);f.reopen();
  return {f,moved};
 }
-test('Start or Continue Recording finds a moved recording folder and carries on with it',async t=>{
+test('Start Recording finds a moved recording folder and carries on with it',async t=>{
  const {f,moved}=await movedRecording(t);f.ui.missing='find';f.picker.folder=moved;
  f.commands.start();await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);assert.equal(f.ui.asked.allowNew,true);

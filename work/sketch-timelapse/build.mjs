@@ -4,7 +4,7 @@ const version=JSON.parse(fs.readFileSync('package.json','utf8')).version,script=
 const output=path.resolve('../../outputs/Artboard Time-lapse.sketchplugin/Contents/Sketch');fs.mkdirSync(output,{recursive:true});
 for(const old of fs.readdirSync(output))if(/^commands-v.*\.js$/.test(old))fs.rmSync(path.join(output,old));
 // Menu order with '-' separators: recording, then status and videos, then Settings at the bottom.
-const entries={start:'Start or Continue Recording…',startNew:'Start New Recording…',toggle:'Pause or Resume Recording',finish:'Finish & Create Video',status:'Recording Status',exportSaved:'Make Video from Saved Frames…',preferences:'Settings…'};
+const entries={start:'Start Recording…',startNew:'New Recording…',toggle:'Pause or Resume',finish:'Finish Recording',status:'Show Recordings',exportSaved:'Export Time-lapse Video…',preferences:'Settings…'};
 const menuItems=['start','startNew','-','toggle','finish','-','status','exportSaved','-','preferences'];
 const commands=Object.entries(entries).map(([id,name])=>({name,identifier:id,script,handler:id}));
 commands.push({identifier:'follow-edits',script,handlers:{onDocumentChanged:'onDocumentChanged',actions:{OpenDocument:'onOpenDocument','CloseDocument.finish':'onCloseDocument'}}});

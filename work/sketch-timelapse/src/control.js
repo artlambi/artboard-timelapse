@@ -38,7 +38,7 @@ function enqueue(settings,token,action,target) {
  const old=legacy(settings);
  if(old&&old.token===token){const list=settings.sessionVariable(LEGACY.queue)||[];settings.setSessionVariable(LEGACY.queue,[...list,{token,action,...(target?{target}:{})}]);return;}
  const status=recordings(settings)[token];
- if(!live(status))throw Error('No active recording. Use Make Video from Saved Frames for previous frames.');
+ if(!live(status))throw Error('No active recording. Use Export Time-lapse Video for previous frames.');
  const queues=settings.sessionVariable(QUEUE)||{},requests=(queues[token]||[]).slice();
  const previous=requests[requests.length-1];
  if(action==='follow'&&previous&&previous.action==='follow'&&previous.target.layerId===target.layerId)return;

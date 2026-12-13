@@ -16,7 +16,7 @@ function videoPath(session){
 async function exportVideo(session,{ffmpegPath,spawn}) {
  session=loadSession(session.folder);
  if(!session.manifest.frames.length)throw Error('No frames have been saved in this session.');
- if(!ffmpegPath||ffmpegPath[0]!=='/'||!fs.existsSync(ffmpegPath))throw Error('FFmpeg encoder not found. Install FFmpeg, then use Make Video from Saved Frames.');
+ if(!ffmpegPath||ffmpegPath[0]!=='/'||!fs.existsSync(ffmpegPath))throw Error('FFmpeg encoder not found. Install FFmpeg, then use Export Time-lapse Video.');
  const token=id(), staging=path.join(session.folder,'.encoding-'+token);
  fs.mkdirSync(staging);
  const ext=frameFormat(session.manifest), temporary=path.join(staging,'result.mp4');

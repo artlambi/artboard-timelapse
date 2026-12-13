@@ -69,7 +69,7 @@ const MODES=[['ask','Ask before recording'],['auto','Record automatically'],['ma
 const MODE_NOTES={
  ask:'Your first edit in a document asks whether to record it.',
  auto:'Recording starts on your first edit and continues when you reopen a document.',
- manual:'Nothing starts on its own. Use Plugins › Artboard Time-lapse › Start or Continue Recording.'
+ manual:'Nothing starts on its own. Use Plugins › Artboard Time-lapse › Start Recording.'
 };
 const SETTINGS={buttonGap:8,width:480,margin:20,header:16,headerGap:6,sectionGap:18,row:44,tallRow:58,inset:14,radius:10,button:{w:88,h:28}};
 function folderParts(folder,home){
