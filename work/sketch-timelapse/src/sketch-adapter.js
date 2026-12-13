@@ -26,9 +26,12 @@ function capture(target,format='png',folder=null){
 }
 function nativeFrame(file,scratch){
  const files=NSFileManager.defaultManager();
+ const open=()=>{const handle=NSFileHandle.fileHandleForReadingAtPath(file);if(!handle)throw Error('Sketch didn’t export the frame.');return handle;};
  return {
   native:true,
-  header(){const handle=NSFileHandle.fileHandleForReadingAtPath(file);if(!handle)throw Error('Sketch didn’t export the frame.');try{return Buffer.from(handle.readDataOfLength(65536));}finally{handle.closeFile();}},
+  header(){const handle=open();try{return Buffer.from(handle.readDataOfLength(65536));}finally{handle.closeFile();}},
+  tail(){const handle=open();try{const end=Number(handle.seekToEndOfFile());handle.seekToFileOffset(Math.max(0,end-16));return Buffer.from(handle.readDataToEndOfFile());}finally{handle.closeFile();}},
+  bytes(){const data=NSData.dataWithContentsOfFile(file);if(!data)throw Error('Sketch didn’t export the frame.');return Buffer.from(data);},
   sameAs(other){const a=NSData.dataWithContentsOfFile(other),b=NSData.dataWithContentsOfFile(file);return !!(a&&b&&a.isEqualToData(b));},
   moveTo(destination){const error=MOPointer.alloc().init();if(!files.moveItemAtPath_toPath_error(file,destination,error))throw Error('Unable to save '+destination+': '+(error.value()?String(error.value().localizedDescription()):'move failed'));},
   discard(){files.removeItemAtPath_error(scratch,null);}

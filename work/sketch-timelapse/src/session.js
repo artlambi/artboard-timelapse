@@ -89,6 +89,12 @@ function jpegDimensions(bytes) {
  throw invalidJpeg();
 }
 function imageInfo(bytes,format){return format==='jpg'?jpegInfo(bytes):pngInfo(bytes);}
+function completeImage(tail,format){
+ if(!tail||tail.length<12) return false;
+ const n=tail.length;
+ if(format==='jpg') return tail[n-2]===0xFF&&tail[n-1]===0xD9;
+ return String.fromCharCode(tail[n-8],tail[n-7],tail[n-6],tail[n-5])==='IEND';
+}
 // Pixel size from the start of a file: PNG's IHDR, or JPEG's start-of-frame marker.
 function imageSize(bytes,format){
  if(format!=='jpg'){
@@ -121,10 +127,20 @@ function samePixels(a,b) {
 function appendNativeFrame(session,frame,timestamp) {
  const m=session.manifest,format=frameFormat(m);
  try{
-  const picture=imageSize(frame.header(),format);
+  // A complete file only: a JPEG ends with its end-of-image marker, a PNG with its IEND chunk.
+  if(!completeImage(frame.tail(),format)) throw format==='jpg'?invalidJpeg():invalid();
+  // The size is usually in the first 64 KB; a JPEG with large metadata first is read in full.
+  let picture;try{picture=imageSize(frame.header(),format);}catch(_){picture=imageSize(frame.bytes(),format);}
   if(m.pixelWidth && (picture.width!==m.pixelWidth||picture.height!==m.pixelHeight)) throw Error('Image dimensions changed. Restore the original artboard size.');
   const last=m.frames.length?path.join(session.folder,m.frames[m.frames.length-1].file):null;
   if(last&&frame.sameAs(last)) return {retained:false,count:m.frames.length};
+  // PNGs that differ only in metadata or trailing bytes show the same pixels: compare their image
+  // chunks, as the Buffer path does (pngInfo also checks the whole file's structure).
+  if(format==='png'){
+   const current=pngInfo(frame.bytes());
+   let previous=null;if(last){try{previous=pngInfo(session.io.readFileSync(last));}catch(_){previous=null;}}
+   if(previous&&samePixels(previous,current)) return {retained:false,count:m.frames.length};
+  }
   let n=m.frames.length+1, file;
   do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
   frame.moveTo(path.join(session.folder,file));

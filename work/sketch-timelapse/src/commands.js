@@ -118,7 +118,9 @@ function launch(session,restore=false){
   // Whether the document is still open, checked at most once a second rather than every tick.
   let openAt=-Infinity,open=true;
   const stillOpen=id=>{const now=Date.now();if(now-openAt>=1000){open=adapter.documentIsOpen(id);openAt=now;}return open;};
-  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,documentIsOpen:stillOpen,isIdle:idle,capture:target=>adapter.capture(target,frameFormat(session.manifest),session.folder),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
+  // The recorder itself checks right before each capture, so a capture never runs against a
+  // document that has just been closed (that would end the recording in an error, not suspend it).
+  fiber=asyncAPI.createFiber();recorder=createRecorder({session,...adapter,isIdle:idle,capture:target=>adapter.capture(target,frameFormat(session.manifest),session.folder),lastChangeAt,notify:message=>sketch.UI.message(message,doc)});
   let timer,busyTick=false,cleaned=false,controls,published='';
   function publish(extra={}){
    const status=recorder.status(),value={token,...status,...extra},serial=JSON.stringify(value);

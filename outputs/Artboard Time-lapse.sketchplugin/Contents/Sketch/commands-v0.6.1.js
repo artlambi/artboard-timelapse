@@ -1387,6 +1387,12 @@ var TimeLapse = (() => {
       function imageInfo(bytes, format) {
         return format === "jpg" ? jpegInfo(bytes) : pngInfo(bytes);
       }
+      function completeImage(tail, format) {
+        if (!tail || tail.length < 12) return false;
+        const n = tail.length;
+        if (format === "jpg") return tail[n - 2] === 255 && tail[n - 1] === 217;
+        return String.fromCharCode(tail[n - 8], tail[n - 7], tail[n - 6], tail[n - 5]) === "IEND";
+      }
       function imageSize(bytes, format) {
         if (format !== "jpg") {
           if (!bytes || bytes.length < 24) throw invalid();
@@ -1416,10 +1422,28 @@ var TimeLapse = (() => {
       function appendNativeFrame(session, frame, timestamp) {
         const m = session.manifest, format = frameFormat(m);
         try {
-          const picture = imageSize(frame.header(), format);
+          if (!completeImage(frame.tail(), format)) throw format === "jpg" ? invalidJpeg() : invalid();
+          let picture;
+          try {
+            picture = imageSize(frame.header(), format);
+          } catch (_) {
+            picture = imageSize(frame.bytes(), format);
+          }
           if (m.pixelWidth && (picture.width !== m.pixelWidth || picture.height !== m.pixelHeight)) throw Error("Image dimensions changed. Restore the original artboard size.");
           const last = m.frames.length ? path.join(session.folder, m.frames[m.frames.length - 1].file) : null;
           if (last && frame.sameAs(last)) return { retained: false, count: m.frames.length };
+          if (format === "png") {
+            const current = pngInfo(frame.bytes());
+            let previous = null;
+            if (last) {
+              try {
+                previous = pngInfo(session.io.readFileSync(last));
+              } catch (_) {
+                previous = null;
+              }
+            }
+            if (previous && samePixels(previous, current)) return { retained: false, count: m.frames.length };
+          }
           let n = m.frames.length + 1, file;
           do {
             file = "frame-" + String(n++).padStart(6, "0") + "." + format;
@@ -1816,16 +1840,35 @@ var TimeLapse = (() => {
       }
       function nativeFrame(file, scratch) {
         const files = NSFileManager.defaultManager();
+        const open = () => {
+          const handle = NSFileHandle.fileHandleForReadingAtPath(file);
+          if (!handle) throw Error("Sketch didn\u2019t export the frame.");
+          return handle;
+        };
         return {
           native: true,
           header() {
-            const handle = NSFileHandle.fileHandleForReadingAtPath(file);
-            if (!handle) throw Error("Sketch didn\u2019t export the frame.");
+            const handle = open();
             try {
               return Buffer.from(handle.readDataOfLength(65536));
             } finally {
               handle.closeFile();
             }
+          },
+          tail() {
+            const handle = open();
+            try {
+              const end = Number(handle.seekToEndOfFile());
+              handle.seekToFileOffset(Math.max(0, end - 16));
+              return Buffer.from(handle.readDataToEndOfFile());
+            } finally {
+              handle.closeFile();
+            }
+          },
+          bytes() {
+            const data = NSData.dataWithContentsOfFile(file);
+            if (!data) throw Error("Sketch didn\u2019t export the frame.");
+            return Buffer.from(data);
           },
           sameAs(other) {
             const a = NSData.dataWithContentsOfFile(other), b = NSData.dataWithContentsOfFile(file);
@@ -3625,7 +3668,7 @@ var TimeLapse = (() => {
             return open;
           };
           fiber = asyncAPI.createFiber();
-          recorder = createRecorder({ session, ...adapter, documentIsOpen: stillOpen, isIdle: idle, capture: (target) => adapter.capture(target, frameFormat(session.manifest), session.folder), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
+          recorder = createRecorder({ session, ...adapter, isIdle: idle, capture: (target) => adapter.capture(target, frameFormat(session.manifest), session.folder), lastChangeAt, notify: (message) => sketch.UI.message(message, doc) });
           let timer, busyTick = false, cleaned = false, controls, published = "";
           fiber.onCleanup(cleanup2);
           async function run() {

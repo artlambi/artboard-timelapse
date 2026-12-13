@@ -105,7 +105,7 @@ test('jpegInfo reads the size from the start-of-frame marker and rejects truncat
 // A stand-in for a frame Sketch wrote to disk (sketch-adapter's native frame).
 function nativeFrame(dir,bytes){
  fs.mkdirSync(dir,{recursive:true});const file=path.join(dir,'board.png');fs.writeFileSync(file,bytes);let discarded=false;
- return {native:true,header:()=>bytes.subarray(0,64),sameAs:other=>Buffer.compare(fs.readFileSync(other),fs.readFileSync(file))===0,
+ return {native:true,header:()=>bytes.subarray(0,64),tail:()=>bytes.subarray(Math.max(0,bytes.length-16)),bytes:()=>fs.readFileSync(file),sameAs:other=>Buffer.compare(fs.readFileSync(other),fs.readFileSync(file))===0,
   moveTo:destination=>{if(fs.existsSync(destination))throw Error('exists');fs.renameSync(file,destination);},discard:()=>{discarded=true;fs.rmSync(dir,{recursive:true,force:true});},discarded:()=>discarded};
 }
 test('frames Sketch wrote to disk are moved into place, duplicates dropped, and the scratch folder cleared',t=>{
@@ -116,4 +116,22 @@ test('frames Sketch wrote to disk are moved into place, duplicates dropped, and 
  const changed=nativeFrame(scratch,png([0,0,255,255]));assert.equal(appendFrame(s,changed,3).count,2);
  assert.equal(loadSession(s.folder).manifest.frames.length,2);
  const wrong=nativeFrame(scratch,png([0,0,0,255],4,4));assert.throws(()=>appendFrame(s,wrong,4),/dimensions changed/);assert.equal(wrong.discarded(),true);
+});
+test('frames from disk: PNG metadata differences are still duplicates, cut-off files are refused',t=>{
+ const s=createSession(root(t),target),scratch=path.join(s.folder,'.capture');
+ appendFrame(s,nativeFrame(scratch,png()),1);
+ // Same pixels, an extra ancillary chunk before IEND: different bytes, same image.
+ const image=png(),iend=image.length-12,text=Buffer.from([0,0,0,1,0x74,0x45,0x58,0x74,0x41,0,0,0,0]);
+ assert.equal(appendFrame(s,nativeFrame(scratch,Buffer.concat([image.subarray(0,iend),text,image.subarray(iend)])),2).retained,false);
+ const cut=nativeFrame(scratch,png([0,255,0,255]).subarray(0,40));assert.throws(()=>appendFrame(s,cut,3),/not a valid PNG/);assert.equal(cut.discarded(),true);
+ assert.equal(s.manifest.frames.length,1);
+});
+test('frames from disk: a JPEG whose size comes after 64 KB of metadata is read in full',t=>{
+ const s=createSession(root(t),target,{frameFormat:'jpg'}),scratch=path.join(s.folder,'.capture');
+ const {jpeg}=require('./helpers'),base=jpeg(7);
+ const app=Buffer.alloc(4+65530);app[0]=0xFF;app[1]=0xE1;app[2]=0xFF;app[3]=0xFC;
+ const big=Buffer.concat([base.subarray(0,2),app,app,base.subarray(2)]);
+ const frame=nativeFrame(scratch,big);frame.header=()=>big.subarray(0,65536);
+ assert.equal(appendFrame(s,frame,1).count,1);assert.equal(s.manifest.pixelWidth,3);
+ const cut=nativeFrame(scratch,big.subarray(0,big.length-2));assert.throws(()=>appendFrame(s,cut,2),/not a valid JPEG/);
 });
