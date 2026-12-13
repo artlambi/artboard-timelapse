@@ -13,3 +13,6 @@ work/sketch-timelapse/work/
 # Live QA documents and recordings
 work/sketch-timelapse/qa-0.4/
 work/sketch-timelapse/qa-0.4-base/
+
+# Built encoder (rebuilt from native/encoder.swift; the plugin bundle in outputs/ carries a copy)
+work/sketch-timelapse/native/build/

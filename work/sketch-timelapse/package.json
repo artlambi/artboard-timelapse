@@ -3,6 +3,7 @@
   "version": "0.6.1",
   "private": true,
   "scripts": {
+    "pretest": "node build-encoder.mjs",
     "test": "node --test test/*.test.js",
     "build": "node build.mjs"
   },
