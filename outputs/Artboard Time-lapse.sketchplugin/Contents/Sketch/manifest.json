@@ -1,7 +1,7 @@
 {
   "name": "Artboard Time-lapse",
   "identifier": "com.artlambi.artboard-timelapse",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "disableCocoaScriptPreprocessor": true,
   "description": "Record an artboard’s progress and export a local time-lapse.",
   "author": "Artboard Time-lapse",
@@ -10,48 +10,48 @@
     {
       "name": "Start Recording…",
       "identifier": "start",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "start"
     },
     {
       "name": "New Recording…",
       "identifier": "startNew",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "startNew"
     },
     {
       "name": "Pause or Resume",
       "identifier": "toggle",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "toggle"
     },
     {
       "name": "Finish Recording",
       "identifier": "finish",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "finish"
     },
     {
       "name": "Show Recordings",
       "identifier": "status",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "status"
     },
     {
       "name": "Export Time-lapse Video…",
       "identifier": "exportSaved",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "exportSaved"
     },
     {
       "name": "Settings…",
       "identifier": "preferences",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handler": "preferences"
     },
     {
       "identifier": "follow-edits",
-      "script": "commands-v0.6.1.js",
+      "script": "commands-v0.6.2.js",
       "handlers": {
         "onDocumentChanged": "onDocumentChanged",
         "actions": {

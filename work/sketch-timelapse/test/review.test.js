@@ -57,3 +57,18 @@ test('the videos are made from the kept snapshots only, and the frames stay on d
  saveEdit(s,{from:null,to:null,leftOut:['frame-000001.png','frame-000002.png','frame-000003.png','frame-000004.png','frame-000005.png']});
  await assert.rejects(exportVideo(s,{encoderPath:path.resolve(__dirname,'../native/build/timelapse-encoder'),spawn}),/Every snapshot is left out/);
 });
+test('playing previews the video: kept snapshots only, from the one on screen, at the video frame rate',()=>{
+ const f=frames(10);let e=R.normalEdit(null,f);e=R.startAt(e,2);e=R.endAt(e,7,10);e=R.toggle(e,f[4].file);
+ const played=from=>{const list=[];let i=R.playFrom(f,e,from);while(i!==null){list.push(i);i=R.playNext(f,e,i);}return list;};
+ assert.deepEqual(played(0),[2,3,5,6,7],'from a trimmed snapshot before the start: the first kept one');
+ assert.deepEqual(played(3),[3,5,6,7],'from the snapshot on screen');
+ assert.deepEqual(played(4),[5,6,7],'from a left-out snapshot: the next kept one');
+ assert.deepEqual(played(7),[2,3,5,6,7],'from the last kept one: starts over');
+ assert.deepEqual(played(9),[2,3,5,6,7],'from past the end: starts over');
+ assert.equal(R.playNext(f,R.toggle(e,f[5].file),3),6,'a snapshot left out while playing is skipped');
+ assert.equal(R.playFrom(f,{start:0,end:null,leftOut:f.map(x=>x.file)},0),null,'nothing to play when every snapshot is cut');
+ assert.equal(R.PLAY_INTERVAL,1/require('../src/video-plan').FPS);
+ assert.deepEqual(R.playAdvance(f,e,2,1),{at:3,ended:false});
+ assert.deepEqual(R.playAdvance(f,e,2,3),{at:6,ended:false},'a slow tick skips ahead, past left-out snapshots');
+ assert.deepEqual(R.playAdvance(f,e,6,5),{at:7,ended:true},'stops on the last kept snapshot');
+});
