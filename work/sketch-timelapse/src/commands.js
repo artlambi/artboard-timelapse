@@ -1,10 +1,10 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange,onlyTouches}=require('./follow');
-const {saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder}=require('./session');
+const {saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder,trashTarget}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
-const {claim,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
+const {claim,forget,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),{keptFrames}=require('./review'),ui=require('./native-ui');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2',IDLE_MS=1000;
@@ -186,23 +186,31 @@ function launch(session,restore=false){
    try{
     activity.sample();
     if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
-    let reviewed=false;
+    let reviewed=false,trashAsked=false;
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
      if(request.action==='trash'){
-      if(reviewed)continue;reviewed=true;
-      if(!ui.confirmTrash({name:session.manifest.name,count:session.manifest.frames.length}))continue;
-      // No last snapshot and no video. The document then stays quiet, like Not now: in Automatic
-      // mode a new recording would otherwise start on the very next edit.
+      // Its own flag: a cancelled Trash must not swallow a Stop queued behind it, or the reverse.
+      if(trashAsked)continue;trashAsked=true;
+      let folder=session.folder;try{folder=trashTarget(session,fs.readdirSync(recordingFolder(session)));}catch(_){}
+      if(!ui.confirmTrash({name:session.manifest.name,count:session.manifest.frames.length,folder:path.basename(folder)}))continue;
+      // No last snapshot and no video.
       await recorder.finish({sample:false});timers.clearInterval(timer);if(controls){controls.close();controls=null;}
-      const folder=recordingFolder(session);
-      forgetFolder(settings,session.folder);rememberDismissal(settings,ensureDocumentKey(doc),doc.path,fileBorn(doc.path));settings.setSessionVariable(seenKey(doc),true);
+      settings.setSessionVariable(seenKey(doc),true);
+      try{adapter.trashFolder(folder);}
+      catch(_){
+       // Still linked to the document, so it can be found and exported later.
+       report(Error('The recording stopped, but its folder couldn’t be moved to the Trash. It’s still at '+folder+'. You can delete it in Finder.'));
+       cleanup();fiber.cleanup();return;
+      }
+      // The document then stays quiet, like Not now: in Automatic mode a new recording would
+      // otherwise start on the very next edit. And nothing points at the trashed folder any more.
+      forgetFolder(settings,session.folder);rememberDismissal(settings,ensureDocumentKey(doc),doc.path,fileBorn(doc.path));
       if(settings.settingForKey('lastSession')===session.folder)settings.setSettingForKey('lastSession',null);
-      try{adapter.trashFolder(folder);sketch.UI.message('Recording moved to the Trash.',doc);}
-      catch(_){report(Error('The recording stopped, but its folder couldn’t be moved to the Trash. It’s still at '+folder+'.'));}
-      cleanup();fiber.cleanup();return;
+      cleanup();fiber.cleanup();forget(settings,token);
+      sketch.UI.message('Recording moved to the Trash.',doc);return;
      }
      if(request.action==='finish'){
       // A second Stop queued by a double click is the same request: one review is enough.

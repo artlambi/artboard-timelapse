@@ -135,3 +135,20 @@ test('frames from disk: a JPEG whose size comes after 64 KB of metadata is read 
  assert.equal(appendFrame(s,frame,1).count,1);assert.equal(s.manifest.pixelWidth,3);
  const cut=nativeFrame(scratch,big.subarray(0,big.length-2));assert.throws(()=>appendFrame(s,cut,2),/not a valid JPEG/);
 });
+
+test('Trash Recording takes the whole recording folder only when it holds just the recording',()=>{
+ const {trashTarget}=require('../src/session');
+ const at=(folder,layout='recording')=>({folder,manifest:{layout}});
+ // The usual layout: Frames inside the recording folder, with its videos.
+ assert.equal(trashTarget(at('/r/Rec/Frames'),['Frames','Rec.mp4','Rec — 30 s.mp4','.DS_Store']),'/r/Rec');
+ // Sketch's readdirSync lists every file inside, recursively: only the top level counts.
+ assert.equal(trashTarget(at('/r/Rec/Frames'),['Frames','Frames/frame-000001.jpg','Frames/session.json','Rec.mp4']),'/r/Rec');
+ assert.equal(trashTarget(at('/p/ClientX/Frames'),['Frames','Frames/session.json','docs','docs/brief.pdf']),'/p/ClientX/Frames');
+ // Frames moved into someone's project folder: only Frames goes.
+ assert.equal(trashTarget(at('/p/ClientX/Frames'),['Frames','brief.pdf']),'/p/ClientX/Frames');
+ // Relinked to a folder not named Frames: only that folder.
+ assert.equal(trashTarget(at('/p/ClientX/frames-copy'),['frames-copy','brief.pdf']),'/p/ClientX/frames-copy');
+ assert.equal(trashTarget(at('/p/ClientX/frames-copy'),['frames-copy']),'/p/ClientX/frames-copy');
+ // Recordings from before 0.5.0 keep session.json in the recording folder itself.
+ assert.equal(trashTarget(at('/r/old','legacy'),['x']),'/r/old');
+});

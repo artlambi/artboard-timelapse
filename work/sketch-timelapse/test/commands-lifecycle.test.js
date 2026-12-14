@@ -451,7 +451,7 @@ test('Trash Recording stops without a video, trashes the recording folder, and t
  f.values.recordingMode='auto';f.values.captureRoot=path.dirname(folder);
  f.indicators[0].onTrash();await f.tick();
  assert.equal(f.ui.trashed,folder);assert.equal(f.exports.length,0);assert.equal(f.ui.reviews,undefined);
- assert.notEqual(f.latest.state,'recording');assert.deepEqual(f.alerts,[]);assert.ok(!f.values.lastSession);
+ assert.equal(loadSession(f.session.folder).manifest.state,'stopped');assert.deepEqual(f.alerts,[]);assert.ok(!f.values.lastSession);
  // Even after the document is reopened, an edit in Automatic mode starts nothing.
  for(const key of Object.keys(f.values))if(key.startsWith('entrySeen:'))f.values[key]=null;
  const before=Object.keys(f.values.recordingsV2||{}).length;
@@ -463,4 +463,16 @@ test('if the folder can\'t go to the Trash, the recording still stops and the al
  f.indicators[0].onTrash();await f.tick();
  assert.equal(f.exports.length,0);assert.equal(loadSession(f.session.folder).manifest.state,'stopped');
  assert.equal(f.alerts.length,1);assert.match(f.alerts[0],/couldn’t be moved to the Trash/);assert.ok(f.alerts[0].includes(recordingFolder(f.session)));
+ // The recording stays linked to the document, so it can still be found and exported.
+ assert.equal(f.values.documentRecordingsV1[f.metadata.recordingIdentity].folder,f.session.folder);
+});
+test('after Trash Recording, Finish doesn\'t reach for the trashed folder',async t=>{
+ const f=fixture(t);await f.start();f.indicators[0].onTrash();await f.tick();
+ assert.ok(!Object.values(f.values.recordingsV2||{}).some(s=>s&&s.folder===f.session.folder),'the trashed recording is forgotten');
+ f.commands.finish();
+ assert.equal(f.alerts.length,1);assert.match(f.alerts[0],/No recording for this document/);assert.equal(f.exports.length,0);
+});
+test('a cancelled Trash doesn\'t swallow a Stop queued behind it',async t=>{
+ const f=fixture(t);await f.start();f.ui.trash=false;f.indicators[0].onTrash();f.indicators[0].onFinish();f.ui.review=null;await f.tick();
+ assert.equal((f.ui.reviews||[]).length,1);
 });

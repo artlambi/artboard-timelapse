@@ -1304,6 +1304,12 @@ var TimeLapse = (() => {
       function recordingFolder(session) {
         return session.manifest && session.manifest.layout === "recording" ? path.dirname(session.folder) : session.folder;
       }
+      function trashTarget(session, entries) {
+        const frames = session.folder, parent = recordingFolder(session);
+        if (parent === frames || path.basename(frames) !== "Frames") return frames;
+        const others = entries.map(String).filter((name) => !name.includes("/") && name !== "Frames" && !name.startsWith(".") && !/\.mp4$/i.test(name));
+        return others.length ? frames : parent;
+      }
       function createSession(root, target, options = {}) {
         if (!Number.isFinite(target.width) || !Number.isFinite(target.height) || target.width <= 0 || target.height <= 0) throw Error("Invalid artboard dimensions.");
         const format = FORMATS[options.frameFormat] || "png";
@@ -1513,7 +1519,7 @@ var TimeLapse = (() => {
         }
         return { folder, manifest: m, io: fs };
       }
-      module.exports = { saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
+      module.exports = { trashTarget, saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -1561,6 +1567,14 @@ var TimeLapse = (() => {
       function legacy(settings) {
         const status = settings.sessionVariable(LEGACY.key);
         return live(status) && status.token ? { ...status, legacy: true } : null;
+      }
+      function forget(settings, token) {
+        const all = { ...recordings(settings) };
+        delete all[token];
+        settings.setSessionVariable(KEY, all);
+        const queues = { ...settings.sessionVariable(QUEUE) || {} };
+        delete queues[token];
+        settings.setSessionVariable(QUEUE, queues);
       }
       function setStatus(settings, token, status) {
         settings.setSessionVariable(KEY, { ...recordings(settings), [token]: status });
@@ -1615,7 +1629,7 @@ var TimeLapse = (() => {
       function pending(settings) {
         return Object.values(settings.sessionVariable(QUEUE) || {}).reduce((n, list) => n + (list ? list.length : 0), 0);
       }
-      module.exports = { claim, enqueue, drain, setStatus, recordings, recordingFor, liveFor, liveRecordings, latestEnded, pending, live, KEY, QUEUE, TERMINAL };
+      module.exports = { forget, claim, enqueue, drain, setStatus, recordings, recordingFor, liveFor, liveRecordings, latestEnded, pending, live, KEY, QUEUE, TERMINAL };
     }
   });
 
@@ -3468,7 +3482,7 @@ var TimeLapse = (() => {
       function confirmTrash(status) {
         const alert = NSAlert.alloc().init();
         alert.setMessageText("Move this recording to the Trash?");
-        alert.setInformativeText("\u201C" + (status.name || "Artboard") + "\u201D and its " + frameLabel(status.count || 0) + " go to the Trash. No video is made.");
+        alert.setInformativeText("\u201C" + (status.name || "Artboard") + "\u201D and its " + frameLabel(status.count || 0) + " go to the Trash, in the folder \u201C" + (status.folder || "Frames") + "\u201D. No video is made.");
         alert.addButtonWithTitle("Move to Trash");
         alert.addButtonWithTitle("Cancel");
         try {
@@ -4194,13 +4208,13 @@ var TimeLapse = (() => {
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange, onlyTouches } = require_follow();
-      var { saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder } = require_session();
+      var { saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder, trashTarget } = require_session();
       var path = __require("path");
       var { stamp, recordingTitle } = require_naming();
       var { tidyLegacyNames } = require_tidy();
       var { createRecorder } = require_recorder();
       var adapter = require_sketch_adapter();
-      var { claim, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings, latestEnded } = require_control();
+      var { claim, forget, enqueue, drain, setStatus, recordingFor, liveFor, liveRecordings, latestEnded } = require_control();
       var { entryAction, lookup, rememberSession, rememberDismissal, rememberFinished, moveFolder, forgetFolder } = require_entry_policy();
       var { exportVideo } = require_video();
       var { keptFrames } = require_review();
@@ -4527,7 +4541,7 @@ var TimeLapse = (() => {
                 bindDocument(session, doc.id, documentKey(doc));
                 rememberSession(settings, session, doc.path, fileBorn(doc.path));
               }
-              let reviewed = false;
+              let reviewed = false, trashAsked = false;
               for (const request of drain(settings, token)) {
                 if (request.action === "suspend") continue;
                 if (request.action === "follow" && adapter.documentIsOpen(doc.id)) await recorder.follow(request.target);
@@ -4536,28 +4550,36 @@ var TimeLapse = (() => {
                   else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
                 }
                 if (request.action === "trash") {
-                  if (reviewed) continue;
-                  reviewed = true;
-                  if (!ui.confirmTrash({ name: session.manifest.name, count: session.manifest.frames.length })) continue;
+                  if (trashAsked) continue;
+                  trashAsked = true;
+                  let folder = session.folder;
+                  try {
+                    folder = trashTarget(session, fs.readdirSync(recordingFolder(session)));
+                  } catch (_) {
+                  }
+                  if (!ui.confirmTrash({ name: session.manifest.name, count: session.manifest.frames.length, folder: path.basename(folder) })) continue;
                   await recorder.finish({ sample: false });
                   timers.clearInterval(timer);
                   if (controls) {
                     controls.close();
                     controls = null;
                   }
-                  const folder = recordingFolder(session);
-                  forgetFolder(settings, session.folder);
-                  rememberDismissal(settings, ensureDocumentKey(doc), doc.path, fileBorn(doc.path));
                   settings.setSessionVariable(seenKey(doc), true);
-                  if (settings.settingForKey("lastSession") === session.folder) settings.setSettingForKey("lastSession", null);
                   try {
                     adapter.trashFolder(folder);
-                    sketch.UI.message("Recording moved to the Trash.", doc);
                   } catch (_) {
-                    report(Error("The recording stopped, but its folder couldn\u2019t be moved to the Trash. It\u2019s still at " + folder + "."));
+                    report(Error("The recording stopped, but its folder couldn\u2019t be moved to the Trash. It\u2019s still at " + folder + ". You can delete it in Finder."));
+                    cleanup2();
+                    fiber.cleanup();
+                    return;
                   }
+                  forgetFolder(settings, session.folder);
+                  rememberDismissal(settings, ensureDocumentKey(doc), doc.path, fileBorn(doc.path));
+                  if (settings.settingForKey("lastSession") === session.folder) settings.setSettingForKey("lastSession", null);
                   cleanup2();
                   fiber.cleanup();
+                  forget(settings, token);
+                  sketch.UI.message("Recording moved to the Trash.", doc);
                   return;
                 }
                 if (request.action === "finish") {

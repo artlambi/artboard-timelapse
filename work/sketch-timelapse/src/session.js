@@ -22,6 +22,16 @@ function uniquePath(folder,base,extension=''){
 // the top and the frames (and session.json) in a Frames subfolder. Older recordings kept
 // everything in one flat folder.
 function recordingFolder(session){return session.manifest&&session.manifest.layout==='recording'?path.dirname(session.folder):session.folder;}
+// What Trash Recording moves to the Trash. The whole recording folder only when the frames are still
+// in its Frames folder and it holds nothing else but the videos: a Frames folder moved (and relinked)
+// into some other folder must not take that folder with it. `entries` lists the recording folder
+// (Sketch's readdirSync lists every file inside it too, as "Frames/frame-000001.jpg": only the top level counts).
+function trashTarget(session,entries){
+ const frames=session.folder,parent=recordingFolder(session);
+ if(parent===frames||path.basename(frames)!=='Frames')return frames;
+ const others=entries.map(String).filter(name=>!name.includes('/')&&name!=='Frames'&&!name.startsWith('.')&&!/\.mp4$/i.test(name));
+ return others.length?frames:parent;
+}
 function createSession(root, target, options={}) {
  if(!Number.isFinite(target.width)||!Number.isFinite(target.height)||target.width<=0||target.height<=0) throw Error('Invalid artboard dimensions.');
  const format=FORMATS[options.frameFormat]||'png';
@@ -200,4 +210,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={trashTarget,saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

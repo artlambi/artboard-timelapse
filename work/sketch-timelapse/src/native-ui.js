@@ -668,7 +668,7 @@ function confirmFinish(status){
 function confirmTrash(status){
  const alert=NSAlert.alloc().init();
  alert.setMessageText('Move this recording to the Trash?');
- alert.setInformativeText('“'+(status.name||'Artboard')+'” and its '+frameLabel(status.count||0)+' go to the Trash. No video is made.');
+ alert.setInformativeText('“'+(status.name||'Artboard')+'” and its '+frameLabel(status.count||0)+' go to the Trash, in the folder “'+(status.folder||'Frames')+'”. No video is made.');
  alert.addButtonWithTitle('Move to Trash');alert.addButtonWithTitle('Cancel');
  try{alert.buttons().firstObject().setHasDestructiveAction(true);}catch(_){}
  return Number(alert.runModal())===1000;
