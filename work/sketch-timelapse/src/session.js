@@ -2,13 +2,46 @@ const fs = require('fs');
 const path = require('path');
 
 function id() { return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10); }
-function persist(session, manifest) {
+// Recording on more than one Mac: each Mac has a short tag, names its frames frame-<tag>-000001.jpg
+// and keeps its own frame list in frames-<tag>.json. session.json holds what every Mac shares (and
+// the frames listed before 0.7, untagged), and is written only when that shared part changes, so
+// two Macs adding frames to the same synced folder never write the same file.
+let MAC=null;
+function setMac(tag){MAC=tag&&/^[a-z0-9]{2,12}$/.test(tag)?tag:null;}
+const OWN=/^frames-([a-z0-9]{2,12})\.json$/;
+function ownFile(mac){return 'frames-'+mac+'.json';}
+function writeAtomic(session,name,text){
  const temporary=path.join(session.folder,'session-'+id()+'.tmp');
- session.io.writeFileSync(temporary,JSON.stringify(manifest),'utf8');
- try { session.io.renameSync(temporary,path.join(session.folder,'session.json')); }
+ session.io.writeFileSync(temporary,text,'utf8');
+ try { session.io.renameSync(temporary,path.join(session.folder,name)); }
  catch(error) { try{session.io.unlinkSync(temporary);}catch(_){} throw error; }
+}
+const untag=({mac:_mac,...frame})=>frame;
+function persist(session, manifest) {
+ const {frames,...shared}=manifest;
+ const common=JSON.stringify({...shared,frames:frames.filter(frame=>!frame.mac)});
+ if(common!==session.written){writeAtomic(session,'session.json',common);session.written=common;}
+ if(session.mac){
+  const own=JSON.stringify({version:1,mac:session.mac,frames:frames.filter(frame=>frame.mac===session.mac).map(untag)});
+  if(own!==session.ownWritten){writeAtomic(session,ownFile(session.mac),own);session.ownWritten=own;}
+ }
  session.manifest=manifest;
 }
+// Every Mac's frames in the order they were taken. Frames listed before 0.7 come first on ties.
+// Picks up frames other Macs added since this recording was loaded (for Finish and the review).
+function refreshFrames(session){
+ try{const fresh=loadSession(session.folder);session.manifest={...session.manifest,frames:fresh.manifest.frames};}catch(_){}
+ return session;
+}
+function byTime(frames){return frames.map((frame,i)=>({frame,i})).sort((a,b)=>(a.frame.capturedAt||0)-(b.frame.capturedAt||0)||a.i-b.i).map(x=>x.frame);}
+// The next file name: this Mac's own numbering when it has a tag, the shared one otherwise.
+function nextFile(session,format){
+ const m=session.manifest,mac=session.mac;
+ let n=(mac?m.frames.filter(frame=>frame.mac===mac).length:m.frames.length)+1,file;
+ do { file='frame-'+(mac?mac+'-':'')+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
+ return file;
+}
+function newFrame(session,file,timestamp){const m=session.manifest;return {file,capturedAt:timestamp,layerId:m.layerId,...(session.mac?{mac:session.mac}:{})};}
 const FORMATS={png:'png',jpg:'jpg'};
 function frameFormat(manifest){return manifest&&manifest.frameFormat==='jpg'?'jpg':'png';}
 // Finder-friendly names: no slashes or colons, no leading dot, at most 80 characters.
@@ -58,7 +91,7 @@ function createSession(root, target, options={}) {
   const name=String(target.name||'Artboard').replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,60);
   folder=path.join(root,name+'-'+id());fs.mkdirSync(folder);
  }
- const session={folder,io:fs,manifest:{version:1,documentId:target.documentId,layerId:target.layerId,name:target.name,width:target.width,height:target.height,intervalMs:5000,fps:10,holdSeconds:2,state:'paused',frames:[],createdAt:Date.now(),frameFormat:format,...layout}};
+ const session={folder,io:fs,mac:MAC,manifest:{version:1,documentId:target.documentId,layerId:target.layerId,name:target.name,width:target.width,height:target.height,intervalMs:5000,fps:10,holdSeconds:2,state:'paused',frames:[],createdAt:Date.now(),frameFormat:format,...layout}};
  persist(session,session.manifest); return session;
 }
 
@@ -165,10 +198,9 @@ function appendNativeFrame(session,frame,timestamp) {
    let previous=null;if(last){try{previous=pngInfo(session.io.readFileSync(last));}catch(_){previous=null;}}
    if(previous&&samePixels(previous,current)) return {retained:false,count:m.frames.length};
   }
-  let n=m.frames.length+1, file;
-  do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
+  const file=nextFile(session,format);
   frame.moveTo(path.join(session.folder,file));
-  const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
+  const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat(newFrame(session,file,timestamp))};
   persist(session,next);
   session.previous=null;
   return {retained:true,count:next.frames.length};
@@ -183,10 +215,9 @@ function appendFrame(session,bytes,timestamp) {
   catch(_) { session.previous=null; }
  }
  if(sameImage(session.previous,picture)) return {retained:false,count:m.frames.length};
- let n=m.frames.length+1, file;
- do { file='frame-'+String(n++).padStart(6,'0')+'.'+format; } while(session.io.existsSync(path.join(session.folder,file)));
+ const file=nextFile(session,format);
  session.io.writeFileSync(path.join(session.folder,file),bytes,{flag:'wx'});
- const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat({file,capturedAt:timestamp,layerId:m.layerId})};
+ const next={...m,...openEnd(m),pixelWidth:picture.width,pixelHeight:picture.height,frames:m.frames.concat(newFrame(session,file,timestamp))};
  persist(session,next);
  session.previous=picture;
  return {retained:true,count:next.frames.length};
@@ -210,18 +241,29 @@ function saveEdit(session,edit){
 function openEnd(m){return m.edit&&(m.edit.to||Number.isInteger(m.edit.end))?{edit:{...m.edit,to:null,end:null}}:{};
 }
 function bindDocument(session,documentId,documentKey){persist(session,{...session.manifest,documentId,documentKey});}
+// Reads session.json and every Mac's frame list. Frames another Mac listed but that haven't synced
+// here yet are left out for now; a missing frame of this Mac's own, or a shared one, is an error.
 function loadSession(folder) {
- const m=JSON.parse(fs.readFileSync(path.join(folder,'session.json'),'utf8'));
+ const text=fs.readFileSync(path.join(folder,'session.json'),'utf8'),m=JSON.parse(text);
  if(m.version!==1 || !Number.isFinite(m.width)||m.width<=0||!Number.isFinite(m.height)||m.height<=0||!Array.isArray(m.frames)||m.fps!==10||m.holdSeconds!==2) throw Error('Unsupported or invalid session manifest.');
- const seen={};
- const pattern=frameFormat(m)==='jpg'?/^frame-\d{6,}\.jpg$/:/^frame-\d{6,}\.png$/;
- for(const frame of m.frames) {
-  if(!pattern.test(frame.file)||seen[frame.file]) throw Error('Invalid frame path in session.');
-  seen[frame.file]=true;
+ const seen={},ext=frameFormat(m)==='jpg'?'jpg':'png';
+ const shared=new RegExp('^frame-\\d{6,}\\.'+ext+'$'),tagged=mac=>new RegExp('^frame-'+mac+'-\\d{6,}\\.'+ext+'$');
+ const check=(frame,pattern,strict)=>{
+  if(!frame||!pattern.test(frame.file)||seen[frame.file]){if(strict) throw Error('Invalid frame path in session.');return false;}
   const file=path.join(folder,frame.file);
-  if(!fs.existsSync(file)) throw Error('Missing frame: '+frame.file);
+  if(!fs.existsSync(file)){if(strict) throw Error('Missing frame: '+frame.file);return false;}
   if(fs.lstatSync(file).isSymbolicLink()) throw Error('Invalid frame path: symbolic link.');
+  seen[frame.file]=true;return true;
+ };
+ for(const frame of m.frames) check(frame,shared,true);
+ let frames=m.frames.slice(),ownWritten;
+ for(const name of fs.readdirSync(folder).map(String).filter(name=>OWN.test(name)).sort()){
+  const mac=name.match(OWN)[1],mine=mac===MAC;let list;
+  try{const raw=fs.readFileSync(path.join(folder,name),'utf8');list=JSON.parse(raw);if(mine)ownWritten=raw;}
+  catch(error){if(mine)throw error;continue;}
+  if(!list||list.version!==1||list.mac!==mac||!Array.isArray(list.frames)){if(mine)throw Error('Invalid frame list: '+name);continue;}
+  for(const frame of list.frames) if(check(frame,tagged(mac),mine)) frames.push({...frame,mac});
  }
- return {folder,manifest:m,io:fs};
+ return {folder,manifest:{...m,frames:byTime(frames)},io:fs,mac:MAC,written:text,ownWritten};
 }
-module.exports={movePlan,trashTarget,saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={refreshFrames,setMac,ownFile,movePlan,trashTarget,saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

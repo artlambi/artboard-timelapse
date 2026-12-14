@@ -45,9 +45,13 @@ Close your saved Sketch document and reopen it later on this Mac. An unfinished 
 
 A paused recording reopens paused. A finished recording stays finished; further artwork edits can begin a new recording according to your preference. Only manual mode leaves starting and continuing to the menu.
 
-Save the Sketch document so you can reopen it. The plugin stores a small recording identifier in document metadata and keeps a local folder/path index. Artwork and export presets are unchanged. A separate copied document is treated as a separate project. Moving or renaming files between sessions may require starting a new recording; the previous session remains exportable. Keep recording folders in their chosen location. Continuation is local to this Mac, not synced between computers.
+Save the Sketch document so you can reopen it. The plugin stores a small recording identifier in document metadata and keeps a local folder/path index. Artwork and export presets are unchanged. A separate copied document is treated as a separate project. Moving or renaming files between sessions may require starting a new recording; the previous session remains exportable. Keep recording folders in their chosen location, or use **Move Recording…** to move one.
 
 Only one recording can run at a time. Close its document or Finish before recording another document. Sessions already stopped by version 0.2 remain finished; they are still exportable.
+
+### Working on two Macs
+
+Save the recording in a synced folder (Google Drive, iCloud Drive, Dropbox, OneDrive) and you can carry on from either Mac. The document remembers where its recording lives inside the drive, so when you open it on your other Mac, the plugin finds the same folder there, even when the drive's folder name differs, as Google Drive's does with the account in it, and keeps recording into it. Each Mac names its frames with its own short tag (`frame-k3x9-000123.jpg`) and keeps its own list of them (`frames-k3x9.json`), so the two Macs never write the same file. The review window and the video put every Mac's frames together, in the order they were taken. If the folder isn't on that Mac (the drive isn't set up there, or it hasn't synced yet), the plugin asks you to find the recording or start a new one there. Recordings saved under *Only on this Mac* stay on that Mac.
 
 ### Reviewing before the video is made
 

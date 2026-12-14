@@ -68,4 +68,20 @@ function folderTitles(folders){
  return folders.map(f=>folders.filter(g=>base(g)===base(f)).length>1?base(f)+' — '+parent(f):base(f));
 }
 
-module.exports={rootOf,driveOf,whereLabel,documentFolder,suggestion,menuFolders,rememberRecent,folderTitles,RECENT_MAX};
+// A folder's place in a synced drive, the same on every Mac: the drive, and the path inside it.
+// `real` has symlinks resolved. Google Drive's folder name carries the account, so only its kind is kept.
+function cloudLocation(real){
+ const m=String(real||'').match(/^.*?\/Library\/(Mobile Documents|CloudStorage\/([^/]+))\/(.+)$/);
+ if(!m)return null;
+ if(m[1]==='Mobile Documents')return {drive:'iCloud',path:m[3]};
+ return {drive:m[2].split('-')[0],path:m[3]};
+}
+// Where that place is on this Mac: every drive of that kind (two Google accounts, say).
+function cloudCandidates(location,home,list){
+ if(!location||!location.drive||!location.path||String(location.path).split('/').includes('..'))return [];
+ if(location.drive==='iCloud')return [home+'/Library/Mobile Documents/'+location.path];
+ const storage=home+'/Library/CloudStorage';
+ let names=[];try{names=list(storage).map(String);}catch(_){}
+ return names.filter(name=>name===location.drive||name.startsWith(location.drive+'-')).sort().map(name=>storage+'/'+name+'/'+location.path);
+}
+module.exports={cloudLocation,cloudCandidates,rootOf,driveOf,whereLabel,documentFolder,suggestion,menuFolders,rememberRecent,folderTitles,RECENT_MAX};

@@ -5,7 +5,7 @@ const {root,png,jpeg,target}=require('./helpers');
 const {createSession,loadSession,appendFrame,saveEdit,recordingFolder}=require('../src/session');
 
 function fixture(t){
- const values={},metadata={};
+ const values={macTag:"mac1"},metadata={};
  const alerts=[],exports=[],offers=[],prompts=[];const picker={answer:null,folder:null},ui={settings:null};
  let open=true,interval,captures=0,panels=0,selected=null;const intervals=[],others=[],indicators=[];
  const doc={id:target.documentId,path:'/design.sketch',getLayerWithID:()=>({isFrame:true})};
@@ -25,7 +25,7 @@ function fixture(t){
   './video':{exportVideo:async(session,options)=>{ui.videoOptions=options;if(ui.exportError)throw ui.exportError;exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
-  NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
+  NSHomeDirectory:()=>ui.home||require('node:os').homedir(),NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
   NSOpenPanel:{openPanel:()=>({setMessage(){},setPrompt(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
    runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
@@ -148,7 +148,7 @@ test('New Recording suggests the remembered folder in the Record prompt, without
  assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.latest.state,'recording');
  assert.equal(path.basename(f.latest.folder),'Frames');
  assert.equal(path.dirname(path.dirname(f.latest.folder)),f.values.captureRoot);
- assert.match(fs.readdirSync(f.latest.folder).join(','),/frame-000001\.jpg/);
+ assert.match(fs.readdirSync(f.latest.folder).join(','),/frame-mac1-000001\.jpg/);
  f.close();await f.tick();
 });
 test('a missing remembered folder asks again, and Lossless keeps PNG frames',async t=>{
@@ -211,12 +211,12 @@ test('Export Time-lapse Video never deletes frames, even with Delete frames on',
 test('if a frame cannot be removed, session.json is kept and lists the frames that are left',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);f.values.deleteFrames=true;
  f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
- const frames=f.latest.folder,stuck=path.join(frames,'frame-000001.jpg');
+ const frames=f.latest.folder,stuck=path.join(frames,'frame-mac1-000001.jpg');
  fs.rmSync(stuck);fs.mkdirSync(stuck);fs.writeFileSync(path.join(stuck,'keep'),'x');
  f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);
- const saved=JSON.parse(fs.readFileSync(path.join(frames,'session.json'),'utf8'));
- assert.deepEqual(saved.frames.map(frame=>frame.file),['frame-000001.jpg']);
+ const saved=JSON.parse(fs.readFileSync(path.join(frames,'frames-mac1.json'),'utf8'));assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
+ assert.deepEqual(saved.frames.map(frame=>frame.file),['frame-mac1-000001.jpg']);
  assert.notEqual(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
 });
 
@@ -366,7 +366,7 @@ test('a single snapshot skips the review, unless an earlier review left it out',
  const f=fixture(t);appendFrame(f.session,png(),1);
  f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.ui.reviews,undefined);assert.equal(f.exports.length,1);
- saveEdit(f.session,{from:null,to:null,leftOut:['frame-000001.png']});f.ui.review={from:null,to:null,leftOut:[]};
+ saveEdit(f.session,{from:null,to:null,leftOut:['frame-mac1-000001.png']});f.ui.review={from:null,to:null,leftOut:[]};
  f.commands.exportFolder(f.session.folder);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.ui.reviews.length,1,'opened so it can be put back');assert.equal(f.exports.length,2);
 });
@@ -388,10 +388,10 @@ test('Stop opens the review before the recording ends; Cancel carries on recordi
  assert.ok(f.captures()>before,'a last snapshot before the review');
  assert.equal(f.ui.reviews[0].frames.length,2,'the review includes the last snapshot');
  // Create Video this time: ends the recording with the reviewed cut, without a second review.
- f.ui.review={from:null,to:null,leftOut:['frame-000001.jpg']};f.commands.finish();await f.tick();
+ f.ui.review={from:null,to:null,leftOut:['frame-mac1-000001.jpg']};f.commands.finish();await f.tick();
  const done=loadSession(f.session.folder).manifest;
  assert.equal(f.ui.reviews.length,2);assert.equal(f.exports.length,1);assert.equal(done.state,'stopped');assert.ok(done.finishedAt);
- assert.deepEqual(done.edit.leftOut,['frame-000001.jpg']);
+ assert.deepEqual(done.edit.leftOut,['frame-mac1-000001.jpg']);
 });
 test('Cancel in the review leaves a paused recording paused',async t=>{
  const f=fixture(t);f.ui.vary=true;await f.start();
@@ -542,5 +542,29 @@ test('a failed move leaves the recording where it was, still recording',async t=
  f.ui.moveError=Error('The disk is full.');await moveTo(f,root(t));
  assert.match(f.alerts[0],/couldn’t be moved: The disk is full\. It’s still at/);
  assert.equal(f.latest.folder,frames);assert.equal(f.latest.state,'recording');
+ f.close();await f.tick();
+});
+
+test('the other Mac finds the recording in the same synced folder through the document, and carries on there',async t=>{
+ const f=fixture(t);oneArtboard(f);f.ui.home=root(t);
+ const project=path.join(f.ui.home,'Library','CloudStorage','GoogleDrive-a@b.com','Shared drives','Mesh','Telegram');fs.mkdirSync(project,{recursive:true});
+ f.commands.startNew();f.offers.at(-1).onAccept(false,project);await new Promise(resolve=>setImmediate(resolve));
+ const frames=f.latest.folder,inDrive=path.relative(path.join(f.ui.home,'Library','CloudStorage','GoogleDrive-a@b.com'),frames);
+ assert.deepEqual(JSON.parse(JSON.stringify(f.metadata.recordingLocation)),{drive:'GoogleDrive',path:inDrive,key:f.metadata.recordingIdentity},'saved with the document');
+ f.close();await f.tick();
+ // The other Mac: the same document, its own (empty) index, and the drive under another account name.
+ delete f.values.documentRecordingsV1;f.values.recordingsV2={};
+ const other=path.join(f.ui.home,'Library','CloudStorage','GoogleDrive-c@d.com');fs.renameSync(path.join(f.ui.home,'Library','CloudStorage','GoogleDrive-a@b.com'),other);
+ f.values.macTag='mac2';f.reopen();f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(f.offers.length,1,'no new-recording prompt');
+ assert.equal(f.latest.state,'recording');assert.equal(f.latest.folder,path.join(other,inDrive));
+ f.close();await f.tick();
+});
+test('when the drive or folder isn’t on this Mac, the document asks to find the recording or start a new one',async t=>{
+ const f=fixture(t);oneArtboard(f);f.ui.home=root(t);f.metadata.recordingIdentity='key1';
+ f.metadata.recordingLocation={drive:'GoogleDrive',path:'Shared drives/Mesh/Telegram/Rec/Frames',key:'key1'};
+ f.ui.missing='new';f.values.captureRoot=root(t);f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.ui.asked.name,'Rec','names the recording it is looking for');
+ assert.equal(f.latest.state,'recording');assert.equal(path.dirname(path.dirname(f.latest.folder)),f.values.captureRoot,'Start New records here instead');
  f.close();await f.tick();
 });

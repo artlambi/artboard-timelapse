@@ -1,7 +1,7 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange,onlyTouches}=require('./follow');
-const {movePlan,saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder,trashTarget}=require('./session');
+const {refreshFrames,setMac,ownFile,movePlan,saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder,trashTarget}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,forget,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
@@ -9,6 +9,9 @@ const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,mov
 const {exportVideo}=require('./video'),{keptFrames}=require('./review'),ui=require('./native-ui');
 const destination=require('./destination');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2',IDLE_MS=1000;
+// This Mac's tag for frame names and its own frame list (see session.js), made once.
+function macTag(){let tag=settings.settingForKey('macTag');if(!/^[a-z0-9]{4}$/.test(String(tag||''))){tag=Math.random().toString(36).slice(2,6).padEnd(4,'0');settings.setSettingForKey('macTag',tag);}return String(tag);}
+setMac(macTag());
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
 // One recording per document: each open document can record at the same time.
@@ -96,6 +99,7 @@ function deleteFrames(session){
   const left=m.frames.filter(frame=>{const file=path.join(session.folder,frame.file);try{fs.unlinkSync(file);}catch(_){}return fs.existsSync(file);});
   if(left.length){setSessionState(session,m.state,m.error,{frames:left});console.error('Time-lapse frame cleanup: '+left.length+' frame(s) could not be removed; kept session.json.');return false;}
   fs.unlinkSync(path.join(session.folder,'session.json'));
+  for(const name of fs.readdirSync(session.folder).map(String))if(/^frames-[a-z0-9]+\.json$/.test(name))try{fs.unlinkSync(path.join(session.folder,name));}catch(_){}
   try{fs.rmdirSync(session.folder);}catch(_){}
   rememberFinished(settings,session);
   return true;
@@ -169,10 +173,36 @@ function moveRecording(session,doc){
   report(Error('The recording couldn’t be moved: '+String(e.message||e)+' It’s still at '+recordingFolder(session)+', and recording carries on there.'));return false;
  }
  session.folder=plan.frames;
- moveFolder(settings,old,plan.frames);
+ moveFolder(settings,old,plan.frames);rememberLocation(doc,plan.frames);
  if(settings.settingForKey('lastSession')===old)settings.setSettingForKey('lastSession',plan.frames);
  settings.setSettingForKey(RECENT,destination.rememberRecent(recentFolders(),picked));
  sketch.UI.message('Recording moved to “'+path.basename(picked)+'”.',doc);
+ return true;
+}
+// Recording across Macs. The document carries where its recording lives in a synced drive, and
+// another Mac that has never seen it finds the same folder there and carries on in it.
+const LOCATION='recordingLocation';
+function rememberLocation(doc,folder){
+ const location=destination.cloudLocation(realFolder(folder)),saved=settings.documentSettingForKey(doc,LOCATION);
+ const value=location?{...location,key:documentKey(doc)}:null;
+ // Written only when it changes: it is saved with the document.
+ if(JSON.stringify(saved||null)!==JSON.stringify(value))settings.setDocumentSettingForKey(doc,LOCATION,value);
+}
+function homeFolder(){try{return String(NSHomeDirectory());}catch(_){return require('os').homedir();}}
+function adoptShared(doc){
+ const record=recordFor(doc);if(record&&(record.folder||record.dismissed))return false;
+ const location=settings.documentSettingForKey(doc,LOCATION);
+ if(!location||!location.path||location.key&&location.key!==documentKey(doc))return false;
+ const candidates=destination.cloudCandidates(location,homeFolder(),folder=>fs.readdirSync(folder));
+ const found=candidates.find(folder=>fs.existsSync(path.join(folder,'session.json')));
+ let manifest=null;if(found){try{manifest=JSON.parse(fs.readFileSync(path.join(found,'session.json'),'utf8'));}catch(_){manifest=null;}}
+ if(manifest&&(manifest.documentKey===documentKey(doc)||manifest.documentId===doc.id)){
+  rememberSession(settings,{folder:found,manifest},doc.path,fileBorn(doc.path));return true;
+ }
+ // Not here (the drive isn't on this Mac, or hasn't synced it yet): linked anyway, so the document
+ // asks to find the recording or start a separate one here, as for a moved folder.
+ const expected=candidates[0]||'/'+location.drive+'/'+location.path;
+ rememberSession(settings,{folder:expected,manifest:{documentKey:documentKey(doc),documentId:doc.id}},doc.path,fileBorn(doc.path));
  return true;
 }
 function validateSavedTarget(doc,session){
@@ -185,7 +215,7 @@ function launch(session,restore=false){
   const doc=getDocument(session.manifest.documentId);if(!doc)throw Error('Open the recorded document first.');
   if(recordingIn(doc))throw Error(ALREADY);
   validateSavedTarget(doc,session);const claimed=id();claim(settings,claimed,doc.id);token=claimed;bindDocument(session,doc.id,ensureDocumentKey(doc,session.manifest.documentKey));
-  rememberSession(settings,session,doc.path,fileBorn(doc.path));settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
+  rememberSession(settings,session,doc.path,fileBorn(doc.path));rememberLocation(doc,session.folder);settings.setSettingForKey('lastSession',session.folder);settings.setSessionVariable(seenKey(doc),true);
   const lastChangeAt=()=>{const changes=settings.sessionVariable(CHANGED)||{};return changes[session.manifest.documentId]||0;};
   // Captures and toolbar rescans wait until the pointer has been still for a second.
   const activity=ui.activityMonitor(),idle=()=>activity.idleFor(IDLE_MS);
@@ -243,6 +273,8 @@ function launch(session,restore=false){
       // the recording isn't paused and Cancel leaves it exactly as it was.
       if(adapter.documentIsOpen(doc.id))await recorder.capture();
       if(terminal.includes(recorder.status().state))break;
+      // Frames recorded on another Mac since this one loaded the recording go in the review too.
+      refreshFrames(session);
       let edit;
       try{edit=review(session,{always:true});}catch(e){report(e);continue;}
       if(edit===null){const now=recorder.status().state;publish();sketch.UI.message(now==='recording'?'Still recording.':now==='paused'?'Recording still paused.':'No video made.');continue;}
@@ -341,6 +373,7 @@ function start(){
  try{tidyNames();
   const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');
   if(recordingIn(doc))throw Error(ALREADY);
+  adoptShared(doc);
   if(recoverMoved(doc,null))return;
   const session=savedFor(doc);
   if(session&&!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return;}
@@ -350,6 +383,7 @@ function start(){
 function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');if(recordingIn(doc))throw Error(ALREADY);promptNew(doc);}catch(e){report(e);}}
 function considerDocument(doc,event,target){
  if(!doc||recordingIn(doc)||settings.sessionVariable(seenKey(doc)))return;
+ adoptShared(doc);
  const record=recordFor(doc);let session=null;
  try{session=savedFor(doc);}catch(_){}
  const action=entryAction({event,hasTarget:!!target,mode:mode(),record,manifest:session&&session.manifest});
