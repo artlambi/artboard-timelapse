@@ -11,14 +11,19 @@ function fixture(){
  const timers={setInterval:fn=>{const id=next++;scheduled.set(id,fn);return id;},clearInterval:id=>scheduled.delete(id)};
  const asyncAPI={createFiber:()=>{let cb;const fiber={onCleanup:fn=>cb=fn,cleanup:()=>cb&&cb()};fibers.push(fiber);return fiber;}};
  const makeButton=()=>{const b=stub({setTitle:t=>b.title=t,setCOSJSTargetFunction:fn=>b.click=fn,state:()=>0});buttons.push(b);return b;};
+ // The Save in menu: items, the selected index, and its action.
+ const popups=[];
+ const makePopup=()=>{const p=stub({items:[],selected:-1,removeAllItems:()=>{p.items=[];},addItemWithTitle:t=>p.items.push(t),lastItem:()=>stub(),menu:()=>stub({addItem:()=>p.items.push('—')}),
+  selectItemAtIndex:i=>p.selected=i,indexOfSelectedItem:()=>p.selected,setCOSJSTargetFunction:fn=>p.action=fn,pick:title=>{p.selected=p.items.filter(i=>i!=='—').indexOf(title);if(p.selected<0)throw Error('no item '+title);p.action();}});popups.push(p);return p;};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/native-ui.js'),'utf8'),{
   module,require:id=>id==='timers'?timers:asyncAPI,
   NSPanel:{alloc:()=>({initWithContentRect_styleMask_backing_defer:()=>window})},
   NSScreen:{mainScreen:()=>({visibleFrame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})})},NSMakeRect:noop,NSMakePoint:(x,y)=>({x,y}),
-  NSTextField:stub(),NSFont:stub(),NSColor:stub(),NSView:stub(),CALayer:stub(),NSApp:stub({isActive:()=>true}),NSButton:{alloc:()=>({initWithFrame:makeButton})}
+  NSTextField:stub(),NSFont:stub(),NSColor:stub(),NSView:stub(),CALayer:stub(),NSApp:stub({isActive:()=>true}),NSButton:{alloc:()=>({initWithFrame:makeButton})},
+  NSPopUpButton:{alloc:()=>({initWithFrame_pullsDown:makePopup})},NSMenuItem:stub(),NSWorkspace:stub(),NSMakeSize:noop
  });
- return {ui:module.exports,window,buttons,fibers,scheduled,visible:()=>visible,tick:()=>Array.from(scheduled.values()).forEach(fn=>fn())};
+ return {ui:module.exports,window,buttons,popups,fibers,scheduled,visible:()=>visible,tick:()=>Array.from(scheduled.values()).forEach(fn=>fn())};
 }
 for(const action of ['Not now','Record','runtime cleanup'])test(`${action} permanently closes a prompt when its timer ID is zero`,()=>{
  const f=fixture();let dismissed=0,accepted=0;
@@ -225,7 +230,35 @@ test('the Record prompt opens centred over its document window, or the screen wi
 test('the Record prompt is placed over the document window when it opens',()=>{
  const f=fixture();
  f.ui.offer({name:'Test',getWindow:()=>({frame:()=>({origin:{x:0,y:0},size:{width:1000,height:1000}})}),isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept(){}});
- assert.equal(f.visible(),true);assert.equal(f.window.origin.x,330,'centred across the window');assert.notEqual(f.window.becameKey,true,'never takes focus on its own');
+ assert.equal(f.visible(),true);assert.equal(f.window.origin.x,320,'centred across the window');assert.notEqual(f.window.becameKey,true,'never takes focus on its own');
+});
+
+test('the Record prompt saves where its Save in menu points, and Choose… adds the picked folder',()=>{
+ const f=fixture();const accepted=[];let chosen='/Drive/Mesh/Telegram';
+ const destination={folders:['/Pictures/Screenshots','/Drive/Mesh/Other'],titles:folders=>folders.map(x=>x.split('/').pop()),where:x=>x.startsWith('/Drive')?'Google Drive':'Only on this Mac',choose:()=>chosen};
+ f.ui.offer({name:'Header',destination,isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept:(automatic,folder)=>accepted.push({automatic,folder})});
+ const [menu]=f.popups;
+ assert.deepEqual(menu.items,['Screenshots','Other','—','Choose…'],'suggested first, then the others, then Choose…');assert.equal(menu.selected,0);
+ menu.pick('Choose…');
+ assert.deepEqual(menu.items,['Telegram','Screenshots','Other','—','Choose…'],'the picked folder joins the top of the menu');assert.equal(menu.selected,0);
+ f.buttons.find(b=>b.title==='Record').click();
+ assert.deepEqual(accepted,[{automatic:false,folder:'/Drive/Mesh/Telegram'}]);
+});
+test('cancelling Choose… keeps the folder that was selected',()=>{
+ const f=fixture();const accepted=[];
+ const destination={folders:['/a/One','/b/Two'],titles:folders=>folders.map(x=>x.split('/').pop()),where:()=>'',choose:()=>null};
+ f.ui.offer({name:'Header',destination,isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept:(_,folder)=>accepted.push(folder)});
+ const [menu]=f.popups;menu.pick('Two');menu.pick('Choose…');
+ assert.equal(menu.selected,1);f.buttons.find(b=>b.title==='Record').click();assert.deepEqual(accepted,['/b/Two']);
+});
+test('a prompt opened from the menu has no “always” checkbox, and continuing shows where it is saved',()=>{
+ const f=fixture();const accepted=[];
+ f.ui.offer({manual:true,name:'Header',destination:{folders:['/a/One'],titles:x=>x,where:()=>'',choose:()=>null},isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept:(automatic,folder)=>accepted.push({automatic,folder})});
+ assert.equal(f.buttons.some(b=>/Always/.test(b.title||'')),false);
+ f.buttons.find(b=>b.title==='Record').click();assert.deepEqual(accepted,[{automatic:false,folder:'/a/One'}]);
+ const g=fixture();let folder='unset';
+ g.ui.offer({resume:true,name:'Header',savedIn:{title:'Telegram',path:'/Drive/Telegram',where:'Google Drive'},isAvailable:()=>true,isVisible:()=>true,onDismiss(){},onAccept:(_,f2)=>folder=f2});
+ assert.equal(g.popups.length,0,'no menu when continuing');g.buttons.find(b=>b.title==='Continue').click();assert.equal(folder,null);
 });
 
 test('the review window fits the screen: a smaller snapshot on short screens, capped on tall ones',()=>{

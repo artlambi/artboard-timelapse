@@ -7,6 +7,7 @@ const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter')
 const {claim,forget,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
 const {entryAction,lookup,rememberSession,rememberDismissal,rememberFinished,moveFolder,forgetFolder}=require('./entry-policy');
 const {exportVideo}=require('./video'),{keptFrames}=require('./review'),ui=require('./native-ui');
+const destination=require('./destination');
 const terminal=['stopped','error','suspended'],CHANGED='lastArtworkChangeV2',IDLE_MS=1000;
 function report(error){sketch.UI.alert('Artboard Time-lapse',String(error.message||error));}
 function getDocument(documentId){return sketch.getDocuments().find(doc=>doc.id===documentId);}
@@ -250,15 +251,33 @@ function startRecording(target,folder){
  if(liveFor(settings,target.documentId)){report(Error(ALREADY));return false;}
  try{
   const session=createSession(folder,target,{title:recordingName(target),stamp:stamp(),frameFormat:flag('losslessFrames')?'png':'jpg'});
-  const result=launch(session);if(result)settings.setSettingForKey('captureRoot',folder);return result;
+  const result=launch(session);
+  // The first folder ever used becomes the default in Settings; later picks only join the recent list.
+  if(result){if(!savedRoot())settings.setSettingForKey('captureRoot',folder);settings.setSettingForKey(RECENT,destination.rememberRecent(recentFolders(),folder));}
+  return result;
  }catch(e){report(e);return false;}
 }
 function savedRoot(){const saved=settings.settingForKey('captureRoot');return saved&&fs.existsSync(saved)?saved:null;}
-// Asked once: later recordings go straight into the remembered folder (changed in Settings).
+// Where a new recording goes: the Record prompt's Save in menu, or for an automatic start, its
+// suggested folder (the folder this document's last recording used, the folder next to the Sketch
+// file, the most recent pick, then the default from Settings).
+const RECENT='recentFolders';
+function isFolder(folder){try{return !!folder&&fs.existsSync(folder)&&fs.statSync(folder).isDirectory();}catch(_){return false;}}
+function recentFolders(){const list=settings.settingForKey(RECENT);return Array.isArray(list)?list.map(String):[];}
+function realFolder(folder){try{return String(NSString.stringWithString(folder).stringByResolvingSymlinksInPath());}catch(_){return folder;}}
+function whereFolder(folder){return destination.whereLabel(folder,realFolder(folder));}
+function lastFolderFor(doc){const record=recordFor(doc);return record&&record.folder?destination.rootOf(record.folder):null;}
+function suggestedFolder(doc){return destination.suggestion({lastForDocument:lastFolderFor(doc),documentPath:doc&&doc.path,recent:recentFolders(),defaultRoot:savedRoot(),exists:isFolder});}
+function saveMenu(doc){
+ const folders=destination.menuFolders({suggested:suggestedFolder(doc),recent:recentFolders(),defaultRoot:savedRoot(),exists:isFolder});
+ return {folders,titles:destination.folderTitles,where:whereFolder,choose:()=>pickFolder('Choose where to save this recording. It gets its own folder inside the one you choose.')};
+}
+function savedInFor(session){const root=destination.rootOf(session.folder)||session.folder;return {title:path.basename(root),path:root,where:whereFolder(root)};}
+// The default folder, asked for when no folder has been chosen yet (changed in Settings).
 function recordingsRoot(){
  const saved=settings.settingForKey('captureRoot');
  if(savedRoot())return saved;
- const picked=pickFolder(saved?'Your time-lapse folder can’t be found. Choose where to save time-lapses. Each recording gets its own folder inside it.':'Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won’t be asked again. You can change it in Settings.');
+ const picked=pickFolder(saved?'Your time-lapse folder can’t be found. Choose where to save time-lapses. Each recording gets its own folder inside it.':'Choose where to save this recording. It gets its own folder inside the one you choose, which also becomes your default folder in Settings.');
  if(picked)settings.setSettingForKey('captureRoot',picked);
  return picked;
 }
@@ -277,16 +296,24 @@ function askForTarget(doc){
  });
  return picked;
 }
-function beginNew(doc,target,automatic=false){
+function beginNew(doc,target,automatic=false,folder=null){
  if(recordingIn(doc)||!getDocument(doc.id))return false;
  try{target=selectedTarget(doc);}catch(_){target=target||null;}
  if(!target){
   if(automatic)return false;
   target=askForTarget(doc);if(!target)return false;
  }
- const folder=recordingsRoot();
+ folder=isFolder(folder)?folder:suggestedFolder(doc)||(automatic?null:recordingsRoot());
  if(!folder)return false;
  return startRecording(target,folder);
+}
+// Start Recording and New Recording from the menu ask where to save it, with the Record prompt.
+function promptNew(doc){
+ let target=null;try{target=selectedTarget(doc);}catch(_){target=null;}
+ if(!target){target=askForTarget(doc);if(!target)return;}
+ ui.offer({manual:true,name:target.name||'This document',destination:saveMenu(doc),
+  getWindow:()=>documentWindow(doc.id),isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
+  onDismiss:()=>{},onAccept:(_,folder)=>{if(getDocument(doc.id)&&!recordingIn(doc))beginNew(doc,target,false,folder);}});
 }
 function start(){
  try{tidyNames();
@@ -295,10 +322,10 @@ function start(){
   if(recoverMoved(doc,null))return;
   const session=savedFor(doc);
   if(session&&!session.manifest.finishedAt&&session.manifest.state!=='stopped'){launch(session,true);return;}
-  beginNew(doc,null);
+  promptNew(doc);
  }catch(e){report(e);}
 }
-function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');if(recordingIn(doc))throw Error(ALREADY);beginNew(doc,null);}catch(e){report(e);}}
+function startNew(){try{tidyNames();const doc=sketch.getSelectedDocument();if(!doc)throw Error('Open a document first.');if(recordingIn(doc))throw Error(ALREADY);promptNew(doc);}catch(e){report(e);}}
 function considerDocument(doc,event,target){
  if(!doc||recordingIn(doc)||settings.sessionVariable(seenKey(doc)))return;
  const record=recordFor(doc);let session=null;
@@ -312,14 +339,17 @@ function considerDocument(doc,event,target){
  if(action==='resume'||action==='restore-paused'){launch(session,true);return;}
  // An automatic start never opens a folder picker mid-edit: without a usable folder it asks
  // with the Record offer instead, and the folder is chosen only after the person clicks Record.
- if(action==='start-new'&&savedRoot()){beginNew(doc,target,true);return;}
+ // Only once a folder has been chosen before: a first recording always asks, with the Record prompt.
+ if(action==='start-new'&&(savedRoot()||recentFolders().length)&&suggestedFolder(doc)){beginNew(doc,target,true);return;}
  const resume=action==='prompt-resume';
  ui.offer({resume,name:session?session.manifest.name:(target&&target.name)||'This document',
+  destination:resume?null:saveMenu(doc),savedIn:resume&&session?savedInFor(session):null,
   getWindow:()=>documentWindow(doc.id),isAvailable:()=>!!getDocument(doc.id)&&!recordingIn(doc),isVisible:()=>visible(doc),
   onDismiss:()=>{if(!resume){const key=ensureDocumentKey(doc);rememberDismissal(settings,key,doc.path,fileBorn(doc.path));settings.setSessionVariable(seenKey(doc),true);}},
-  onAccept:automatic=>{
+  onAccept:(automatic,folder)=>{
    if(!getDocument(doc.id)||recordingIn(doc))return;
-   const success=resume?launch(session,true):beginNew(doc,target,automatic);
+   // Clicked, so not an automatic start: a folder picker may open if no folder was ever chosen.
+   const success=resume?launch(session,true):beginNew(doc,target,false,folder);
    if(success&&automatic)settings.setSettingForKey('recordingMode','auto');
   }
  });

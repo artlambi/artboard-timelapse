@@ -2342,7 +2342,17 @@ var TimeLapse = (() => {
     "src/native-ui.js"(exports, module) {
       var asyncAPI = __require("sketch/async");
       var timers = __require("timers");
-      var OFFER = { width: 340, margin: 20, titleGap: 4, checkGap: 14, buttonGap: 20, button: { w: 96, h: 28 }, between: 10 };
+      var OFFER = {
+        width: 360,
+        margin: 20,
+        titleGap: 4,
+        checkGap: 14,
+        buttonGap: 20,
+        button: { w: 96, h: 28 },
+        between: 10,
+        // The "Save in" row: a label, the folder menu, and below it where the folder lives.
+        save: { gap: 14, label: 62, popup: 22, caption: 14, captionGap: 3 }
+      };
       function offerText({ resume, name }) {
         const title = resume ? "Continue this recording?" : "Record this exploration?";
         const quoted = "\u201C" + String(name || "This document") + "\u201D";
@@ -2354,7 +2364,82 @@ var TimeLapse = (() => {
         const n = (v) => Number(v);
         return { x: Math.round(n(box.origin.x) + (n(box.size.width) - n(size.width)) / 2), y: Math.round(n(box.origin.y) + (n(box.size.height) - n(size.height)) / 2) };
       }
-      function offer({ resume = false, name, getWindow, isAvailable, isVisible, onAccept, onDismiss }) {
+      function saveIn({ destination, savedIn, top, x, w, y }) {
+        const S = OFFER.save, views = [];
+        const label = NSTextField.labelWithString(destination ? "Save in" : "Saved in");
+        label.setFont(NSFont.systemFontOfSize(12));
+        label.setTextColor(NSColor.secondaryLabelColor());
+        label.setFrame(NSMakeRect(x, y(top + 3, 16), S.label, 16));
+        views.push(label);
+        const caption = NSTextField.labelWithString("");
+        caption.setFont(NSFont.systemFontOfSize(11));
+        caption.setTextColor(NSColor.tertiaryLabelColor());
+        caption.setLineBreakMode(4);
+        caption.setFrame(NSMakeRect(x + S.label, y(top + S.popup + S.captionGap, S.caption), w - S.label, S.caption));
+        views.push(caption);
+        if (!destination) {
+          const value = NSTextField.labelWithString(String(savedIn.title || ""));
+          value.setFont(NSFont.systemFontOfSize(12));
+          value.setLineBreakMode(5);
+          value.setFrame(NSMakeRect(x + S.label, y(top + 3, 16), w - S.label, 16));
+          value.setToolTip(String(savedIn.path || ""));
+          views.push(value);
+          caption.setStringValue(String(savedIn.where || ""));
+          return { views, folder: () => null };
+        }
+        const folders = destination.folders.slice();
+        let selected = 0;
+        const popup = NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(x + S.label - 3, y(top, S.popup), w - S.label + 6, S.popup), false);
+        try {
+          popup.setControlSize(1);
+          popup.setFont(NSFont.systemFontOfSize(12));
+        } catch (_) {
+        }
+        const icon = (folder) => {
+          try {
+            const image = NSWorkspace.sharedWorkspace().iconForFile(folder);
+            image.setSize(NSMakeSize(16, 16));
+            return image;
+          } catch (_) {
+            return null;
+          }
+        };
+        function rebuild() {
+          popup.removeAllItems();
+          const titles = destination.titles(folders);
+          folders.forEach((folder, i) => {
+            popup.addItemWithTitle(String(titles[i]));
+            const item = popup.lastItem();
+            item.setToolTip(String(folder));
+            const image = icon(folder);
+            if (image) item.setImage(image);
+          });
+          if (folders.length) popup.menu().addItem(NSMenuItem.separatorItem());
+          popup.addItemWithTitle("Choose\u2026");
+          popup.selectItemAtIndex(selected);
+          caption.setStringValue(folders[selected] ? String(destination.where(folders[selected])) : "");
+        }
+        popup.setCOSJSTargetFunction(() => {
+          const index = Number(popup.indexOfSelectedItem());
+          if (index >= 0 && index < folders.length) {
+            selected = index;
+            rebuild();
+            return;
+          }
+          const picked = destination.choose();
+          if (picked) {
+            const at = folders.indexOf(picked);
+            if (at >= 0) folders.splice(at, 1);
+            folders.unshift(picked);
+            selected = 0;
+          }
+          rebuild();
+        });
+        rebuild();
+        views.push(popup);
+        return { views, folder: () => folders[selected] || null };
+      }
+      function offer({ resume = false, name, getWindow, isAvailable, isVisible, onAccept, onDismiss, destination = null, savedIn = null, manual = false }) {
         const O = OFFER, W = O.width, M = O.margin, text = offerText({ resume, name }), textX = M, textW = W - M * 2;
         const fiber = asyncAPI.createFiber();
         let closed = false, timer, shown = false;
@@ -2378,15 +2463,19 @@ var TimeLapse = (() => {
           bodyH = Math.min(48, Math.ceil(Number(body.fittingSize().height)) || 32);
         } catch (_) {
         }
-        const always = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, textW, 18));
-        always.setButtonType(3);
-        always.setTitle(text.always);
-        try {
-          always.setControlSize(1);
-          always.setFont(NSFont.systemFontOfSize(11));
-        } catch (_) {
+        const always = manual ? null : NSButton.alloc().initWithFrame(NSMakeRect(0, 0, textW, 18));
+        if (always) {
+          always.setButtonType(3);
+          always.setTitle(text.always);
+          try {
+            always.setControlSize(1);
+            always.setFont(NSFont.systemFontOfSize(11));
+          } catch (_) {
+          }
         }
-        const titleTop = M + 2, bodyTop = titleTop + 20 + O.titleGap, checkTop = bodyTop + bodyH + O.checkGap, buttonTop = checkTop + 18 + O.buttonGap;
+        const S = O.save, saveRow = destination || savedIn ? S.popup + S.captionGap + S.caption : 0, checkRow = manual ? 0 : 18;
+        const titleTop = M + 2, bodyTop = titleTop + 20 + O.titleGap, saveTop = bodyTop + bodyH + S.gap;
+        const checkTop = saveRow ? saveTop + saveRow + O.checkGap : bodyTop + bodyH + O.checkGap, buttonTop = checkTop + checkRow + (checkRow ? O.buttonGap : O.buttonGap - O.checkGap);
         const H = buttonTop + O.button.h + M, y = (t, h) => H - t - h;
         const window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0, 0, W, H), 1 | 128 | 1 << 15, 2, false);
         window.setTitle("Artboard Time-lapse");
@@ -2409,8 +2498,12 @@ var TimeLapse = (() => {
         content.addSubview(title);
         body.setFrame(NSMakeRect(textX, y(bodyTop, bodyH), textW, bodyH));
         content.addSubview(body);
-        always.setFrame(NSMakeRect(textX, y(checkTop, 18), textW, 18));
-        content.addSubview(always);
+        if (always) {
+          always.setFrame(NSMakeRect(textX, y(checkTop, 18), textW, 18));
+          content.addSubview(always);
+        }
+        const save = saveRow ? saveIn({ destination, savedIn, top: saveTop, x: textX, w: textW, y }) : null;
+        if (save) for (const view of save.views) content.addSubview(view);
         const bw = O.button.w, bh = O.button.h, by = y(buttonTop, bh);
         const make = (label, x, key, callback) => {
           const b = NSButton.alloc().initWithFrame(NSMakeRect(x, by, bw, bh));
@@ -2442,9 +2535,9 @@ var TimeLapse = (() => {
           onDismiss();
         });
         make(text.accept, W - M - bw, "\r", () => {
-          const automatic = Number(always.state()) === 1;
+          const automatic = !!always && Number(always.state()) === 1, folder = save ? save.folder() : null;
           close();
-          if (isAvailable()) onAccept(automatic);
+          if (isAvailable()) onAccept(automatic, folder);
         });
         function place() {
           let frame = null;
@@ -2514,7 +2607,7 @@ var TimeLapse = (() => {
       }
       function buildSettings({ mode = "ask", root = null, deleteFrames = false, lossless = false, chooseFolder, showFolder }) {
         const S = SETTINGS, W = S.width, M = S.margin, boxW = W - M * 2;
-        const sections = [{ title: "Recording", rows: [S.row], note: true }, { title: "Save recordings to", rows: [S.tallRow] }, { title: "Frames", rows: [S.tallRow, S.tallRow] }];
+        const sections = [{ title: "Recording", rows: [S.row], note: true }, { title: "Default folder", rows: [S.tallRow] }, { title: "Frames", rows: [S.tallRow, S.tallRow] }];
         let top = M;
         const placed = sections.map((section) => {
           const header = top;
@@ -4197,6 +4290,65 @@ var TimeLapse = (() => {
     }
   });
 
+  // src/destination.js
+  var require_destination = __commonJS({
+    "src/destination.js"(exports, module) {
+      var RECENT_MAX = 5;
+      function rootOf(framesFolder) {
+        if (!framesFolder) return null;
+        const parts = String(framesFolder).replace(/\/+$/, "").split("/");
+        if (parts[parts.length - 1] === "Frames") parts.pop();
+        parts.pop();
+        return parts.join("/") || null;
+      }
+      var DRIVES = [
+        [/\/Library\/Mobile Documents\/com~apple~CloudDocs(\/|$)/, "iCloud Drive"],
+        [/\/Library\/Mobile Documents\//, "iCloud Drive"],
+        [/\/Library\/CloudStorage\/GoogleDrive-/, "Google Drive"],
+        [/\/Library\/CloudStorage\/Dropbox/, "Dropbox"],
+        [/\/Library\/CloudStorage\/OneDrive/, "OneDrive"],
+        [/\/Library\/CloudStorage\/Box/, "Box"],
+        [/\/Library\/CloudStorage\/[^/]+/, "Cloud storage"]
+      ];
+      function driveOf(folder, real) {
+        for (const candidate of [real, folder]) if (candidate) {
+          for (const [pattern, name] of DRIVES) if (pattern.test(candidate)) return name;
+        }
+        if (folder && /^\/Users\/[^/]+\/Dropbox(\/|$)/.test(folder)) return "Dropbox";
+        return null;
+      }
+      function whereLabel(folder, real) {
+        return driveOf(folder, real) || "Only on this Mac";
+      }
+      function documentFolder(documentPath) {
+        if (!documentPath) return null;
+        const file = String(documentPath);
+        if (!/\.sketch$/i.test(file)) return null;
+        if (/\/Library\/(Application Support|Containers|Group Containers|Caches)\//.test(file)) return null;
+        return file.slice(0, file.lastIndexOf("/")) || null;
+      }
+      function suggestion({ lastForDocument, documentPath, recent = [], defaultRoot, exists }) {
+        const candidates = [lastForDocument, documentFolder(documentPath), recent[0], defaultRoot];
+        return candidates.find((folder) => folder && exists(folder)) || null;
+      }
+      function menuFolders({ suggested, recent = [], defaultRoot, exists, max = RECENT_MAX + 2 }) {
+        const out = [];
+        for (const folder of [suggested, ...recent, defaultRoot]) if (folder && !out.includes(folder) && exists(folder)) out.push(folder);
+        return out.slice(0, max);
+      }
+      function rememberRecent(recent, folder, max = RECENT_MAX) {
+        if (!folder) return (recent || []).slice(0, max);
+        return [folder, ...(recent || []).filter((f) => f !== folder)].slice(0, max);
+      }
+      function folderTitles(folders) {
+        const base = (f) => String(f).split("/").filter(Boolean).pop() || f;
+        const parent = (f) => String(f).split("/").filter(Boolean).slice(-2, -1)[0] || "";
+        return folders.map((f) => folders.filter((g) => base(g) === base(f)).length > 1 ? base(f) + " \u2014 " + parent(f) : base(f));
+      }
+      module.exports = { rootOf, driveOf, whereLabel, documentFolder, suggestion, menuFolders, rememberRecent, folderTitles, RECENT_MAX };
+    }
+  });
+
   // src/commands.js
   var require_commands = __commonJS({
     "src/commands.js"(exports, module) {
@@ -4219,6 +4371,7 @@ var TimeLapse = (() => {
       var { exportVideo } = require_video();
       var { keptFrames } = require_review();
       var ui = require_native_ui();
+      var destination = require_destination();
       var terminal = ["stopped", "error", "suspended"];
       var CHANGED = "lastArtworkChangeV2";
       var IDLE_MS = 1e3;
@@ -4680,7 +4833,10 @@ var TimeLapse = (() => {
         try {
           const session = createSession(folder, target, { title: recordingName(target), stamp: stamp(), frameFormat: flag("losslessFrames") ? "png" : "jpg" });
           const result = launch(session);
-          if (result) settings.setSettingForKey("captureRoot", folder);
+          if (result) {
+            if (!savedRoot()) settings.setSettingForKey("captureRoot", folder);
+            settings.setSettingForKey(RECENT, destination.rememberRecent(recentFolders(), folder));
+          }
           return result;
         } catch (e) {
           report(e);
@@ -4691,10 +4847,47 @@ var TimeLapse = (() => {
         const saved = settings.settingForKey("captureRoot");
         return saved && fs.existsSync(saved) ? saved : null;
       }
+      var RECENT = "recentFolders";
+      function isFolder(folder) {
+        try {
+          return !!folder && fs.existsSync(folder) && fs.statSync(folder).isDirectory();
+        } catch (_) {
+          return false;
+        }
+      }
+      function recentFolders() {
+        const list = settings.settingForKey(RECENT);
+        return Array.isArray(list) ? list.map(String) : [];
+      }
+      function realFolder(folder) {
+        try {
+          return String(NSString.stringWithString(folder).stringByResolvingSymlinksInPath());
+        } catch (_) {
+          return folder;
+        }
+      }
+      function whereFolder(folder) {
+        return destination.whereLabel(folder, realFolder(folder));
+      }
+      function lastFolderFor(doc) {
+        const record = recordFor(doc);
+        return record && record.folder ? destination.rootOf(record.folder) : null;
+      }
+      function suggestedFolder(doc) {
+        return destination.suggestion({ lastForDocument: lastFolderFor(doc), documentPath: doc && doc.path, recent: recentFolders(), defaultRoot: savedRoot(), exists: isFolder });
+      }
+      function saveMenu(doc) {
+        const folders = destination.menuFolders({ suggested: suggestedFolder(doc), recent: recentFolders(), defaultRoot: savedRoot(), exists: isFolder });
+        return { folders, titles: destination.folderTitles, where: whereFolder, choose: () => pickFolder("Choose where to save this recording. It gets its own folder inside the one you choose.") };
+      }
+      function savedInFor(session) {
+        const root = destination.rootOf(session.folder) || session.folder;
+        return { title: path.basename(root), path: root, where: whereFolder(root) };
+      }
       function recordingsRoot() {
         const saved = settings.settingForKey("captureRoot");
         if (savedRoot()) return saved;
-        const picked = pickFolder(saved ? "Your time-lapse folder can\u2019t be found. Choose where to save time-lapses. Each recording gets its own folder inside it." : "Choose where to save your time-lapses. Each recording gets its own folder inside it, and you won\u2019t be asked again. You can change it in Settings.");
+        const picked = pickFolder(saved ? "Your time-lapse folder can\u2019t be found. Choose where to save time-lapses. Each recording gets its own folder inside it." : "Choose where to save this recording. It gets its own folder inside the one you choose, which also becomes your default folder in Settings.");
         if (picked) settings.setSettingForKey("captureRoot", picked);
         return picked;
       }
@@ -4717,7 +4910,7 @@ var TimeLapse = (() => {
         });
         return picked;
       }
-      function beginNew(doc, target, automatic = false) {
+      function beginNew(doc, target, automatic = false, folder = null) {
         if (recordingIn(doc) || !getDocument(doc.id)) return false;
         try {
           target = selectedTarget(doc);
@@ -4729,9 +4922,34 @@ var TimeLapse = (() => {
           target = askForTarget(doc);
           if (!target) return false;
         }
-        const folder = recordingsRoot();
+        folder = isFolder(folder) ? folder : suggestedFolder(doc) || (automatic ? null : recordingsRoot());
         if (!folder) return false;
         return startRecording(target, folder);
+      }
+      function promptNew(doc) {
+        let target = null;
+        try {
+          target = selectedTarget(doc);
+        } catch (_) {
+          target = null;
+        }
+        if (!target) {
+          target = askForTarget(doc);
+          if (!target) return;
+        }
+        ui.offer({
+          manual: true,
+          name: target.name || "This document",
+          destination: saveMenu(doc),
+          getWindow: () => documentWindow(doc.id),
+          isAvailable: () => !!getDocument(doc.id) && !recordingIn(doc),
+          isVisible: () => visible(doc),
+          onDismiss: () => {
+          },
+          onAccept: (_, folder) => {
+            if (getDocument(doc.id) && !recordingIn(doc)) beginNew(doc, target, false, folder);
+          }
+        });
       }
       function start() {
         try {
@@ -4745,7 +4963,7 @@ var TimeLapse = (() => {
             launch(session, true);
             return;
           }
-          beginNew(doc, null);
+          promptNew(doc);
         } catch (e) {
           report(e);
         }
@@ -4756,7 +4974,7 @@ var TimeLapse = (() => {
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
           if (recordingIn(doc)) throw Error(ALREADY);
-          beginNew(doc, null);
+          promptNew(doc);
         } catch (e) {
           report(e);
         }
@@ -4791,7 +5009,7 @@ var TimeLapse = (() => {
           launch(session, true);
           return;
         }
-        if (action === "start-new" && savedRoot()) {
+        if (action === "start-new" && (savedRoot() || recentFolders().length) && suggestedFolder(doc)) {
           beginNew(doc, target, true);
           return;
         }
@@ -4799,6 +5017,8 @@ var TimeLapse = (() => {
         ui.offer({
           resume,
           name: session ? session.manifest.name : target && target.name || "This document",
+          destination: resume ? null : saveMenu(doc),
+          savedIn: resume && session ? savedInFor(session) : null,
           getWindow: () => documentWindow(doc.id),
           isAvailable: () => !!getDocument(doc.id) && !recordingIn(doc),
           isVisible: () => visible(doc),
@@ -4809,9 +5029,9 @@ var TimeLapse = (() => {
               settings.setSessionVariable(seenKey(doc), true);
             }
           },
-          onAccept: (automatic) => {
+          onAccept: (automatic, folder) => {
             if (!getDocument(doc.id) || recordingIn(doc)) return;
-            const success = resume ? launch(session, true) : beginNew(doc, target, automatic);
+            const success = resume ? launch(session, true) : beginNew(doc, target, false, folder);
             if (success && automatic) settings.setSettingForKey("recordingMode", "auto");
           }
         });
