@@ -2221,7 +2221,28 @@ var TimeLapse = (() => {
         const kind = kindOf(frames, edit, i), time = clock(frames[i] && frames[i].capturedAt);
         return "Snapshot " + (i + 1) + " of " + frames.length + (time ? " \xB7 " + time : "") + (kind === "out" ? " \xB7 Left out" : kind === "trimmed" ? " \xB7 Trimmed" : "");
       }
-      module.exports = { normalEdit, stored, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
+      function playFrom(frames, edit, at) {
+        const kept = [];
+        for (let i = 0; i < frames.length; i++) if (kindOf(frames, edit, i) === "kept") kept.push(i);
+        if (!kept.length) return null;
+        const next = kept.find((i) => i >= at);
+        return next === void 0 || next === kept[kept.length - 1] ? kept[0] : next;
+      }
+      function playNext(frames, edit, at) {
+        for (let i = at + 1; i < frames.length; i++) if (kindOf(frames, edit, i) === "kept") return i;
+        return null;
+      }
+      function playAdvance(frames, edit, at, steps) {
+        let i = at;
+        for (let k = 0; k < steps; k++) {
+          const next = playNext(frames, edit, i);
+          if (next === null) return { at: i, ended: true };
+          i = next;
+        }
+        return { at: i, ended: false };
+      }
+      var PLAY_INTERVAL = 1 / FPS;
+      module.exports = { playFrom, playNext, playAdvance, PLAY_INTERVAL, normalEdit, stored, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
     }
   });
 
@@ -2856,6 +2877,22 @@ var TimeLapse = (() => {
         trimClass = d.registerClass();
         return trimClass;
       }
+      var tickClass = null;
+      var reviewTick = null;
+      function tickTarget() {
+        if (!tickClass) {
+          const d = MOClassDescription.allocateDescriptionForClassWithName_superclass("ATLReviewTicker" + Date.now() + Math.floor(Math.random() * 1e6), NSObject);
+          d.addInstanceMethodWithSelector_function(NSSelectorFromString("tick:"), function() {
+            try {
+              if (reviewTick) reviewTick();
+            } catch (e) {
+              note("Playback tick failed: " + String(e && e.message || e));
+            }
+          });
+          tickClass = d.registerClass();
+        }
+        return tickClass.new();
+      }
       function reviewLayout(screenHeight) {
         const R = REVIEW, rest = R.top + R.header + R.gap + R.overhang * 2 + R.strip + R.gap + R.row + R.divider * 2 + R.row + R.margin;
         const image = Math.max(R.minImage, Math.min(R.maxImage, Math.floor(Number(screenHeight) - rest - 80)));
@@ -3027,7 +3064,14 @@ var TimeLapse = (() => {
           const end = edit.end === null ? n - 1 : edit.end;
           return { left: P + edit.start * unit, right: P + (end + 1) * unit };
         };
+        let drawnEdit = null;
         function drawStrip() {
+          CATransaction.begin();
+          CATransaction.setDisableActions(true);
+          head.setFrame(NSMakeRect(P + Math.round((at + 0.5) * unit) - 1.5, 0, 3, TH));
+          CATransaction.commit();
+          if (edit === drawnEdit) return;
+          drawnEdit = edit;
           cuts.setSublayers(null);
           for (const run of review.runs(frames, edit)) {
             if (run.kind === "kept") continue;
@@ -3055,7 +3099,6 @@ var TimeLapse = (() => {
           bottom.setFrame(NSMakeRect(left, 0, right2 - left, R.overhang));
           leftHandle.setFrame(NSMakeRect(left - P, 0, P, TH));
           rightHandle.setFrame(NSMakeRect(right2, 0, P, TH));
-          head.setFrame(NSMakeRect(P + Math.round((at + 0.5) * unit) - 1.5, 0, 3, TH));
           CATransaction.commit();
           try {
             over.window() && over.window().invalidateCursorRectsForView(over);
@@ -3118,6 +3161,10 @@ var TimeLapse = (() => {
           const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, R.button.h));
           b.setBezelStyle(1);
           b.setTitle(label || !icon ? title : "");
+          try {
+            b.setRefusesFirstResponder(true);
+          } catch (_) {
+          }
           if (icon) {
             b.setImage(icon);
             b.setImagePosition(label ? 2 : 1);
@@ -3130,9 +3177,59 @@ var TimeLapse = (() => {
         const glyph = (name2, description) => symbol(name2, description, { size: 12, weight: 0.3 });
         const right = W - M, bw = R.button.w, sw = R.step.w, gap = R.between;
         const show = (i) => {
+          stop();
           at = clampTo(i, 0, n - 1);
           update();
         };
+        let timer = null, playButton = null;
+        const playing = () => timer !== null;
+        function setPlayIcon() {
+          if (!playButton) return;
+          try {
+            playButton.setImage(glyph(playing() ? "pause.fill" : "play.fill", playing() ? "Pause" : "Play"));
+            playButton.setToolTip((playing() ? "Pause" : "Play the video") + " (Space)");
+          } catch (_) {
+          }
+        }
+        function stop() {
+          if (timer) {
+            try {
+              timer.invalidate();
+            } catch (_) {
+            }
+            timer = null;
+          }
+          reviewTick = null;
+          setPlayIcon();
+        }
+        function play() {
+          const from = review.playFrom(frames, edit, at);
+          if (from === null) return;
+          at = from;
+          update();
+          const startedAt = Date.now();
+          let shownSteps = 0;
+          reviewTick = () => {
+            const due = Math.floor((Date.now() - startedAt) / 1e3 / review.PLAY_INTERVAL);
+            if (due <= shownSteps) return;
+            const step = review.playAdvance(frames, edit, at, due - shownSteps);
+            shownSteps = due;
+            if (step.at !== at) {
+              at = step.at;
+              update();
+            }
+            if (step.ended) stop();
+          };
+          try {
+            timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL / 2, tickTarget(), NSSelectorFromString("tick:"), null, true);
+            NSRunLoop.currentRunLoop().addTimer_forMode(timer, NSRunLoopCommonModes);
+          } catch (e) {
+            timer = null;
+            reviewTick = null;
+            note("Playback unavailable: " + String(e && e.message || e));
+          }
+          setPlayIcon();
+        }
         if (!handles && n > 1) {
           const slider = NSSlider.alloc().initWithFrame(NSMakeRect(0, 0, trimW, TH));
           slider.setMinValue(0);
@@ -3147,8 +3244,10 @@ var TimeLapse = (() => {
           });
         }
         button("Previous", M, L.rowTop, sw, String.fromCharCode(63234), () => show(at - 1), { icon: glyph("chevron.left", "Previous snapshot"), label: false, tip: "Previous snapshot (\u2190)" });
-        button("Next", M + sw + 4, L.rowTop, sw, String.fromCharCode(63235), () => show(at + 1), { icon: glyph("chevron.right", "Next snapshot"), label: false, tip: "Next snapshot (\u2192)" });
+        playButton = button("Play", M + sw + 4, L.rowTop, sw, " ", () => playing() ? stop() : play(), { icon: glyph("play.fill", "Play"), label: false, tip: "Play the video (Space)" });
+        button("Next", M + (sw + 4) * 2, L.rowTop, sw, String.fromCharCode(63235), () => show(at + 1), { icon: glyph("chevron.right", "Next snapshot"), label: false, tip: "Next snapshot (\u2192)" });
         const leaveButton = button("Leave Out", right - bw, L.rowTop, bw, "\b", () => {
+          stop();
           const kind = review.kindOf(frames, edit, at);
           if (kind === "trimmed") edit = at < edit.start ? review.startAt(edit, at) : review.endAt(edit, at, n);
           else edit = review.toggle(edit, frames[at].file);
@@ -3156,12 +3255,12 @@ var TimeLapse = (() => {
         }, { icon: glyph("eye.slash", "Leave out"), tip: "Leave this snapshot out of the video, or put it back (\u232B)" });
         for (const [key, set] of [["i", () => review.startAt(edit, at)], ["o", () => review.endAt(edit, at, n)]]) {
           const b = button(key, 0, 0, 1, key, () => {
+            stop();
             edit = set();
             update();
           });
           try {
             b.setTransparent(true);
-            b.setRefusesFirstResponder(true);
           } catch (_) {
           }
         }
@@ -3220,15 +3319,16 @@ var TimeLapse = (() => {
           }
         } catch (_) {
         }
-        return { window, view, read: () => review.stored(edit, frames), show };
+        return { window, view, read: () => review.stored(edit, frames), show, play, stop, playing };
       }
       function reviewWindow(options) {
-        const { window, read } = buildReview(options);
+        const { window, read, stop } = buildReview(options);
         window.center();
         try {
           const code = Number(NSApp.runModalForWindow(window));
           return code === 1e3 ? read() : null;
         } finally {
+          stop();
           window.orderOut(null);
           window.close();
         }

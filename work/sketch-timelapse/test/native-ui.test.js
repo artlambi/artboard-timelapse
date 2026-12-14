@@ -299,3 +299,70 @@ test('fine trimming scales pointer travel without a jump, and leaves wide snapsh
  assert.deepEqual(steps,[84,85,86,87],'one snapshot per 10 points');
  assert.equal(fineX(260,{anchorX:200,anchorEdge:100,unit:40}),160,'already 10+ points per snapshot: unchanged');
 });
+
+// The review window's playback, run on a stand-in for Cocoa: unknown calls answer with another
+// stand-in (0 as a number), buttons and the timer record what is done to them, and the clock is ours.
+function reviewFixture(count=10){
+ const stub=(o={})=>new Proxy(o,{get:(t,k)=>k in t?t[k]:k===Symbol.toPrimitive?()=>0:k==='then'?undefined:()=>stub()});
+ const buttons=[],timers=[],heads=[];let now=1000,methods={},modal=null;
+ const makeButton=()=>{const b=stub({setTitle:t=>b.title=t,setKeyEquivalent:k=>b.key=k,setCOSJSTargetFunction:fn=>b.press=fn,setImage:i=>b.icon=i&&i.symbol,setRefusesFirstResponder:v=>b.unfocusable=v});buttons.push(b);return b;};
+ // Every CALayer is recorded; the playhead is the one drawn 3 points wide across the strip.
+ const layers=[];const makeLayer=()=>{const l=stub({setFrame:f=>{l.frame=f;if(f&&f.w===3&&f.y===0&&f.h>40)heads.push(f.x);},setSublayers:()=>{l.cleared=(l.cleared||0)+1;}});layers.push(l);return l;};
+ class FakeDate extends Date{static now(){return now;}}
+ const module={exports:{}};
+ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/native-ui.js'),'utf8'),{
+  module,require:id=>id==='./review'?require('../src/review'):id==='timers'?{}:{},Date:FakeDate,Math,
+  NSMakeRect:(x,y,w,h)=>({x,y,w,h}),NSMakeSize:()=>({}),NSMakePoint:(x,y)=>({x,y}),
+  NSButton:{alloc:()=>({initWithFrame:makeButton})},
+  NSImage:stub({imageWithSystemSymbolName_accessibilityDescription:name=>stub({symbol:name,imageWithSymbolConfiguration:()=>null}),alloc:()=>stub()}),
+  CALayer:{layer:makeLayer},NSView:{alloc:()=>({initWithFrame:()=>stub({layer:makeLayer})})},
+  MOClassDescription:{allocateDescriptionForClassWithName_superclass:()=>({addInstanceMethodWithSelector_function:(sel,fn)=>methods[sel]=fn,registerClass:()=>({new:()=>stub({tick:()=>methods['tick:']()})})})},
+  NSSelectorFromString:s=>s,
+  NSTimer:{timerWithTimeInterval_target_selector_userInfo_repeats:(interval,target,sel,info,repeats)=>{const t={interval,target,sel,repeats,live:true,invalidate(){t.live=false;}};timers.push(t);return t;}},
+  NSRunLoop:{currentRunLoop:()=>({addTimer_forMode:(t,mode)=>t.mode=mode})},NSRunLoopCommonModes:'common',
+  NSApp:stub({runModalForWindow:()=>modal&&modal(),stopModalWithCode:()=>{}}),
+  NSTextField:stub(),NSFont:stub(),NSColor:stub(),NSImageView:stub(),NSScreen:stub(),NSSlider:stub(),NSBox:stub(),NSWindow:stub(),
+  NSImageSymbolConfiguration:stub(),NSCursor:stub(),CATransaction:stub(),NSObject:{},log:()=>{}
+ });
+ const frames=Array.from({length:count},(_,i)=>({file:'frame-'+String(i+1).padStart(6,'0')+'.jpg',capturedAt:Date.UTC(2026,11,14,9,0,i*5)}));
+ const named=title=>buttons.findLast(b=>b.title===title||b.icon===title);
+ return {ui:module.exports,frames,buttons,named,timers,heads,layers,
+  tick:ms=>{now+=ms;const t=timers.at(-1);if(t&&t.live)t.target.tick();},
+  modal:fn=>modal=fn};
+}
+test('Play in the review window: a timer in the common modes moves through the kept snapshots and stops at the end',()=>{
+ const f=reviewFixture(10),r=f.ui.buildReview({name:'Rec',folder:'/tmp',frames:f.frames,edit:{from:null,to:null,leftOut:[f.frames[2].file]}});
+ const play=f.named('play.fill');assert.equal(play.key,' ','Space plays');
+ play.press();assert.equal(r.playing(),true);
+ const t=f.timers[0];assert.equal(t.mode,'common','ticks inside the modal session');assert.equal(t.repeats,true);assert.equal(t.interval,0.05);
+ assert.equal(play.icon,'pause.fill','the button becomes Pause');
+ f.tick(100);f.tick(100);
+ const shownAfterTwo=f.heads.at(-1);
+ f.tick(2000);assert.equal(r.playing(),false,'stops on the last kept snapshot');assert.equal(t.live,false,'and the timer is invalidated');
+ assert.equal(play.icon,'play.fill','back to Play');
+ assert.ok(f.heads.at(-1)>shownAfterTwo,'the playhead moved on');
+});
+test('stepping, Leave Out, I and O pause playback first; closing the window stops it',()=>{
+ const f=reviewFixture(10),r=f.ui.buildReview({name:'Rec',folder:'/tmp',frames:f.frames,edit:null});
+ for(const action of ['chevron.right','chevron.left','eye.slash','i','o']){
+  f.named('play.fill').press();assert.equal(r.playing(),true);
+  f.tick(300);const before=f.timers.at(-1);
+  f.named(action).press();
+  assert.equal(r.playing(),false,action+' stops playback');assert.equal(before.live,false);
+  if(action==='eye.slash'){f.tick(500);assert.deepEqual(r.read().leftOut.length,1,'one snapshot left out, the one on screen');}
+ }
+ f.modal(()=>{f.named('play.fill').press();return 1001;});
+ f.ui.reviewWindow({name:'Rec',folder:'/tmp',frames:f.frames,edit:null});
+ assert.equal(f.timers.at(-1).live,false,'closing the window invalidates the timer');
+});
+test('no review button takes keyboard focus, so Space always reaches Play',()=>{
+ const f=reviewFixture(5);f.ui.buildReview({name:'Rec',folder:'/tmp',frames:f.frames,edit:null});
+ assert.ok(f.buttons.length>=8);for(const b of f.buttons)assert.equal(b.unfocusable,true,(b.title||b.icon)+' refuses focus');
+});
+test('playing redraws only the playhead: the cuts are rebuilt only when the edit changes',()=>{
+ const f=reviewFixture(10);f.ui.buildReview({name:'Rec',folder:'/tmp',frames:f.frames,edit:{from:null,to:null,leftOut:[f.frames[5].file]}});
+ const cleared=()=>f.layers.reduce((n,l)=>n+(l.cleared||0),0),start=cleared();
+ f.named('play.fill').press();for(let i=0;i<5;i++)f.tick(100);
+ assert.equal(cleared(),start,'no layers rebuilt while playing');
+ f.named('eye.slash').press();assert.ok(cleared()>start,'leaving one out redraws the cuts');
+});
