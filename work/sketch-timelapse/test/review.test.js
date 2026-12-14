@@ -68,4 +68,7 @@ test('playing previews the video: kept snapshots only, from the one on screen, a
  assert.equal(R.playNext(f,R.toggle(e,f[5].file),3),6,'a snapshot left out while playing is skipped');
  assert.equal(R.playFrom(f,{start:0,end:null,leftOut:f.map(x=>x.file)},0),null,'nothing to play when every snapshot is cut');
  assert.equal(R.PLAY_INTERVAL,1/require('../src/video-plan').FPS);
+ assert.deepEqual(R.playAdvance(f,e,2,1),{at:3,ended:false});
+ assert.deepEqual(R.playAdvance(f,e,2,3),{at:6,ended:false},'a slow tick skips ahead, past left-out snapshots');
+ assert.deepEqual(R.playAdvance(f,e,6,5),{at:7,ended:true},'stops on the last kept snapshot');
 });

@@ -385,9 +385,16 @@ function buildReview({name,folder,frames,edit:initial}){
  function play(){
   const from=review.playFrom(frames,edit,at);if(from===null)return;
   at=from;update();
-  reviewTick=()=>{const next=review.playNext(frames,edit,at);if(next===null){stop();return;}at=next;update();};
+  // Ticks twice a frame; each shows the snapshot the clock says is due, skipping any it missed.
+  const startedAt=Date.now();let shownSteps=0;
+  reviewTick=()=>{
+   const due=Math.floor((Date.now()-startedAt)/1000/review.PLAY_INTERVAL);if(due<=shownSteps)return;
+   const step=review.playAdvance(frames,edit,at,due-shownSteps);shownSteps=due;
+   if(step.at!==at){at=step.at;update();}
+   if(step.ended)stop();
+  };
   try{
-   timer=NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL,tickTarget(),NSSelectorFromString('tick:'),null,true);
+   timer=NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL/2,tickTarget(),NSSelectorFromString('tick:'),null,true);
    NSRunLoop.currentRunLoop().addTimer_forMode(timer,NSRunLoopCommonModes);
   }catch(e){timer=null;reviewTick=null;note('Playback unavailable: '+String(e&&e.message||e));}
   setPlayIcon();

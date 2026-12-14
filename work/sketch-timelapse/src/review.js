@@ -72,5 +72,13 @@ function playNext(frames,edit,at){
  for(let i=at+1;i<frames.length;i++)if(kindOf(frames,edit,i)==='kept')return i;
  return null;
 }
+// Playback follows the clock, not the timer's ticks: when drawing a snapshot takes longer than a
+// frame (Sketch in the background, a large artboard), it skips ahead instead of slowing down, so
+// it lasts as long as the video. Moves `steps` kept snapshots on from `at`; ended at the last one.
+function playAdvance(frames,edit,at,steps){
+ let i=at;
+ for(let k=0;k<steps;k++){const next=playNext(frames,edit,i);if(next===null)return {at:i,ended:true};i=next;}
+ return {at:i,ended:false};
+}
 const PLAY_INTERVAL=1/FPS;
-module.exports={playFrom,playNext,PLAY_INTERVAL,normalEdit,stored,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};
+module.exports={playFrom,playNext,playAdvance,PLAY_INTERVAL,normalEdit,stored,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};

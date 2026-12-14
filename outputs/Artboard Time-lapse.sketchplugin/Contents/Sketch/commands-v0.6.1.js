@@ -2232,8 +2232,17 @@ var TimeLapse = (() => {
         for (let i = at + 1; i < frames.length; i++) if (kindOf(frames, edit, i) === "kept") return i;
         return null;
       }
+      function playAdvance(frames, edit, at, steps) {
+        let i = at;
+        for (let k = 0; k < steps; k++) {
+          const next = playNext(frames, edit, i);
+          if (next === null) return { at: i, ended: true };
+          i = next;
+        }
+        return { at: i, ended: false };
+      }
       var PLAY_INTERVAL = 1 / FPS;
-      module.exports = { playFrom, playNext, PLAY_INTERVAL, normalEdit, stored, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
+      module.exports = { playFrom, playNext, playAdvance, PLAY_INTERVAL, normalEdit, stored, isEdited, kindOf, keptFrames, runs, startAt, endAt, toggle, summary, position, clock };
     }
   });
 
@@ -3095,17 +3104,21 @@ var TimeLapse = (() => {
           if (from === null) return;
           at = from;
           update();
+          const startedAt = Date.now();
+          let shownSteps = 0;
           reviewTick = () => {
-            const next = review.playNext(frames, edit, at);
-            if (next === null) {
-              stop();
-              return;
+            const due = Math.floor((Date.now() - startedAt) / 1e3 / review.PLAY_INTERVAL);
+            if (due <= shownSteps) return;
+            const step = review.playAdvance(frames, edit, at, due - shownSteps);
+            shownSteps = due;
+            if (step.at !== at) {
+              at = step.at;
+              update();
             }
-            at = next;
-            update();
+            if (step.ended) stop();
           };
           try {
-            timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL, tickTarget(), NSSelectorFromString("tick:"), null, true);
+            timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL / 2, tickTarget(), NSSelectorFromString("tick:"), null, true);
             NSRunLoop.currentRunLoop().addTimer_forMode(timer, NSRunLoopCommonModes);
           } catch (e) {
             timer = null;
