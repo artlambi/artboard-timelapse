@@ -1,6 +1,6 @@
 {
   "name": "artboard-timelapse",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "scripts": {
     "pretest": "node build-encoder.mjs",
