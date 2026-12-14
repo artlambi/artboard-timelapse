@@ -1,7 +1,7 @@
 const sketch=require('sketch'),settings=require('sketch/settings'),asyncAPI=require('sketch/async');
 const timers=require('timers'),fs=require('fs'),{spawn}=require('child_process');
 const {selectedTarget,artboardChoices,touchedArtboard}=require('./target'),{findEditedTarget,hasArtworkChange,onlyTouches}=require('./follow');
-const {saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder,trashTarget}=require('./session');
+const {movePlan,saveEdit,createSession,loadSession,setSessionState,bindDocument,id,frameFormat,recordingFolder,trashTarget}=require('./session');
 const path=require('path'),{stamp,recordingTitle}=require('./naming'),{tidyLegacyNames}=require('./tidy');
 const {createRecorder}=require('./recorder'),adapter=require('./sketch-adapter');
 const {claim,forget,enqueue,drain,setStatus,recordingFor,liveFor,liveRecordings,latestEnded}=require('./control');
@@ -23,8 +23,8 @@ function flag(key){const value=settings.settingForKey(key);return value===true||
 function documentWindow(documentId){const doc=getDocument(documentId);try{return doc&&doc.sketchObject&&doc.sketchObject.windowForSheet()||null;}catch(_){return null;}}
 function reveal(folder){NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs([NSURL.fileURLWithPath(folder)]);}
 function visible(doc){const current=sketch.getSelectedDocument();return !current||current.id===doc.id;}
-function pickFolder(message){
- const panel=NSOpenPanel.openPanel();panel.setMessage(message);panel.setCanChooseDirectories(true);panel.setCanChooseFiles(false);panel.setAllowsMultipleSelection(false);panel.setCanCreateDirectories(true);
+function pickFolder(message,prompt){
+ const panel=NSOpenPanel.openPanel();panel.setMessage(message);if(prompt)panel.setPrompt(prompt);panel.setCanChooseDirectories(true);panel.setCanChooseFiles(false);panel.setAllowsMultipleSelection(false);panel.setCanCreateDirectories(true);
  return Number(panel.runModal())===1?String(panel.URL().path()):null;
 }
 // Renames pre-0.5.0 recording folders and videos to readable names, once per Sketch session.
@@ -154,6 +154,27 @@ function recoverMoved(doc,target,{finishing=false}={}){
  sketch.UI.message('Found it. That recording is already finished; choose Start Recording to begin a new one.',doc);
  return true;
 }
+// Move Recording: the recording's folder, frames and videos go into a folder the person picks, and
+// recording carries on there. Runs inside the recording's tick, so no snapshot is taken mid-move.
+function moveRecording(session,doc){
+ const picked=pickFolder('Move “'+(session.manifest.name||'this recording')+'” and its frames into the folder you choose. Recording carries on there.','Move Here');
+ if(!picked)return false;
+ let plan;
+ try{plan=movePlan(session,fs.readdirSync(recordingFolder(session)),picked);}catch(e){report(e);return false;}
+ if(!plan){sketch.UI.message('The recording is already in that folder.',doc);return false;}
+ const old=session.folder;
+ try{if(plan.container)fs.mkdirSync(plan.container);adapter.moveFolder(plan.from,plan.to);}
+ catch(e){
+  if(plan.container)try{fs.rmdirSync(plan.container);}catch(_){}
+  report(Error('The recording couldn’t be moved: '+String(e.message||e)+' It’s still at '+recordingFolder(session)+', and recording carries on there.'));return false;
+ }
+ session.folder=plan.frames;
+ moveFolder(settings,old,plan.frames);
+ if(settings.settingForKey('lastSession')===old)settings.setSettingForKey('lastSession',plan.frames);
+ settings.setSettingForKey(RECENT,destination.rememberRecent(recentFolders(),picked));
+ sketch.UI.message('Recording moved to “'+path.basename(picked)+'”.',doc);
+ return true;
+}
 function validateSavedTarget(doc,session){
  const layer=doc.getLayerWithID(session.manifest.layerId);
  if(!layer||!layer.isFrame)throw Error('The recorded artboard is missing. Your frames are safe. Use New Recording to begin a separate session.');
@@ -187,11 +208,12 @@ function launch(session,restore=false){
    try{
     activity.sample();
     if(session.manifest.documentId!==doc.id){bindDocument(session,doc.id,documentKey(doc));rememberSession(settings,session,doc.path,fileBorn(doc.path));}
-    let reviewed=false,trashAsked=false;
+    let reviewed=false,trashAsked=false,moveAsked=false;
     for(const request of drain(settings,token)){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
+     if(request.action==='move'){if(!moveAsked){moveAsked=true;moveRecording(session,doc);publish();}continue;}
      if(request.action==='trash'){
       // Its own flag: a cancelled Trash must not swallow a Stop queued behind it, or the reverse.
       if(trashAsked)continue;trashAsked=true;
@@ -239,7 +261,7 @@ function launch(session,restore=false){
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
    // The indicator's buttons belong to this recording, whichever document is in front.
    const ask=action=>{try{enqueue(settings,token,action);}catch(e){report(e);}};
-   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onTrash:()=>ask('trash'),onShowFolder:()=>reveal(recordingFolder(session)),isIdle:idle});publish();
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onTrash:()=>ask('trash'),onMove:()=>ask('move'),onShowFolder:()=>reveal(recordingFolder(session)),isIdle:idle});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});

@@ -32,6 +32,20 @@ function trashTarget(session,entries){
  const others=entries.map(String).filter(name=>!name.includes('/')&&name!=='Frames'&&!name.startsWith('.')&&!/\.mp4$/i.test(name));
  return others.length?frames:parent;
 }
+// What Move Recording moves, and where to. The same part Trash Recording would take: the whole
+// recording folder, or only Frames when its folder also holds other files (then Frames gets a new
+// folder of the recording's name to live in). Returns null when it is already in `destination`.
+function movePlan(session,entries,destination){
+ const from=trashTarget(session,entries),dest=path.resolve(String(destination));
+ if(dest===from||dest.startsWith(from+'/'))throw Error('Choose a folder outside the recording’s own folder.');
+ if(path.dirname(from)===dest)return null;
+ if(from===session.folder&&session.manifest&&session.manifest.layout==='recording'){
+  const container=uniquePath(dest,path.basename(recordingFolder(session)));
+  return {from,container,to:path.join(container,'Frames'),frames:path.join(container,'Frames')};
+ }
+ const to=uniquePath(dest,path.basename(from));
+ return {from,container:null,to,frames:from===session.folder?to:path.join(to,path.relative(from,session.folder))};
+}
 function createSession(root, target, options={}) {
  if(!Number.isFinite(target.width)||!Number.isFinite(target.height)||target.width<=0||target.height<=0) throw Error('Invalid artboard dimensions.');
  const format=FORMATS[options.frameFormat]||'png';
@@ -210,4 +224,4 @@ function loadSession(folder) {
  }
  return {folder,manifest:m,io:fs};
 }
-module.exports={trashTarget,saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};
+module.exports={movePlan,trashTarget,saveEdit,createSession,appendFrame,imageSize,loadSession,setSessionState,retargetSession,bindDocument,pngInfo,jpegInfo,frameFormat,recordingFolder,uniquePath,safeName,id};

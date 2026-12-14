@@ -97,4 +97,11 @@ function trashFolder(folder){
  const ok=NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error(NSURL.fileURLWithPath(folder),null,null);
  if(!ok)throw Error('Couldn’t move '+folder+' to the Trash.');
 }
-module.exports={resolveTarget,capture,captureOptions,documentIsOpen,freeSpace,trashFolder};
+// Moves a folder, across disks too (copy, then remove the original).
+function moveFolder(from,to){
+ const error=MOPointer.alloc().init();
+ if(!NSFileManager.defaultManager().moveItemAtPath_toPath_error(from,to,error)){
+  const e=error.value();throw Error(e?String(e.localizedDescription()):'Couldn’t move '+from+'.');
+ }
+}
+module.exports={resolveTarget,capture,captureOptions,documentIsOpen,freeSpace,trashFolder,moveFolder};

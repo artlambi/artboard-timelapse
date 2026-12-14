@@ -1310,6 +1310,17 @@ var TimeLapse = (() => {
         const others = entries.map(String).filter((name) => !name.includes("/") && name !== "Frames" && !name.startsWith(".") && !/\.mp4$/i.test(name));
         return others.length ? frames : parent;
       }
+      function movePlan(session, entries, destination) {
+        const from = trashTarget(session, entries), dest = path.resolve(String(destination));
+        if (dest === from || dest.startsWith(from + "/")) throw Error("Choose a folder outside the recording\u2019s own folder.");
+        if (path.dirname(from) === dest) return null;
+        if (from === session.folder && session.manifest && session.manifest.layout === "recording") {
+          const container = uniquePath(dest, path.basename(recordingFolder(session)));
+          return { from, container, to: path.join(container, "Frames"), frames: path.join(container, "Frames") };
+        }
+        const to = uniquePath(dest, path.basename(from));
+        return { from, container: null, to, frames: from === session.folder ? to : path.join(to, path.relative(from, session.folder)) };
+      }
       function createSession(root, target, options = {}) {
         if (!Number.isFinite(target.width) || !Number.isFinite(target.height) || target.width <= 0 || target.height <= 0) throw Error("Invalid artboard dimensions.");
         const format = FORMATS[options.frameFormat] || "png";
@@ -1519,7 +1530,7 @@ var TimeLapse = (() => {
         }
         return { folder, manifest: m, io: fs };
       }
-      module.exports = { trashTarget, saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
+      module.exports = { movePlan, trashTarget, saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -2067,7 +2078,14 @@ var TimeLapse = (() => {
         const ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error(NSURL.fileURLWithPath(folder), null, null);
         if (!ok) throw Error("Couldn\u2019t move " + folder + " to the Trash.");
       }
-      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen, freeSpace, trashFolder };
+      function moveFolder(from, to) {
+        const error = MOPointer.alloc().init();
+        if (!NSFileManager.defaultManager().moveItemAtPath_toPath_error(from, to, error)) {
+          const e = error.value();
+          throw Error(e ? String(e.localizedDescription()) : "Couldn\u2019t move " + from + ".");
+        }
+      }
+      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen, freeSpace, trashFolder, moveFolder };
     }
   });
 
@@ -3302,6 +3320,7 @@ var TimeLapse = (() => {
           { title: "Finish & Create Video", action: "finish" },
           { separator: true },
           { title: "Show Recording Folder", action: "folder" },
+          { title: "Move Recording\u2026", action: "move" },
           { separator: true },
           { title: "Trash Recording\u2026", action: "trash" }
         ];
@@ -3933,6 +3952,7 @@ var TimeLapse = (() => {
         };
       }
       function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, onTrash = () => {
+      }, onMove = () => {
       }, clock = Date.now, isIdle = () => true }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
@@ -4094,6 +4114,7 @@ var TimeLapse = (() => {
           if (action === "finish") onFinish();
           if (action === "folder") onShowFolder();
           if (action === "trash") onTrash();
+          if (action === "move") onMove();
         }
         const doToggle = () => {
           tip.dismiss();
@@ -4360,7 +4381,7 @@ var TimeLapse = (() => {
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange, onlyTouches } = require_follow();
-      var { saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder, trashTarget } = require_session();
+      var { movePlan, saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder, trashTarget } = require_session();
       var path = __require("path");
       var { stamp, recordingTitle } = require_naming();
       var { tidyLegacyNames } = require_tidy();
@@ -4422,9 +4443,10 @@ var TimeLapse = (() => {
         const current = sketch.getSelectedDocument();
         return !current || current.id === doc.id;
       }
-      function pickFolder(message) {
+      function pickFolder(message, prompt) {
         const panel = NSOpenPanel.openPanel();
         panel.setMessage(message);
+        if (prompt) panel.setPrompt(prompt);
         panel.setCanChooseDirectories(true);
         panel.setCanChooseFiles(false);
         panel.setAllowsMultipleSelection(false);
@@ -4629,6 +4651,39 @@ var TimeLapse = (() => {
         sketch.UI.message("Found it. That recording is already finished; choose Start Recording to begin a new one.", doc);
         return true;
       }
+      function moveRecording(session, doc) {
+        const picked = pickFolder("Move \u201C" + (session.manifest.name || "this recording") + "\u201D and its frames into the folder you choose. Recording carries on there.", "Move Here");
+        if (!picked) return false;
+        let plan;
+        try {
+          plan = movePlan(session, fs.readdirSync(recordingFolder(session)), picked);
+        } catch (e) {
+          report(e);
+          return false;
+        }
+        if (!plan) {
+          sketch.UI.message("The recording is already in that folder.", doc);
+          return false;
+        }
+        const old = session.folder;
+        try {
+          if (plan.container) fs.mkdirSync(plan.container);
+          adapter.moveFolder(plan.from, plan.to);
+        } catch (e) {
+          if (plan.container) try {
+            fs.rmdirSync(plan.container);
+          } catch (_) {
+          }
+          report(Error("The recording couldn\u2019t be moved: " + String(e.message || e) + " It\u2019s still at " + recordingFolder(session) + ", and recording carries on there."));
+          return false;
+        }
+        session.folder = plan.frames;
+        moveFolder(settings, old, plan.frames);
+        if (settings.settingForKey("lastSession") === old) settings.setSettingForKey("lastSession", plan.frames);
+        settings.setSettingForKey(RECENT, destination.rememberRecent(recentFolders(), picked));
+        sketch.UI.message("Recording moved to \u201C" + path.basename(picked) + "\u201D.", doc);
+        return true;
+      }
       function validateSavedTarget(doc, session) {
         const layer = doc.getLayerWithID(session.manifest.layerId);
         if (!layer || !layer.isFrame) throw Error("The recorded artboard is missing. Your frames are safe. Use New Recording to begin a separate session.");
@@ -4694,13 +4749,21 @@ var TimeLapse = (() => {
                 bindDocument(session, doc.id, documentKey(doc));
                 rememberSession(settings, session, doc.path, fileBorn(doc.path));
               }
-              let reviewed = false, trashAsked = false;
+              let reviewed = false, trashAsked = false, moveAsked = false;
               for (const request of drain(settings, token)) {
                 if (request.action === "suspend") continue;
                 if (request.action === "follow" && adapter.documentIsOpen(doc.id)) await recorder.follow(request.target);
                 if (request.action === "toggle") {
                   if (recorder.status().state === "recording") recorder.pause();
                   else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
+                }
+                if (request.action === "move") {
+                  if (!moveAsked) {
+                    moveAsked = true;
+                    moveRecording(session, doc);
+                    publish2();
+                  }
+                  continue;
                 }
                 if (request.action === "trash") {
                   if (trashAsked) continue;
@@ -4804,7 +4867,7 @@ var TimeLapse = (() => {
                 report(e);
               }
             };
-            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onTrash: () => ask("trash"), onShowFolder: () => reveal(recordingFolder(session)), isIdle: idle });
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onTrash: () => ask("trash"), onMove: () => ask("move"), onShowFolder: () => reveal(recordingFolder(session)), isIdle: idle });
             publish2();
             sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
             timer = timers.setInterval(run, 250);
