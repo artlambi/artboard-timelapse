@@ -219,6 +219,18 @@ function trimViewClass(){
  d.addInstanceMethodWithSelector_function(NSSelectorFromString('resetCursorRects'),function(){call('cursors');});
  trimClass=d.registerClass();return trimClass;
 }
+// Playback ticks: an NSTimer needs an Objective-C target and selector (a JS function where a block
+// is expected crashes Sketch), so register one small class per plugin load and pass its ticks on to
+// whichever review window is playing.
+let tickClass=null,reviewTick=null;
+function tickTarget(){
+ if(!tickClass){
+  const d=MOClassDescription.allocateDescriptionForClassWithName_superclass('ATLReviewTicker'+Date.now()+Math.floor(Math.random()*1e6),NSObject);
+  d.addInstanceMethodWithSelector_function(NSSelectorFromString('tick:'),function(){try{if(reviewTick)reviewTick();}catch(e){note('Playback tick failed: '+String(e&&e.message||e));}});
+  tickClass=d.registerClass();
+ }
+ return tickClass.new();
+}
 function reviewLayout(screenHeight){
  const R=REVIEW,rest=R.top+R.header+R.gap+R.overhang*2+R.strip+R.gap+R.row+R.divider*2+R.row+R.margin;
  const image=Math.max(R.minImage,Math.min(R.maxImage,Math.floor(Number(screenHeight)-rest-80)));
@@ -362,14 +374,32 @@ function buildReview({name,folder,frames,edit:initial}){
  };
  const glyph=(name,description)=>symbol(name,description,{size:12,weight:0.3});
  const right=W-M,bw=R.button.w,sw=R.step.w,gap=R.between;
- const show=i=>{at=clampTo(i,0,n-1);update();};
+ // Stepping, scrubbing or dragging a handle stops playback and shows that snapshot.
+ const show=i=>{stop();at=clampTo(i,0,n-1);update();};
+ // Play (Space) previews the video: kept snapshots only, at its frame rate, from the one on screen.
+ // The timer runs in the common modes, so it ticks inside the window's modal session.
+ let timer=null,playButton=null;
+ const playing=()=>timer!==null;
+ function setPlayIcon(){if(!playButton)return;try{playButton.setImage(glyph(playing()?'pause.fill':'play.fill',playing()?'Pause':'Play'));playButton.setToolTip((playing()?'Pause':'Play the video')+' (Space)');}catch(_){}}
+ function stop(){if(timer){try{timer.invalidate();}catch(_){}timer=null;}reviewTick=null;setPlayIcon();}
+ function play(){
+  const from=review.playFrom(frames,edit,at);if(from===null)return;
+  at=from;update();
+  reviewTick=()=>{const next=review.playNext(frames,edit,at);if(next===null){stop();return;}at=next;update();};
+  try{
+   timer=NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats(review.PLAY_INTERVAL,tickTarget(),NSSelectorFromString('tick:'),null,true);
+   NSRunLoop.currentRunLoop().addTimer_forMode(timer,NSRunLoopCommonModes);
+  }catch(e){timer=null;reviewTick=null;note('Playback unavailable: '+String(e&&e.message||e));}
+  setPlayIcon();
+ }
  if(!handles&&n>1){
   const slider=NSSlider.alloc().initWithFrame(NSMakeRect(0,0,trimW,TH));slider.setMinValue(0);slider.setMaxValue(n-1);slider.setContinuous(true);
   slider.setRefusesFirstResponder(true);slider.setAlphaValue(0.011);put(slider,trimX,L.stripTop-R.overhang,trimW,TH);
   slider.setCOSJSTargetFunction(()=>{const i=Math.round(Number(slider.doubleValue()));if(i!==at)show(i);});
  }
  button('Previous',M,L.rowTop,sw,String.fromCharCode(0xF702),()=>show(at-1),{icon:glyph('chevron.left','Previous snapshot'),label:false,tip:'Previous snapshot (←)'});
- button('Next',M+sw+4,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
+ playButton=button('Play',M+sw+4,L.rowTop,sw,' ',()=>playing()?stop():play(),{icon:glyph('play.fill','Play'),label:false,tip:'Play the video (Space)'});
+ button('Next',M+(sw+4)*2,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
  const leaveButton=button('Leave Out',right-bw,L.rowTop,bw,'\b',()=>{
   // A trimmed snapshot is put back by moving the start or end to it; a kept one is left out on its own.
   const kind=review.kindOf(frames,edit,at);
@@ -406,12 +436,12 @@ function buildReview({name,folder,frames,edit:initial}){
  const window=NSWindow.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|(1<<15),2,false);
  window.setTitle('Review Time-lapse');window.setContentView(view);window.setReleasedWhenClosed(false);
  try{window.setTitlebarAppearsTransparent(true);window.setTitleVisibility(1);for(const kind of [0,1,2]){const b=window.standardWindowButton(kind);if(b)b.setHidden(true);}}catch(_){}
- return {window,view,read:()=>review.stored(edit,frames),show};
+ return {window,view,read:()=>review.stored(edit,frames),show,play,stop,playing};
 }
 function reviewWindow(options){
- const {window,read}=buildReview(options);window.center();
+ const {window,read,stop}=buildReview(options);window.center();
  try{const code=Number(NSApp.runModalForWindow(window));return code===1000?read():null;}
- finally{window.orderOut(null);window.close();}
+ finally{stop();window.orderOut(null);window.close();}
 }
 // Recording indicator, inside the recorded document's own window in the widest empty stretch of
 // Sketch's toolbar row (Sketch draws its toolbar in SwiftUI without an NSToolbar, so free space is

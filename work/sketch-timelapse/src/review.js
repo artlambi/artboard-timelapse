@@ -57,4 +57,20 @@ function position(frames,edit,i){
  const kind=kindOf(frames,edit,i),time=clock(frames[i]&&frames[i].capturedAt);
  return 'Snapshot '+(i+1)+' of '+frames.length+(time?' · '+time:'')+(kind==='out'?' · Left out':kind==='trimmed'?' · Trimmed':'');
 }
-module.exports={normalEdit,stored,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};
+// Playing previews the video: only kept snapshots, at the video's frame rate. It starts at the
+// snapshot on screen, or the next kept one after it; from the last kept one (or past it) it starts
+// over from the first. null when every snapshot is cut.
+function playFrom(frames,edit,at){
+ const kept=[];for(let i=0;i<frames.length;i++)if(kindOf(frames,edit,i)==='kept')kept.push(i);
+ if(!kept.length)return null;
+ const next=kept.find(i=>i>=at);
+ return next===undefined||next===kept[kept.length-1]?kept[0]:next;
+}
+// The kept snapshot after `at`, or null at the end. Uses the edit as it is now, so a snapshot left
+// out while playing is skipped from then on.
+function playNext(frames,edit,at){
+ for(let i=at+1;i<frames.length;i++)if(kindOf(frames,edit,i)==='kept')return i;
+ return null;
+}
+const PLAY_INTERVAL=1/FPS;
+module.exports={playFrom,playNext,PLAY_INTERVAL,normalEdit,stored,isEdited,kindOf,keptFrames,runs,startAt,endAt,toggle,summary,position,clock};
