@@ -2971,7 +2971,14 @@ var TimeLapse = (() => {
           const end = edit.end === null ? n - 1 : edit.end;
           return { left: P + edit.start * unit, right: P + (end + 1) * unit };
         };
+        let drawnEdit = null;
         function drawStrip() {
+          CATransaction.begin();
+          CATransaction.setDisableActions(true);
+          head.setFrame(NSMakeRect(P + Math.round((at + 0.5) * unit) - 1.5, 0, 3, TH));
+          CATransaction.commit();
+          if (edit === drawnEdit) return;
+          drawnEdit = edit;
           cuts.setSublayers(null);
           for (const run of review.runs(frames, edit)) {
             if (run.kind === "kept") continue;
@@ -2999,7 +3006,6 @@ var TimeLapse = (() => {
           bottom.setFrame(NSMakeRect(left, 0, right2 - left, R.overhang));
           leftHandle.setFrame(NSMakeRect(left - P, 0, P, TH));
           rightHandle.setFrame(NSMakeRect(right2, 0, P, TH));
-          head.setFrame(NSMakeRect(P + Math.round((at + 0.5) * unit) - 1.5, 0, 3, TH));
           CATransaction.commit();
           try {
             over.window() && over.window().invalidateCursorRectsForView(over);
@@ -3062,6 +3068,10 @@ var TimeLapse = (() => {
           const b = NSButton.alloc().initWithFrame(NSMakeRect(0, 0, w, R.button.h));
           b.setBezelStyle(1);
           b.setTitle(label || !icon ? title : "");
+          try {
+            b.setRefusesFirstResponder(true);
+          } catch (_) {
+          }
           if (icon) {
             b.setImage(icon);
             b.setImagePosition(label ? 2 : 1);
@@ -3144,6 +3154,7 @@ var TimeLapse = (() => {
         playButton = button("Play", M + sw + 4, L.rowTop, sw, " ", () => playing() ? stop() : play(), { icon: glyph("play.fill", "Play"), label: false, tip: "Play the video (Space)" });
         button("Next", M + (sw + 4) * 2, L.rowTop, sw, String.fromCharCode(63235), () => show(at + 1), { icon: glyph("chevron.right", "Next snapshot"), label: false, tip: "Next snapshot (\u2192)" });
         const leaveButton = button("Leave Out", right - bw, L.rowTop, bw, "\b", () => {
+          stop();
           const kind = review.kindOf(frames, edit, at);
           if (kind === "trimmed") edit = at < edit.start ? review.startAt(edit, at) : review.endAt(edit, at, n);
           else edit = review.toggle(edit, frames[at].file);
@@ -3151,12 +3162,12 @@ var TimeLapse = (() => {
         }, { icon: glyph("eye.slash", "Leave out"), tip: "Leave this snapshot out of the video, or put it back (\u232B)" });
         for (const [key, set] of [["i", () => review.startAt(edit, at)], ["o", () => review.endAt(edit, at, n)]]) {
           const b = button(key, 0, 0, 1, key, () => {
+            stop();
             edit = set();
             update();
           });
           try {
             b.setTransparent(true);
-            b.setRefusesFirstResponder(true);
           } catch (_) {
           }
         }

@@ -314,7 +314,15 @@ function buildReview({name,folder,frames,edit:initial}){
  const head=layer();head.setBackgroundColor(cg(NSColor.whiteColor()));head.setCornerRadius(1.5);
  head.setShadowColor(cg(NSColor.blackColor()));head.setShadowOpacity(0.5);head.setShadowRadius(1.5);head.setShadowOffset(NSMakeSize(0,0));
  const bounds=()=>{const end=edit.end===null?n-1:edit.end;return {left:P+edit.start*unit,right:P+(end+1)*unit};};
+ // The cuts, ticks and trim frame change only with the edit (each change makes a new edit object),
+ // so playback, stepping and scrubbing move just the playhead.
+ let drawnEdit=null;
  function drawStrip(){
+  CATransaction.begin();CATransaction.setDisableActions(true);
+  head.setFrame(NSMakeRect(P+Math.round((at+0.5)*unit)-1.5,0,3,TH));
+  CATransaction.commit();
+  if(edit===drawnEdit)return;
+  drawnEdit=edit;
   cuts.setSublayers(null);
   for(const run of review.runs(frames,edit)){
    if(run.kind==='kept')continue;
@@ -331,7 +339,6 @@ function buildReview({name,folder,frames,edit:initial}){
   CATransaction.begin();CATransaction.setDisableActions(true);
   top.setFrame(NSMakeRect(left,R.overhang+R.strip,right-left,R.overhang));bottom.setFrame(NSMakeRect(left,0,right-left,R.overhang));
   leftHandle.setFrame(NSMakeRect(left-P,0,P,TH));rightHandle.setFrame(NSMakeRect(right,0,P,TH));
-  head.setFrame(NSMakeRect(P+Math.round((at+0.5)*unit)-1.5,0,3,TH));
   CATransaction.commit();
   try{over.window()&&over.window().invalidateCursorRectsForView(over);}catch(_){}
  }
@@ -367,8 +374,11 @@ function buildReview({name,folder,frames,edit:initial}){
   cursors:()=>{const {left,right}=bounds(),c=NSCursor.resizeLeftRightCursor();over.addCursorRect_cursor(NSMakeRect(left-P,0,P+R.grab,TH),c);over.addCursorRect_cursor(NSMakeRect(right-R.grab,0,P+R.grab,TH),c);},
  };
  // Under the strip: step on the left, Leave Out on the right.
+ // None of the buttons takes keyboard focus: each has its own key (Reset is a click away), and a
+ // focused button would take Space for itself under Full Keyboard Access instead of Play.
  const button=(title,x,top,w,key,action,{icon=null,tip=null,label=true}={})=>{
   const b=NSButton.alloc().initWithFrame(NSMakeRect(0,0,w,R.button.h));b.setBezelStyle(1);b.setTitle(label||!icon?title:'');
+  try{b.setRefusesFirstResponder(true);}catch(_){}
   if(icon){b.setImage(icon);b.setImagePosition(label?2:1);}
   if(key)b.setKeyEquivalent(key);if(tip)b.setToolTip(tip);b.setCOSJSTargetFunction(action);return put(b,x,top,w,R.button.h);
  };
@@ -409,13 +419,15 @@ function buildReview({name,folder,frames,edit:initial}){
  button('Next',M+(sw+4)*2,L.rowTop,sw,String.fromCharCode(0xF703),()=>show(at+1),{icon:glyph('chevron.right','Next snapshot'),label:false,tip:'Next snapshot (→)'});
  const leaveButton=button('Leave Out',right-bw,L.rowTop,bw,'\b',()=>{
   // A trimmed snapshot is put back by moving the start or end to it; a kept one is left out on its own.
+  // Playback pauses first, so it's the snapshot on screen, not one a few frames later.
+  stop();
   const kind=review.kindOf(frames,edit,at);
   if(kind==='trimmed')edit=at<edit.start?review.startAt(edit,at):review.endAt(edit,at,n);else edit=review.toggle(edit,frames[at].file);
   update();
  },{icon:glyph('eye.slash','Leave out'),tip:'Leave this snapshot out of the video, or put it back (⌫)'});
  // I and O set the start and end at the playhead, as in video editors: invisible buttons for the keys.
  for(const [key,set] of [['i',()=>review.startAt(edit,at)],['o',()=>review.endAt(edit,at,n)]]){
-  const b=button(key,0,0,1,key,()=>{edit=set();update();});try{b.setTransparent(true);b.setRefusesFirstResponder(true);}catch(_){}
+  const b=button(key,0,0,1,key,()=>{stop();edit=set();update();});try{b.setTransparent(true);}catch(_){}
  }
  // A hairline, then what the video will be, Reset, Cancel and Create Video.
  const line=NSBox.alloc().initWithFrame(NSMakeRect(0,0,W,1));line.setBoxType(2);put(line,0,L.dividerTop,W,1);
