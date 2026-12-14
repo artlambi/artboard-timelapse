@@ -71,9 +71,9 @@ test('the pill menu offers the right controls for recording and paused states',(
  const {menuModel,countText}=fixture().ui;
  const recording=menuModel({state:'recording',name:'signal visual',count:12});
  assert.equal(recording[0].title,'signal visual · 12 frames');assert.equal(recording[0].enabled,false);
- assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder']]);
+ assert.deepEqual(JSON.parse(JSON.stringify(recording.filter(e=>e.action).map(e=>[e.title,e.action]))),[['Pause Recording','toggle'],['Finish & Create Video','finish'],['Show Recording Folder','folder'],['Trash Recording…','trash']]);
  const paused=menuModel({state:'paused',name:'A',count:1});
- assert.equal(paused[0].title,'A · 1 frame · paused');assert.equal(paused[2].title,'Resume Recording');
+ assert.equal(paused[0].title,'A · 1 frame · paused');assert.ok(paused.at(-2).separator,'Trash comes after a separator');assert.equal(paused[2].title,'Resume Recording');
  assert.equal(countText({state:'recording',count:120}),'120f');assert.equal(countText({state:'paused',count:1}),'1f');
 });
 test('the indicator matches Sketch 2026.4\'s glass groups and the mockup: a 36 pt light, then the capsule 8 pt after it',()=>{

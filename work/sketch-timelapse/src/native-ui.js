@@ -488,7 +488,9 @@ function menuModel(status){
   {title:paused?'Resume Recording':'Pause Recording',action:'toggle'},
   {title:'Finish & Create Video',action:'finish'},
   {separator:true},
-  {title:'Show Recording Folder',action:'folder'}
+  {title:'Show Recording Folder',action:'folder'},
+  {separator:true},
+  {title:'Trash Recording…',action:'trash'}
  ];
 }
 function toolbarItems(window,ignore){
@@ -660,6 +662,15 @@ function confirmFinish(status){
  alert.setMessageText('Finish this time-lapse?');
  alert.setInformativeText('Recording “'+(status.name||'Artboard')+'” stops and the video is made from its '+frameLabel(status.count||0)+'. You can’t add to this recording afterwards.');
  alert.addButtonWithTitle('Finish & Create Video');alert.addButtonWithTitle('Cancel');
+ return Number(alert.runModal())===1000;
+}
+// Trash Recording, from the light's menu: nothing is deleted outright, but it can't be undone here.
+function confirmTrash(status){
+ const alert=NSAlert.alloc().init();
+ alert.setMessageText('Move this recording to the Trash?');
+ alert.setInformativeText('“'+(status.name||'Artboard')+'” and its '+frameLabel(status.count||0)+' go to the Trash, in the folder “'+(status.folder||'Frames')+'”. No video is made.');
+ alert.addButtonWithTitle('Move to Trash');alert.addButtonWithTitle('Cancel');
+ try{alert.buttons().firstObject().setHasDestructiveAction(true);}catch(_){}
  return Number(alert.runModal())===1000;
 }
 // A recording's folder was moved or deleted. Returns 'find', 'new' or null (Cancel).
@@ -868,7 +879,7 @@ function activityMonitor({clock=Date.now}={}){
   idleFor(ms){return !appActive()||clock()-activeAt>=ms;}
  };
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date.now,isIdle=()=>true}){
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,onTrash=()=>{},clock=Date.now,isIdle=()=>true}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);holder.setHidden(true);
  // The invisible panel over the indicator: transparent buttons in the same places take the pointer and
@@ -947,7 +958,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
    close(){hide();tipPanel.close();}
   };
  }
- function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();}
+ function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();if(action==='trash')onTrash();}
  // A click hides the tooltip, like Sketch's; it comes back only after the pointer leaves and returns.
  const doToggle=()=>{tip.dismiss();if(status&&!closed)onToggle();},doStop=()=>{tip.dismiss();if(status&&!closed)onFinish();};
  toggleButton.setCOSJSTargetFunction(doToggle);shields.toggle.button.setCOSJSTargetFunction(doToggle);
@@ -1056,4 +1067,4 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,clock=Date
   close(){if(closed)return;closed=true;watchResizes(null);tip.close();for(const k of [toggleControl,stopControl,...tipKeys])releaseHover(k);setPulse(light,false);shield.close();holder.removeFromSuperview();}
  };
 }
-module.exports={reviewWindow,buildReview,reviewLayout,REVIEW,stripHit,stripIndex,stripBoundary,dragTrim,fineX,FINE,activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};
+module.exports={reviewWindow,buildReview,reviewLayout,REVIEW,stripHit,stripIndex,stripBoundary,dragTrim,fineX,FINE,activityMonitor,countdownRing,offer,offerText,centreOver,OFFER,settingsWindow,buildSettings,recordingIndicator,confirmFinish,confirmTrash,missingRecording,savedBanner,bannerLayout,BANNER,folderParts,MODE_NOTES,SETTINGS,placePill,menuModel,countText,capsuleWidth,indicatorWidth,indicatorLayout,hoverFill,pillGlyph,pausedGrey,lightRed,dividerTones,inkTone,pillIconSVG,PILL_ICONS,PILL,INDICATOR,LIGHT,TOOLTIP,tooltipText,tooltipLayout,videoLength};

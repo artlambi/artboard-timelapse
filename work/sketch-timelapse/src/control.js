@@ -10,6 +10,11 @@ function recordings(settings){return settings.sessionVariable(KEY)||{};}
 // document, and the menu can still pause or finish it.
 const LEGACY={key:'recorder',queue:'requests'};
 function legacy(settings){const status=settings.sessionVariable(LEGACY.key);return live(status)&&status.token?{...status,legacy:true}:null;}
+// A recording whose folder was trashed: nothing should point at it any more.
+function forget(settings,token){
+ const all={...recordings(settings)};delete all[token];settings.setSessionVariable(KEY,all);
+ const queues={...(settings.sessionVariable(QUEUE)||{})};delete queues[token];settings.setSessionVariable(QUEUE,queues);
+}
 function setStatus(settings,token,status){settings.setSessionVariable(KEY,{...recordings(settings),[token]:status});}
 // The recording of a document: the running one if there is one, otherwise the latest that ended
 // (a suspended or failed recording still names its folder, which Finish falls back to).
@@ -53,4 +58,4 @@ function drain(settings,token) {
  return requests.filter(r=>r.token===token);
 }
 function pending(settings){return Object.values(settings.sessionVariable(QUEUE)||{}).reduce((n,list)=>n+(list?list.length:0),0);}
-module.exports={claim,enqueue,drain,setStatus,recordings,recordingFor,liveFor,liveRecordings,latestEnded,pending,live,KEY,QUEUE,TERMINAL};
+module.exports={forget,claim,enqueue,drain,setStatus,recordings,recordingFor,liveFor,liveRecordings,latestEnded,pending,live,KEY,QUEUE,TERMINAL};

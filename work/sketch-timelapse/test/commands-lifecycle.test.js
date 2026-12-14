@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {createRequire}=require('node:module');
 const {root,png,jpeg,target}=require('./helpers');
-const {createSession,loadSession,appendFrame,saveEdit}=require('../src/session');
+const {createSession,loadSession,appendFrame,saveEdit,recordingFolder}=require('../src/session');
 
 function fixture(t){
  const values={},metadata={};
@@ -20,8 +20,8 @@ function fixture(t){
   'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
    capture(_target,format,folder,expected){(ui.captures=ui.captures||[]).push({folder,expected});assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
-   freeSpace:()=>5e9,documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
-  './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:typeof ui.review==='function'?ui.review(options):ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
+   freeSpace:()=>5e9,trashFolder(folder){if(ui.trashError)throw ui.trashError;ui.trashed=folder;},documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
+  './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:typeof ui.review==='function'?ui.review(options):ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),confirmTrash:options=>(ui.trashAsked=options,ui.trash!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async(session,options)=>{ui.videoOptions=options;if(ui.exportError)throw ui.exportError;exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
@@ -440,4 +440,39 @@ test('captures go to the recording folder and know the size its snapshots alread
  assert.equal(f.ui.captures[0].folder,f.session.folder);assert.equal(f.ui.captures[0].expected,null,'nothing to match yet');
  const m=loadSession(f.session.folder).manifest;
  assert.deepEqual(JSON.parse(JSON.stringify(f.ui.captures.at(-1).expected)),{width:m.pixelWidth,height:m.pixelHeight});
+});
+test('Trash Recording asks first; Cancel carries on recording',async t=>{
+ const f=fixture(t);await f.start();f.ui.trash=false;f.indicators[0].onTrash();await f.tick();
+ assert.equal(f.ui.trashAsked.count,1);assert.equal(f.ui.trashed,undefined);
+ assert.equal(loadSession(f.session.folder).manifest.state,'recording');assert.equal(f.latest.state,'recording');
+});
+test('Trash Recording stops without a video, trashes the recording folder, and the document stays quiet',async t=>{
+ const f=fixture(t);await f.start();const folder=recordingFolder(f.session);
+ f.values.recordingMode='auto';f.values.captureRoot=path.dirname(folder);
+ f.indicators[0].onTrash();await f.tick();
+ assert.equal(f.ui.trashed,folder);assert.equal(f.exports.length,0);assert.equal(f.ui.reviews,undefined);
+ assert.equal(loadSession(f.session.folder).manifest.state,'stopped');assert.deepEqual(f.alerts,[]);assert.ok(!f.values.lastSession);
+ // Even after the document is reopened, an edit in Automatic mode starts nothing.
+ for(const key of Object.keys(f.values))if(key.startsWith('entrySeen:'))f.values[key]=null;
+ const before=Object.keys(f.values.recordingsV2||{}).length;
+ f.commands.considerDocument(f.doc,'edit',target);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(Object.keys(f.values.recordingsV2||{}).length,before);assert.equal(f.offers.length,0);
+});
+test('if the folder can\'t go to the Trash, the recording still stops and the alert says where it is',async t=>{
+ const f=fixture(t);await f.start();f.ui.trashError=Error('denied');
+ f.indicators[0].onTrash();await f.tick();
+ assert.equal(f.exports.length,0);assert.equal(loadSession(f.session.folder).manifest.state,'stopped');
+ assert.equal(f.alerts.length,1);assert.match(f.alerts[0],/couldn’t be moved to the Trash/);assert.ok(f.alerts[0].includes(recordingFolder(f.session)));
+ // The recording stays linked to the document, so it can still be found and exported.
+ assert.equal(f.values.documentRecordingsV1[f.metadata.recordingIdentity].folder,f.session.folder);
+});
+test('after Trash Recording, Finish doesn\'t reach for the trashed folder',async t=>{
+ const f=fixture(t);await f.start();f.indicators[0].onTrash();await f.tick();
+ assert.ok(!Object.values(f.values.recordingsV2||{}).some(s=>s&&s.folder===f.session.folder),'the trashed recording is forgotten');
+ f.commands.finish();
+ assert.equal(f.alerts.length,1);assert.match(f.alerts[0],/No recording for this document/);assert.equal(f.exports.length,0);
+});
+test('a cancelled Trash doesn\'t swallow a Stop queued behind it',async t=>{
+ const f=fixture(t);await f.start();f.ui.trash=false;f.indicators[0].onTrash();f.indicators[0].onFinish();f.ui.review=null;await f.tick();
+ assert.equal((f.ui.reviews||[]).length,1);
 });
