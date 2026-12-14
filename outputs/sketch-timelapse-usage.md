@@ -2,7 +2,7 @@
 
 A local Sketch plugin that follows your artwork across artboards and records its progress as snapshots and turns them into an MP4.
 
-## Use it — version 0.6.1
+## Use it — version 0.6.2
 
 1. Start drawing inside an artboard. On the first artwork edit, the plugin asks **Record this exploration?** in a small prompt centred over the document's window. It doesn't take the keyboard, so you can keep working while it's open; once you click into it, Return records and Esc means Not now. Opening a blank document alone does not trigger it.
 2. Choose **Record**. The very first time, the plugin asks where to save your time-lapses; after that it never asks again. Check **Always start and continue automatically** to make future recording automatic. **Not now** suppresses further new-recording prompts for that document; you can still start from the menu.
@@ -53,6 +53,7 @@ Only one recording can run at a time. Close its document or Finish before record
 
 Finish and Export Time-lapse Video first open a review window (Export skips it when a recording has a single snapshot; Stop always shows it). The header names the recording and when it ran (*300 snapshots · 01:00 – 01:25*). Below it is one snapshot at a time, with its position and time in a pill at the bottom and a red *Left out* (or grey *Trimmed*) badge when it won't be in the video. Under that is a filmstrip of thumbnails with a yellow trim frame round the part that goes in the video, like QuickTime's trim bar. Trimmed parts are washed out, left-out snapshots are tinted red with red ticks above and below, and a white line marks where you are. Click or drag anywhere else on the strip to scrub.
 
+- **▶** (or Space) plays the video as it will be made: only the snapshots you keep, at its speed of 10 per second, from the snapshot on screen (or from the start, at the end). Press it or Space again to pause; stepping or clicking the filmstrip also stops it. Leave Out, I and O pause it first, so they act on the snapshot on screen.
 - **‹ ›** or the arrow keys step one snapshot at a time.
 - **Drag the yellow handles** at either end of the frame to trim; the big preview shows the snapshot under the handle as you drag, and the handles stop at each other. For finer control, press and hold a handle for half a second before dragging (or hold Option): the handles turn orange and each snapshot takes about 10 points of travel instead of a sliver.
 - **I** and **O** set the start and end at the snapshot you're on, as in video editors.
