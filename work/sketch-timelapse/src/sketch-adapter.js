@@ -92,4 +92,9 @@ function freeSpace(folder){
  try{const attributes=NSFileManager.defaultManager().attributesOfFileSystemForPath_error(folder,null),free=attributes&&attributes.objectForKey('NSFileSystemFreeSize');return free!=null&&Number.isFinite(Number(free))?Number(free):null;}catch(_){return null;}
 }
 function documentIsOpen(documentId){return sketch.getDocuments().some(d=>d.id===documentId);}
-module.exports={resolveTarget,capture,captureOptions,documentIsOpen,freeSpace};
+// Moves a folder to the macOS Trash (it can be put back from there). Throws if it can't.
+function trashFolder(folder){
+ const ok=NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error(NSURL.fileURLWithPath(folder),null,null);
+ if(!ok)throw Error('Couldn’t move '+folder+' to the Trash.');
+}
+module.exports={resolveTarget,capture,captureOptions,documentIsOpen,freeSpace,trashFolder};

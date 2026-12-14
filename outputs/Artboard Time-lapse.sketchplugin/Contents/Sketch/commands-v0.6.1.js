@@ -2049,7 +2049,11 @@ var TimeLapse = (() => {
       function documentIsOpen(documentId) {
         return sketch.getDocuments().some((d) => d.id === documentId);
       }
-      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen, freeSpace };
+      function trashFolder(folder) {
+        const ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error(NSURL.fileURLWithPath(folder), null, null);
+        if (!ok) throw Error("Couldn\u2019t move " + folder + " to the Trash.");
+      }
+      module.exports = { resolveTarget, capture, captureOptions, documentIsOpen, freeSpace, trashFolder };
     }
   });
 
@@ -3190,7 +3194,9 @@ var TimeLapse = (() => {
           { title: paused ? "Resume Recording" : "Pause Recording", action: "toggle" },
           { title: "Finish & Create Video", action: "finish" },
           { separator: true },
-          { title: "Show Recording Folder", action: "folder" }
+          { title: "Show Recording Folder", action: "folder" },
+          { separator: true },
+          { title: "Trash Recording\u2026", action: "trash" }
         ];
       }
       function toolbarItems(window, ignore) {
@@ -3457,6 +3463,18 @@ var TimeLapse = (() => {
         alert.setInformativeText("Recording \u201C" + (status.name || "Artboard") + "\u201D stops and the video is made from its " + frameLabel(status.count || 0) + ". You can\u2019t add to this recording afterwards.");
         alert.addButtonWithTitle("Finish & Create Video");
         alert.addButtonWithTitle("Cancel");
+        return Number(alert.runModal()) === 1e3;
+      }
+      function confirmTrash(status) {
+        const alert = NSAlert.alloc().init();
+        alert.setMessageText("Move this recording to the Trash?");
+        alert.setInformativeText("\u201C" + (status.name || "Artboard") + "\u201D and its " + frameLabel(status.count || 0) + " go to the Trash. No video is made.");
+        alert.addButtonWithTitle("Move to Trash");
+        alert.addButtonWithTitle("Cancel");
+        try {
+          alert.buttons().firstObject().setHasDestructiveAction(true);
+        } catch (_) {
+        }
         return Number(alert.runModal()) === 1e3;
       }
       function missingRecording({ name, allowNew = true }) {
@@ -3807,7 +3825,8 @@ var TimeLapse = (() => {
           }
         };
       }
-      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, clock = Date.now, isIdle = () => true }) {
+      function recordingIndicator({ getWindow, onToggle, onFinish, onShowFolder, onTrash = () => {
+      }, clock = Date.now, isIdle = () => true }) {
         const holder = NSView.alloc().initWithFrame(NSMakeRect(0, 0, INDICATOR.light, PILL_HEIGHT));
         holder.setIdentifier("timelapse-indicator");
         holder.setAutoresizingMask(1 | 4 | 8);
@@ -3967,6 +3986,7 @@ var TimeLapse = (() => {
           if (action === "toggle") onToggle();
           if (action === "finish") onFinish();
           if (action === "folder") onShowFolder();
+          if (action === "trash") onTrash();
         }
         const doToggle = () => {
           tip.dismiss();
@@ -4159,7 +4179,7 @@ var TimeLapse = (() => {
           }
         };
       }
-      module.exports = { reviewWindow, buildReview, reviewLayout, REVIEW, stripHit, stripIndex, stripBoundary, dragTrim, fineX, FINE, activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
+      module.exports = { reviewWindow, buildReview, reviewLayout, REVIEW, stripHit, stripIndex, stripBoundary, dragTrim, fineX, FINE, activityMonitor, countdownRing, offer, offerText, centreOver, OFFER, settingsWindow, buildSettings, recordingIndicator, confirmFinish, confirmTrash, missingRecording, savedBanner, bannerLayout, BANNER, folderParts, MODE_NOTES, SETTINGS, placePill, menuModel, countText, capsuleWidth, indicatorWidth, indicatorLayout, hoverFill, pillGlyph, pausedGrey, lightRed, dividerTones, inkTone, pillIconSVG, PILL_ICONS, PILL, INDICATOR, LIGHT, TOOLTIP, tooltipText, tooltipLayout, videoLength };
     }
   });
 
@@ -4515,6 +4535,31 @@ var TimeLapse = (() => {
                   if (recorder.status().state === "recording") recorder.pause();
                   else if (adapter.documentIsOpen(doc.id)) await recorder.resume();
                 }
+                if (request.action === "trash") {
+                  if (reviewed) continue;
+                  reviewed = true;
+                  if (!ui.confirmTrash({ name: session.manifest.name, count: session.manifest.frames.length })) continue;
+                  await recorder.finish({ sample: false });
+                  timers.clearInterval(timer);
+                  if (controls) {
+                    controls.close();
+                    controls = null;
+                  }
+                  const folder = recordingFolder(session);
+                  forgetFolder(settings, session.folder);
+                  rememberDismissal(settings, ensureDocumentKey(doc), doc.path, fileBorn(doc.path));
+                  settings.setSessionVariable(seenKey(doc), true);
+                  if (settings.settingForKey("lastSession") === session.folder) settings.setSettingForKey("lastSession", null);
+                  try {
+                    adapter.trashFolder(folder);
+                    sketch.UI.message("Recording moved to the Trash.", doc);
+                  } catch (_) {
+                    report(Error("The recording stopped, but its folder couldn\u2019t be moved to the Trash. It\u2019s still at " + folder + "."));
+                  }
+                  cleanup2();
+                  fiber.cleanup();
+                  return;
+                }
                 if (request.action === "finish") {
                   if (reviewed) continue;
                   reviewed = true;
@@ -4584,7 +4629,7 @@ var TimeLapse = (() => {
                 report(e);
               }
             };
-            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onShowFolder: () => reveal(recordingFolder(session)), isIdle: idle });
+            controls = ui.recordingIndicator({ getWindow: () => documentWindow(session.manifest.documentId), onToggle: () => ask("toggle"), onFinish: () => ask("finish"), onTrash: () => ask("trash"), onShowFolder: () => reveal(recordingFolder(session)), isIdle: idle });
             publish2();
             sketch.UI.message(recorder.status().state === "paused" ? "Your recording is still paused." : restore ? "Continuing your recording." : "Recording started.", doc);
             timer = timers.setInterval(run, 250);

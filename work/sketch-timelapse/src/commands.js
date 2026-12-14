@@ -191,6 +191,19 @@ function launch(session,restore=false){
      if(request.action==='suspend')continue;
      if(request.action==='follow'&&adapter.documentIsOpen(doc.id))await recorder.follow(request.target);
      if(request.action==='toggle'){if(recorder.status().state==='recording')recorder.pause();else if(adapter.documentIsOpen(doc.id))await recorder.resume();}
+     if(request.action==='trash'){
+      if(reviewed)continue;reviewed=true;
+      if(!ui.confirmTrash({name:session.manifest.name,count:session.manifest.frames.length}))continue;
+      // No last snapshot and no video. The document then stays quiet, like Not now: in Automatic
+      // mode a new recording would otherwise start on the very next edit.
+      await recorder.finish({sample:false});timers.clearInterval(timer);if(controls){controls.close();controls=null;}
+      const folder=recordingFolder(session);
+      forgetFolder(settings,session.folder);rememberDismissal(settings,ensureDocumentKey(doc),doc.path,fileBorn(doc.path));settings.setSessionVariable(seenKey(doc),true);
+      if(settings.settingForKey('lastSession')===session.folder)settings.setSettingForKey('lastSession',null);
+      try{adapter.trashFolder(folder);sketch.UI.message('Recording moved to the Trash.',doc);}
+      catch(_){report(Error('The recording stopped, but its folder couldn’t be moved to the Trash. It’s still at '+folder+'.'));}
+      cleanup();fiber.cleanup();return;
+     }
      if(request.action==='finish'){
       // A second Stop queued by a double click is the same request: one review is enough.
       if(reviewed)continue;reviewed=true;
@@ -217,7 +230,7 @@ function launch(session,restore=false){
    publish();if(terminal.includes(recorder.status().state)){cleanup();fiber.cleanup();return;}
    // The indicator's buttons belong to this recording, whichever document is in front.
    const ask=action=>{try{enqueue(settings,token,action);}catch(e){report(e);}};
-   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onShowFolder:()=>reveal(recordingFolder(session)),isIdle:idle});publish();
+   controls=ui.recordingIndicator({getWindow:()=>documentWindow(session.manifest.documentId),onToggle:()=>ask('toggle'),onFinish:()=>ask('finish'),onTrash:()=>ask('trash'),onShowFolder:()=>reveal(recordingFolder(session)),isIdle:idle});publish();
    sketch.UI.message(recorder.status().state==='paused'?'Your recording is still paused.':(restore?'Continuing your recording.':'Recording started.'),doc);
    timer=timers.setInterval(run,250);
   }).catch(e=>{report(e);cleanup();fiber.cleanup();});
