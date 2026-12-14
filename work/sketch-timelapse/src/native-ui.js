@@ -687,16 +687,19 @@ function missingRecording({name,allowNew=true}){
 // the 12 pt system font, then Show in Finder and Close as 17 pt borderless icons, 13 pt from the ends
 // and 8 pt apart. It closes by itself after a few seconds. Buttons use target/action (never
 // Objective-C blocks).
-const BANNER={height:33,radius:16,lead:13,gap:8,icon:17,symbol:15,bottom:12,margin:16,minLabel:80,font:12,showMs:10000,
+const BANNER={height:33,radius:16,lead:13,gap:10,icon:17,symbol:15,bottom:12,margin:16,minLabel:80,font:12,showMs:10000,
+ // Width of "Show in Finder" at 12 pt medium, used when the button can't be measured.
+ reveal:86,
  // Countdown ring on the close button: an arc just outside the icon's circle, in the icon's grey, that
  // fills clockwise from 12 o'clock until the banner closes, like Sketch's.
  ring:{box:21,radius:8.2,width:1.5}};
-function bannerLayout({labelWidth,labelHeight,areaX=0,areaWidth}){
- const chrome=BANNER.lead*2+(BANNER.gap+BANNER.icon)*2,room=areaWidth-BANNER.margin*2-chrome;
+// Message, then a "Show in Finder" text button (an arrow icon alone was easy to miss), then close.
+function bannerLayout({labelWidth,labelHeight,revealWidth=BANNER.reveal,areaX=0,areaWidth}){
+ const reveal=Math.ceil(revealWidth),chrome=BANNER.lead*2+BANNER.gap+reveal+BANNER.gap+BANNER.icon,room=areaWidth-BANNER.margin*2-chrome;
  if(room<BANNER.minLabel)return null;
- const w=Math.min(Math.ceil(labelWidth),room),width=chrome+w,reveal=BANNER.lead+w+BANNER.gap,y=(BANNER.height-BANNER.icon)/2;
+ const w=Math.min(Math.ceil(labelWidth),room),width=chrome+w,revealX=BANNER.lead+w+BANNER.gap,y=(BANNER.height-BANNER.icon)/2;
  return {x:Math.round(areaX+(areaWidth-width)/2),y:BANNER.bottom,width,label:{x:BANNER.lead,y:Math.round((BANNER.height-labelHeight)/2),w,h:labelHeight},
-  reveal:{x:reveal,y},close:{x:reveal+BANNER.icon+BANNER.gap,y}};
+  reveal:{x:revealX,y,w:reveal},close:{x:revealX+reveal+BANNER.gap,y}};
 }
 // The canvas's span in the content view (Sketch centres its banners on the canvas, between the
 // sidebars). Falls back to the whole window.
@@ -713,6 +716,16 @@ function canvasArea(window){
   const rect=found.convertRect_toView(found.bounds(),content),x=Number(rect.origin.x),width=Number(rect.size.width);
   return width>0&&x>=0&&x+width<=full.width+1?{x,width}:full;
  }catch(_){return full;}
+}
+// A borderless text button in the accent colour, sized to its title.
+function textButton(title,description){
+ const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,BANNER.reveal,BANNER.icon));
+ button.setBordered(false);button.setTitle(title);
+ try{button.setFont(NSFont.systemFontOfSize_weight(BANNER.font,0.23));}catch(_){}
+ try{button.setContentTintColor(NSColor.controlAccentColor());}catch(_){}
+ button.setToolTip(description);button.setAccessibilityLabel(description);
+ let width=NaN;try{button.sizeToFit();width=Number(button.frame().size.width);}catch(_){}
+ return {button,width:width>0?width:BANNER.reveal};
 }
 function iconButton(name,description){
  const button=NSButton.alloc().initWithFrame(NSMakeRect(0,0,BANNER.icon,BANNER.icon));
@@ -743,14 +756,15 @@ function savedBanner({window,text,onReveal,showFor=BANNER.showMs}){
  const font=NSFont.systemFontOfSize(BANNER.font),label=NSTextField.labelWithString(String(text));
  label.setFont(font);label.setTextColor(NSColor.labelColor());label.setLineBreakMode(4);label.sizeToFit();
  const size=label.frame().size,area=canvasArea(window);
- const layout=bannerLayout({labelWidth:Number(size.width),labelHeight:Number(size.height),areaX:area.x,areaWidth:area.width});
+ const finder=textButton('Show in Finder','Show the video in Finder');
+ const layout=bannerLayout({labelWidth:Number(size.width),labelHeight:Number(size.height),revealWidth:finder.width,areaX:area.x,areaWidth:area.width});
  if(!layout)return null;
  const container=pillContainer({width:layout.width,height:BANNER.height,radius:BANNER.radius}),box=container.view,content=container.content;
  box.setIdentifier('timelapse-saved');box.setAutoresizingMask(1|4|32);
- const reveal=iconButton('arrow.up.right.circle','Show in Finder'),close=iconButton('xmark.circle','Close');
+ const reveal=finder.button,close=iconButton('xmark.circle','Close');
  box.setFrame(NSMakeRect(layout.x,layout.y,layout.width,BANNER.height));content.setFrame(NSMakeRect(0,0,layout.width,BANNER.height));
  label.setFrame(NSMakeRect(layout.label.x,layout.label.y,layout.label.w,layout.label.h));
- reveal.setFrame(NSMakeRect(layout.reveal.x,layout.reveal.y,BANNER.icon,BANNER.icon));close.setFrame(NSMakeRect(layout.close.x,layout.close.y,BANNER.icon,BANNER.icon));
+ reveal.setFrame(NSMakeRect(layout.reveal.x,layout.reveal.y,layout.reveal.w,BANNER.icon));close.setFrame(NSMakeRect(layout.close.x,layout.close.y,BANNER.icon,BANNER.icon));
  let ring=null;try{ring=countdownRing(showFor/1000);}catch(_){ring=null;}
  if(ring){const off=(BANNER.ring.box-BANNER.icon)/2;ring.setFrame(NSMakeRect(layout.close.x-off,layout.close.y-off,BANNER.ring.box,BANNER.ring.box));}
  for(const view of [label,reveal,ring,close])if(view)content.addSubview(view);

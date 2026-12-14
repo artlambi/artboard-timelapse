@@ -103,7 +103,7 @@ test('the light\'s 8 pt dot and its rippling halo stay inside the 36 pt circle',
 function bannerFixture(windowWidth=1200){
  const any=(overrides={})=>new Proxy(overrides,{get:(t,k)=>k in t?t[k]:k===Symbol.toPrimitive?undefined:()=>any()});
  const buttons=[],added=[],removed=[],rings=[],arcs=[],timeouts=new Map();let next=1;
- const makeButton=()=>{const b=any({setCOSJSTargetFunction:fn=>b.click=fn,setToolTip:t=>b.tip=t});buttons.push(b);return b;};
+ const makeButton=()=>{const b=any({setCOSJSTargetFunction:fn=>b.click=fn,setToolTip:t=>b.tip=t,setTitle:t=>b.title=t});buttons.push(b);return b;};
  const makeBox=()=>{const box=any({contentView:()=>any(),removeFromSuperview:()=>removed.push(box)});return box;};
  const window=any({contentView:()=>any({frame:()=>({size:{width:windowWidth,height:800}}),addSubview_positioned_relativeTo:view=>added.push(view)})});
  const module={exports:{}};
@@ -119,13 +119,14 @@ function bannerFixture(windowWidth=1200){
  });
  return {ui:module.exports,buttons,added,removed,timeouts,window,rings,arcs};
 }
-test('the saved banner lays out like Sketch\'s export banner: message, then Show in Finder, then close',()=>{
+test('the saved banner lays out like Sketch\'s export banner: message, then a Show in Finder button, then close',()=>{
  const {bannerLayout,BANNER}=bannerFixture().ui;
  assert.equal(BANNER.height,33);assert.equal(BANNER.radius,16);assert.equal(BANNER.font,12);assert.equal(BANNER.bottom,12);
- const layout=JSON.parse(JSON.stringify(bannerLayout({labelWidth:380.4,labelHeight:15,areaWidth:1200})));
- assert.equal(layout.width,13+381+8+17+8+17+13);assert.equal(layout.x,Math.round((1200-layout.width)/2));assert.equal(layout.y,BANNER.bottom);
+ const layout=JSON.parse(JSON.stringify(bannerLayout({labelWidth:380.4,labelHeight:15,revealWidth:85.2,areaWidth:1200})));
+ assert.equal(layout.width,13+381+10+86+10+17+13);assert.equal(layout.x,Math.round((1200-layout.width)/2));assert.equal(layout.y,BANNER.bottom);
  assert.deepEqual(layout.label,{x:13,y:9,w:381,h:15});
- assert.deepEqual(layout.reveal,{x:13+381+8,y:8});assert.deepEqual(layout.close,{x:13+381+8+17+8,y:8});
+ assert.deepEqual(layout.reveal,{x:13+381+10,y:8,w:86},'the button is as wide as its title');assert.deepEqual(layout.close,{x:13+381+10+86+10,y:8});
+ assert.equal(bannerLayout({labelWidth:380,labelHeight:15,areaWidth:1200}).reveal.w,BANNER.reveal,'an estimate when the button can\'t be measured');
  const canvas=bannerLayout({labelWidth:380,labelHeight:15,areaX:231,areaWidth:1426});
  assert.equal(canvas.x,Math.round(231+(1426-canvas.width)/2),'centred on the canvas, between the sidebars');
  const narrow=bannerLayout({labelWidth:900,labelHeight:15,areaWidth:500});
@@ -146,7 +147,7 @@ test('the saved banner shows the file in Finder, closes on click or after a few 
  const f=bannerFixture();let revealed=0;
  const first=f.ui.savedBanner({window:f.window,text:'Time-lapse saved',onReveal:()=>revealed++});
  assert.ok(first);assert.equal(f.added.length,1);
- const [reveal,close]=f.buttons;assert.equal(reveal.tip,'Show in Finder');assert.equal(close.tip,'Close');
+ const [reveal,close]=f.buttons;assert.equal(reveal.title,'Show in Finder','says what it does, in words');assert.equal(close.tip,'Close');
  reveal.click();assert.equal(revealed,1);assert.equal(f.removed.length,1,'Show in Finder also closes the banner');
  reveal.click();assert.equal(revealed,1,'a closed banner ignores further clicks');
  f.ui.savedBanner({window:f.window,text:'Again',onReveal(){}});

@@ -75,7 +75,7 @@ async function encode(session,{finishing=false,reviewed=false,edit:chosen}={}){
  if(!showSaved(session,text,result&&result.path))sketch.UI.message(text);
  return {...result,framesDeleted:cleared};
 }
-// The saved banner sits in the recorded document's window (or the front one); its arrow shows
+// The saved banner sits in the recorded document's window (or the front one); its Show in Finder button shows
 // the video in Finder. Falls back to Sketch's plain message when there is no window.
 function showSaved(session,text,file){
  try{
