@@ -1,4 +1,0 @@
-import {build} from 'esbuild';import fs from 'node:fs';import path from 'node:path';
-const out='probe/ChangeProbe.sketchplugin/Contents/Sketch';fs.mkdirSync(out,{recursive:true});
-fs.writeFileSync(out+'/manifest.json',JSON.stringify({name:'Time-lapse QA Probe',identifier:'com.artlambi.timelapse-qa-probe',version:'0.0.1',disableCocoaScriptPreprocessor:true,commands:[{identifier:'changes',script:'probe.js',handlers:{onDocumentChanged:'onDocumentChanged'}}]}));
-await build({entryPoints:['probe/change-entry.js'],outfile:out+'/probe.js',bundle:true,format:'iife',globalName:'Probe',platform:'neutral',mainFields:['main'],external:['sketch','sketch/*','buffer','path','timers','util','events','stream','os','process','string_decoder'],plugins:[{name:'fs',setup(b){b.onResolve({filter:/^fs$/},()=>({path:path.resolve('src/sketch-io.js')}));}}],banner:{js:"var Buffer=require('buffer').Buffer;"},footer:{js:'var onDocumentChanged=Probe.onDocumentChanged;'}});
