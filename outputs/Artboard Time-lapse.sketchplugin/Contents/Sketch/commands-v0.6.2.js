@@ -1275,11 +1275,19 @@ var TimeLapse = (() => {
       function id() {
         return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
       }
-      function persist(session, manifest) {
+      var MAC = null;
+      function setMac(tag) {
+        MAC = tag && /^[a-z0-9]{2,12}$/.test(tag) ? tag : null;
+      }
+      var OWN = /^frames-([a-z0-9]{2,12})\.json$/;
+      function ownFile(mac) {
+        return "frames-" + mac + ".json";
+      }
+      function writeAtomic(session, name, text) {
         const temporary = path.join(session.folder, "session-" + id() + ".tmp");
-        session.io.writeFileSync(temporary, JSON.stringify(manifest), "utf8");
+        session.io.writeFileSync(temporary, text, "utf8");
         try {
-          session.io.renameSync(temporary, path.join(session.folder, "session.json"));
+          session.io.renameSync(temporary, path.join(session.folder, name));
         } catch (error) {
           try {
             session.io.unlinkSync(temporary);
@@ -1287,7 +1295,46 @@ var TimeLapse = (() => {
           }
           throw error;
         }
+      }
+      var untag = ({ mac: _mac, ...frame }) => frame;
+      function persist(session, manifest) {
+        const { frames, ...shared } = manifest;
+        const common = JSON.stringify({ ...shared, frames: frames.filter((frame) => !frame.mac) });
+        if (common !== session.written) {
+          writeAtomic(session, "session.json", common);
+          session.written = common;
+        }
+        if (session.mac) {
+          const own = JSON.stringify({ version: 1, mac: session.mac, frames: frames.filter((frame) => frame.mac === session.mac).map(untag) });
+          if (own !== session.ownWritten) {
+            writeAtomic(session, ownFile(session.mac), own);
+            session.ownWritten = own;
+          }
+        }
         session.manifest = manifest;
+      }
+      function refreshFrames(session) {
+        try {
+          const fresh = loadSession(session.folder);
+          session.manifest = { ...session.manifest, frames: fresh.manifest.frames };
+        } catch (_) {
+        }
+        return session;
+      }
+      function byTime(frames) {
+        return frames.map((frame, i) => ({ frame, i })).sort((a, b) => (a.frame.capturedAt || 0) - (b.frame.capturedAt || 0) || a.i - b.i).map((x) => x.frame);
+      }
+      function nextFile(session, format) {
+        const m = session.manifest, mac = session.mac;
+        let n = (mac ? m.frames.filter((frame) => frame.mac === mac).length : m.frames.length) + 1, file;
+        do {
+          file = "frame-" + (mac ? mac + "-" : "") + String(n++).padStart(6, "0") + "." + format;
+        } while (session.io.existsSync(path.join(session.folder, file)));
+        return file;
+      }
+      function newFrame(session, file, timestamp) {
+        const m = session.manifest;
+        return { file, capturedAt: timestamp, layerId: m.layerId, ...session.mac ? { mac: session.mac } : {} };
       }
       var FORMATS = { png: "png", jpg: "jpg" };
       function frameFormat(manifest) {
@@ -1336,7 +1383,7 @@ var TimeLapse = (() => {
           folder = path.join(root, name + "-" + id());
           fs.mkdirSync(folder);
         }
-        const session = { folder, io: fs, manifest: { version: 1, documentId: target.documentId, layerId: target.layerId, name: target.name, width: target.width, height: target.height, intervalMs: 5e3, fps: 10, holdSeconds: 2, state: "paused", frames: [], createdAt: Date.now(), frameFormat: format, ...layout } };
+        const session = { folder, io: fs, mac: MAC, manifest: { version: 1, documentId: target.documentId, layerId: target.layerId, name: target.name, width: target.width, height: target.height, intervalMs: 5e3, fps: 10, holdSeconds: 2, state: "paused", frames: [], createdAt: Date.now(), frameFormat: format, ...layout } };
         persist(session, session.manifest);
         return session;
       }
@@ -1461,12 +1508,9 @@ var TimeLapse = (() => {
             }
             if (previous && samePixels(previous, current)) return { retained: false, count: m.frames.length };
           }
-          let n = m.frames.length + 1, file;
-          do {
-            file = "frame-" + String(n++).padStart(6, "0") + "." + format;
-          } while (session.io.existsSync(path.join(session.folder, file)));
+          const file = nextFile(session, format);
           frame.moveTo(path.join(session.folder, file));
-          const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+          const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat(newFrame(session, file, timestamp)) };
           persist(session, next);
           session.previous = null;
           return { retained: true, count: next.frames.length };
@@ -1486,12 +1530,9 @@ var TimeLapse = (() => {
           }
         }
         if (sameImage(session.previous, picture)) return { retained: false, count: m.frames.length };
-        let n = m.frames.length + 1, file;
-        do {
-          file = "frame-" + String(n++).padStart(6, "0") + "." + format;
-        } while (session.io.existsSync(path.join(session.folder, file)));
+        const file = nextFile(session, format);
         session.io.writeFileSync(path.join(session.folder, file), bytes, { flag: "wx" });
-        const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat({ file, capturedAt: timestamp, layerId: m.layerId }) };
+        const next = { ...m, ...openEnd(m), pixelWidth: picture.width, pixelHeight: picture.height, frames: m.frames.concat(newFrame(session, file, timestamp)) };
         persist(session, next);
         session.previous = picture;
         return { retained: true, count: next.frames.length };
@@ -1517,20 +1558,46 @@ var TimeLapse = (() => {
         persist(session, { ...session.manifest, documentId, documentKey });
       }
       function loadSession(folder) {
-        const m = JSON.parse(fs.readFileSync(path.join(folder, "session.json"), "utf8"));
+        const text = fs.readFileSync(path.join(folder, "session.json"), "utf8"), m = JSON.parse(text);
         if (m.version !== 1 || !Number.isFinite(m.width) || m.width <= 0 || !Number.isFinite(m.height) || m.height <= 0 || !Array.isArray(m.frames) || m.fps !== 10 || m.holdSeconds !== 2) throw Error("Unsupported or invalid session manifest.");
-        const seen = {};
-        const pattern = frameFormat(m) === "jpg" ? /^frame-\d{6,}\.jpg$/ : /^frame-\d{6,}\.png$/;
-        for (const frame of m.frames) {
-          if (!pattern.test(frame.file) || seen[frame.file]) throw Error("Invalid frame path in session.");
-          seen[frame.file] = true;
+        const seen = {}, ext = frameFormat(m) === "jpg" ? "jpg" : "png";
+        const shared = new RegExp("^frame-\\d{6,}\\." + ext + "$"), tagged = (mac) => new RegExp("^frame-" + mac + "-\\d{6,}\\." + ext + "$");
+        const check = (frame, pattern, strict) => {
+          if (!frame || !pattern.test(frame.file) || seen[frame.file]) {
+            if (strict) throw Error("Invalid frame path in session.");
+            return false;
+          }
           const file = path.join(folder, frame.file);
-          if (!fs.existsSync(file)) throw Error("Missing frame: " + frame.file);
+          if (!fs.existsSync(file)) {
+            if (strict) throw Error("Missing frame: " + frame.file);
+            return false;
+          }
           if (fs.lstatSync(file).isSymbolicLink()) throw Error("Invalid frame path: symbolic link.");
+          seen[frame.file] = true;
+          return true;
+        };
+        for (const frame of m.frames) check(frame, shared, true);
+        let frames = m.frames.slice(), ownWritten;
+        for (const name of fs.readdirSync(folder).map(String).filter((name2) => OWN.test(name2)).sort()) {
+          const mac = name.match(OWN)[1], mine = mac === MAC;
+          let list;
+          try {
+            const raw = fs.readFileSync(path.join(folder, name), "utf8");
+            list = JSON.parse(raw);
+            if (mine) ownWritten = raw;
+          } catch (error) {
+            if (mine) throw error;
+            continue;
+          }
+          if (!list || list.version !== 1 || list.mac !== mac || !Array.isArray(list.frames)) {
+            if (mine) throw Error("Invalid frame list: " + name);
+            continue;
+          }
+          for (const frame of list.frames) if (check(frame, tagged(mac), mine)) frames.push({ ...frame, mac });
         }
-        return { folder, manifest: m, io: fs };
+        return { folder, manifest: { ...m, frames: byTime(frames) }, io: fs, mac: MAC, written: text, ownWritten };
       }
-      module.exports = { movePlan, trashTarget, saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
+      module.exports = { refreshFrames, setMac, ownFile, movePlan, trashTarget, saveEdit, createSession, appendFrame, imageSize, loadSession, setSessionState, retargetSession, bindDocument, pngInfo, jpegInfo, frameFormat, recordingFolder, uniquePath, safeName, id };
     }
   });
 
@@ -4466,7 +4533,24 @@ var TimeLapse = (() => {
         const parent = (f) => String(f).split("/").filter(Boolean).slice(-2, -1)[0] || "";
         return folders.map((f) => folders.filter((g) => base(g) === base(f)).length > 1 ? base(f) + " \u2014 " + parent(f) : base(f));
       }
-      module.exports = { rootOf, driveOf, whereLabel, documentFolder, suggestion, menuFolders, rememberRecent, folderTitles, RECENT_MAX };
+      function cloudLocation(real) {
+        const m = String(real || "").match(/^.*?\/Library\/(Mobile Documents|CloudStorage\/([^/]+))\/(.+)$/);
+        if (!m) return null;
+        if (m[1] === "Mobile Documents") return { drive: "iCloud", path: m[3] };
+        return { drive: m[2].split("-")[0], path: m[3] };
+      }
+      function cloudCandidates(location, home, list) {
+        if (!location || !location.drive || !location.path || String(location.path).split("/").includes("..")) return [];
+        if (location.drive === "iCloud") return [home + "/Library/Mobile Documents/" + location.path];
+        const storage = home + "/Library/CloudStorage";
+        let names = [];
+        try {
+          names = list(storage).map(String);
+        } catch (_) {
+        }
+        return names.filter((name) => name === location.drive || name.startsWith(location.drive + "-")).sort().map((name) => storage + "/" + name + "/" + location.path);
+      }
+      module.exports = { cloudLocation, cloudCandidates, rootOf, driveOf, whereLabel, documentFolder, suggestion, menuFolders, rememberRecent, folderTitles, RECENT_MAX };
     }
   });
 
@@ -4481,7 +4565,7 @@ var TimeLapse = (() => {
       var { spawn } = require_child_process();
       var { selectedTarget, artboardChoices, touchedArtboard } = require_target();
       var { findEditedTarget, hasArtworkChange, onlyTouches } = require_follow();
-      var { movePlan, saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder, trashTarget } = require_session();
+      var { refreshFrames, setMac, ownFile, movePlan, saveEdit, createSession, loadSession, setSessionState, bindDocument, id, frameFormat, recordingFolder, trashTarget } = require_session();
       var path = __require("path");
       var { stamp, recordingTitle } = require_naming();
       var { tidyLegacyNames } = require_tidy();
@@ -4496,6 +4580,15 @@ var TimeLapse = (() => {
       var terminal = ["stopped", "error", "suspended"];
       var CHANGED = "lastArtworkChangeV2";
       var IDLE_MS = 1e3;
+      function macTag() {
+        let tag = settings.settingForKey("macTag");
+        if (!/^[a-z0-9]{4}$/.test(String(tag || ""))) {
+          tag = Math.random().toString(36).slice(2, 6).padEnd(4, "0");
+          settings.setSettingForKey("macTag", tag);
+        }
+        return String(tag);
+      }
+      setMac(macTag());
       function report(error) {
         sketch.UI.alert("Artboard Time-lapse", String(error.message || error));
       }
@@ -4648,6 +4741,10 @@ var TimeLapse = (() => {
             return false;
           }
           fs.unlinkSync(path.join(session.folder, "session.json"));
+          for (const name of fs.readdirSync(session.folder).map(String)) if (/^frames-[a-z0-9]+\.json$/.test(name)) try {
+            fs.unlinkSync(path.join(session.folder, name));
+          } catch (_) {
+          }
           try {
             fs.rmdirSync(session.folder);
           } catch (_) {
@@ -4779,9 +4876,46 @@ var TimeLapse = (() => {
         }
         session.folder = plan.frames;
         moveFolder(settings, old, plan.frames);
+        rememberLocation(doc, plan.frames);
         if (settings.settingForKey("lastSession") === old) settings.setSettingForKey("lastSession", plan.frames);
         settings.setSettingForKey(RECENT, destination.rememberRecent(recentFolders(), picked));
         sketch.UI.message("Recording moved to \u201C" + path.basename(picked) + "\u201D.", doc);
+        return true;
+      }
+      var LOCATION = "recordingLocation";
+      function rememberLocation(doc, folder) {
+        const location = destination.cloudLocation(realFolder(folder)), saved = settings.documentSettingForKey(doc, LOCATION);
+        const value = location ? { ...location, key: documentKey(doc) } : null;
+        if (JSON.stringify(saved || null) !== JSON.stringify(value)) settings.setDocumentSettingForKey(doc, LOCATION, value);
+      }
+      function homeFolder() {
+        try {
+          return String(NSHomeDirectory());
+        } catch (_) {
+          return __require("os").homedir();
+        }
+      }
+      function adoptShared(doc) {
+        const record = recordFor(doc);
+        if (record && (record.folder || record.dismissed)) return false;
+        const location = settings.documentSettingForKey(doc, LOCATION);
+        if (!location || !location.path || location.key && location.key !== documentKey(doc)) return false;
+        const candidates = destination.cloudCandidates(location, homeFolder(), (folder) => fs.readdirSync(folder));
+        const found = candidates.find((folder) => fs.existsSync(path.join(folder, "session.json")));
+        let manifest = null;
+        if (found) {
+          try {
+            manifest = JSON.parse(fs.readFileSync(path.join(found, "session.json"), "utf8"));
+          } catch (_) {
+            manifest = null;
+          }
+        }
+        if (manifest && (manifest.documentKey === documentKey(doc) || manifest.documentId === doc.id)) {
+          rememberSession(settings, { folder: found, manifest }, doc.path, fileBorn(doc.path));
+          return true;
+        }
+        const expected = candidates[0] || "/" + location.drive + "/" + location.path;
+        rememberSession(settings, { folder: expected, manifest: { documentKey: documentKey(doc), documentId: doc.id } }, doc.path, fileBorn(doc.path));
         return true;
       }
       function validateSavedTarget(doc, session) {
@@ -4817,6 +4951,7 @@ var TimeLapse = (() => {
           token = claimed;
           bindDocument(session, doc.id, ensureDocumentKey(doc, session.manifest.documentKey));
           rememberSession(settings, session, doc.path, fileBorn(doc.path));
+          rememberLocation(doc, session.folder);
           settings.setSettingForKey("lastSession", session.folder);
           settings.setSessionVariable(seenKey(doc), true);
           const lastChangeAt = () => {
@@ -4903,6 +5038,7 @@ var TimeLapse = (() => {
                   reviewed = true;
                   if (adapter.documentIsOpen(doc.id)) await recorder.capture();
                   if (terminal.includes(recorder.status().state)) break;
+                  refreshFrames(session);
                   let edit;
                   try {
                     edit = review(session, { always: true });
@@ -5120,6 +5256,7 @@ var TimeLapse = (() => {
           const doc = sketch.getSelectedDocument();
           if (!doc) throw Error("Open a document first.");
           if (recordingIn(doc)) throw Error(ALREADY);
+          adoptShared(doc);
           if (recoverMoved(doc, null)) return;
           const session = savedFor(doc);
           if (session && !session.manifest.finishedAt && session.manifest.state !== "stopped") {
@@ -5144,6 +5281,7 @@ var TimeLapse = (() => {
       }
       function considerDocument(doc, event, target) {
         if (!doc || recordingIn(doc) || settings.sessionVariable(seenKey(doc))) return;
+        adoptShared(doc);
         const record = recordFor(doc);
         let session = null;
         try {

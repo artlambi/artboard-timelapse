@@ -44,3 +44,16 @@ test('recent folders keep the latest pick first, without repeats, up to five',()
 test('menu titles add the parent folder when two folders share a name',()=>{
  assert.deepEqual(d.folderTitles(['/Mesh/Telegram/Recordings','/Other/Recordings','/Pictures/Screenshots']),['Recordings — Telegram','Recordings — Other','Screenshots']);
 });
+test('a synced folder’s place is the same on every Mac: the drive and the path inside it',()=>{
+ assert.deepEqual(d.cloudLocation('/Users/a/Library/CloudStorage/GoogleDrive-a@b.com/Shared drives/Mesh/Telegram/Rec/Frames'),{drive:'GoogleDrive',path:'Shared drives/Mesh/Telegram/Rec/Frames'});
+ assert.deepEqual(d.cloudLocation('/Users/a/Library/Mobile Documents/com~apple~CloudDocs/Work/Frames'),{drive:'iCloud',path:'com~apple~CloudDocs/Work/Frames'});
+ assert.deepEqual(d.cloudLocation('/Users/a/Library/CloudStorage/Dropbox-Personal/Work/Frames'),{drive:'Dropbox',path:'Work/Frames'});
+ assert.equal(d.cloudLocation('/Users/a/Pictures/Screenshots/Rec/Frames'),null);
+});
+test('on another Mac, the same place is looked for in each drive of that kind',()=>{
+ const list=()=>['GoogleDrive-a@b.com','GoogleDrive-c@d.com','Dropbox','OneDrive-Work'];
+ assert.deepEqual(d.cloudCandidates({drive:'GoogleDrive',path:'Shared drives/Mesh/F'},'/Users/z',list),['/Users/z/Library/CloudStorage/GoogleDrive-a@b.com/Shared drives/Mesh/F','/Users/z/Library/CloudStorage/GoogleDrive-c@d.com/Shared drives/Mesh/F']);
+ assert.deepEqual(d.cloudCandidates({drive:'iCloud',path:'com~apple~CloudDocs/W'},'/Users/z',list),['/Users/z/Library/Mobile Documents/com~apple~CloudDocs/W']);
+ assert.deepEqual(d.cloudCandidates({drive:'GoogleDrive',path:'../../etc'},'/Users/z',list),[],'never outside the drive');
+ assert.deepEqual(d.cloudCandidates({drive:'Box',path:'x'},'/Users/z',()=>{throw Error('no CloudStorage');}),[]);
+});
