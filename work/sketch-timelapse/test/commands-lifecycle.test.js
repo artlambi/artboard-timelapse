@@ -128,7 +128,7 @@ test('Start with nothing selected asks which artboard to record instead of refus
  assert.deepEqual(Array.from(f.prompts[0].options.possibleValues),['Footer  ·  3×3','Header  ·  3×3']);
  assert.deepEqual(f.alerts,[],'cancelling the picker is silent');assert.equal(f.latest,undefined);
  f.picker.answer=options=>options.possibleValues[1];f.picker.folder=root(t);
- f.commands.start();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.start();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(f.alerts,[]);
  const [recording]=fs.readdirSync(f.picker.folder);
  assert.match(recording,/^design — Header — \d{1,2} [A-Z][a-z]{2} \d{4} \d{2}\.\d{2}$/);
@@ -137,12 +137,14 @@ test('Start with nothing selected asks which artboard to record instead of refus
  assert.equal(f.values.captureRoot,f.picker.folder);
  f.close();await f.tick();
 });
-test('later recordings go straight into the remembered folder without asking',async t=>{
+test('New Recording suggests the remembered folder in the Record prompt, without a folder picker',async t=>{
  const f=fixture(t),page={id:'p',type:'Page',name:'Page 1'};
  page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
  Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
  f.values.captureRoot=root(t);
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();
+ const offer=f.offers.at(-1);assert.equal(offer.manual,true);assert.equal(offer.destination.folders[0],f.values.captureRoot,'the remembered folder is suggested');
+ offer.onAccept(false,offer.destination.folders[0]);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.panels(),0);assert.deepEqual(f.alerts,[]);assert.equal(f.latest.state,'recording');
  assert.equal(path.basename(f.latest.folder),'Frames');
  assert.equal(path.dirname(path.dirname(f.latest.folder)),f.values.captureRoot);
@@ -154,7 +156,7 @@ test('a missing remembered folder asks again, and Lossless keeps PNG frames',asy
  page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
  Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
  f.values.captureRoot='/nowhere/time-lapses';f.values.losslessFrames=true;f.picker.folder=root(t);
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.panels(),1);assert.equal(f.values.captureRoot,f.picker.folder);
  assert.equal(loadSession(f.latest.folder).manifest.frameFormat,'png');
  f.close();await f.tick();
@@ -164,7 +166,7 @@ test('Finish with Delete frames on keeps only the video and the document is not 
  page.layers=[{id:'frame',name:'Header',isFrame:true,parent:page,frame:{width:3,height:3}}];
  Object.assign(f.doc,{pages:[page],selectedPage:page,selectedLayers:{layers:[]}});
  f.values.captureRoot=root(t);f.values.deleteFrames=true;
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  const frames=f.latest.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.exports.length,1);assert.equal(fs.existsSync(frames),false);assert.equal(fs.existsSync(path.dirname(frames)),true);
  assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].finished,true);
@@ -199,7 +201,7 @@ test('choosing Record automatically in Settings without a folder asks for one ri
 });
 test('Export Time-lapse Video never deletes frames, even with Delete frames on',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  const frames=f.latest.folder;f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(fs.existsSync(path.join(frames,'session.json')),true);
  f.values.deleteFrames=true;f.commands.exportFolder(frames);await new Promise(resolve=>setImmediate(resolve));
@@ -208,7 +210,7 @@ test('Export Time-lapse Video never deletes frames, even with Delete frames on',
 });
 test('if a frame cannot be removed, session.json is kept and lists the frames that are left',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);f.values.deleteFrames=true;
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  const frames=f.latest.folder,stuck=path.join(frames,'frame-000001.jpg');
  fs.rmSync(stuck);fs.mkdirSync(stuck);fs.writeFileSync(path.join(stuck,'keep'),'x');
  f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
@@ -266,7 +268,7 @@ test('Finish shows the saved banner in the document window, and its arrow select
 
 test('a moved recording is named by its recording folder, and choosing that folder (not Frames) relinks it',async t=>{
  const f=fixture(t);oneArtboard(f);f.values.captureRoot=root(t);
- f.commands.startNew();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();f.offers.at(-1).onAccept(false,null);await new Promise(resolve=>setImmediate(resolve));
  const recording=path.dirname(f.latest.folder);f.close();await f.tick();
  const moved=path.join(root(t),path.basename(recording));fs.renameSync(recording,moved);f.reopen();
  f.ui.missing='find';f.picker.folder=moved;f.commands.start();await new Promise(resolve=>setImmediate(resolve));
@@ -475,4 +477,31 @@ test('after Trash Recording, Finish doesn\'t reach for the trashed folder',async
 test('a cancelled Trash doesn\'t swallow a Stop queued behind it',async t=>{
  const f=fixture(t);await f.start();f.ui.trash=false;f.indicators[0].onTrash();f.indicators[0].onFinish();f.ui.review=null;await f.tick();
  assert.equal((f.ui.reviews||[]).length,1);
+});
+
+test('a folder picked in the Record prompt is used, joins the recent folders, and leaves the default alone',async t=>{
+ const f=fixture(t);oneArtboard(f);const fallback=root(t),project=root(t);f.values.captureRoot=fallback;
+ f.commands.startNew();f.offers.at(-1).onAccept(false,project);await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(f.alerts,[]);assert.equal(path.dirname(path.dirname(f.latest.folder)),project,'saved in the picked folder');
+ assert.equal(f.values.captureRoot,fallback,'the default in Settings is unchanged');assert.deepEqual(f.values.recentFolders,[project]);
+ f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ f.commands.startNew();const offer=f.offers.at(-1);
+ assert.deepEqual(offer.destination.folders,[project,fallback],'next time this document suggests where its last recording went');
+});
+test('Automatic mode starts in the folder this document recorded into last, without a prompt',async t=>{
+ const f=fixture(t);oneArtboard(f);const project=root(t);
+ f.commands.startNew();f.offers.at(-1).onAccept(false,project);await new Promise(resolve=>setImmediate(resolve));
+ f.commands.finish();await f.tick();await new Promise(resolve=>setImmediate(resolve));
+ const before=f.offers.length;f.values.recordingMode='auto';f.values[Object.keys(f.values).find(k=>k.startsWith('entrySeen:'))]=null;
+ f.commands.considerDocument(f.doc,'edit',{...f.session.manifest,documentId:f.doc.id});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.offers.length,before,'no prompt');assert.equal(f.latest.state,'recording');
+ assert.equal(path.dirname(path.dirname(f.latest.folder)),project);
+});
+test('Record with “Always” ticked and no folder chosen yet asks for a folder, and turns on Automatic mode',async t=>{
+ const f=fixture(t);oneArtboard(f);
+ f.commands.considerDocument(f.doc,'edit',{...target,layerId:'frame'});
+ assert.deepEqual(f.offers[0].destination.folders,[],'nothing to suggest yet');
+ f.picker.folder=root(t);f.offers[0].onAccept(true,null);await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.panels(),1);assert.equal(f.latest.state,'recording');assert.equal(f.values.recordingMode,'auto');
+ f.close();await f.tick();
 });

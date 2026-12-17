@@ -3,7 +3,9 @@ const asyncAPI=require('sketch/async'),timers=require('timers');
 // the question, the document's name, an "always" switch-style checkbox, and
 // Not now / Record (Esc and Return once clicked into). It doesn't block editing: it hides while its document isn't in
 // front and closes on its own once the document is recording or gone.
-const OFFER={width:340,margin:20,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10};
+const OFFER={width:360,margin:20,titleGap:4,checkGap:14,buttonGap:20,button:{w:96,h:28},between:10,
+ // The "Save in" row: a label, the folder menu, and below it where the folder lives.
+ save:{gap:14,label:62,popup:22,caption:14,captionGap:3}};
 function offerText({resume,name}){
  const title=resume?'Continue this recording?':'Record this exploration?';
  const quoted='“'+String(name||'This document')+'”';
@@ -16,7 +18,46 @@ function centreOver(frame,size,screen){
  const n=v=>Number(v);
  return {x:Math.round(n(box.origin.x)+(n(box.size.width)-n(size.width))/2),y:Math.round(n(box.origin.y)+(n(box.size.height)-n(size.height))/2)};
 }
-function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDismiss}){
+// The Save in row. A folder menu (suggested folder, recent ones, the default, then Choose…) with
+// where the chosen folder lives underneath, or for a recording being continued, a line of text.
+function saveIn({destination,savedIn,top,x,w,y}){
+ const S=OFFER.save,views=[];
+ const label=NSTextField.labelWithString(destination?'Save in':'Saved in');label.setFont(NSFont.systemFontOfSize(12));label.setTextColor(NSColor.secondaryLabelColor());
+ label.setFrame(NSMakeRect(x,y(top+3,16),S.label,16));views.push(label);
+ const caption=NSTextField.labelWithString('');caption.setFont(NSFont.systemFontOfSize(11));caption.setTextColor(NSColor.tertiaryLabelColor());caption.setLineBreakMode(4);
+ caption.setFrame(NSMakeRect(x+S.label,y(top+S.popup+S.captionGap,S.caption),w-S.label,S.caption));views.push(caption);
+ if(!destination){
+  const value=NSTextField.labelWithString(String(savedIn.title||''));value.setFont(NSFont.systemFontOfSize(12));value.setLineBreakMode(5);
+  value.setFrame(NSMakeRect(x+S.label,y(top+3,16),w-S.label,16));value.setToolTip(String(savedIn.path||''));views.push(value);
+  caption.setStringValue(String(savedIn.where||''));
+  return {views,folder:()=>null};
+ }
+ const folders=destination.folders.slice();let selected=0;
+ const popup=NSPopUpButton.alloc().initWithFrame_pullsDown(NSMakeRect(x+S.label-3,y(top,S.popup),w-S.label+6,S.popup),false);
+ try{popup.setControlSize(1);popup.setFont(NSFont.systemFontOfSize(12));}catch(_){}
+ const icon=folder=>{try{const image=NSWorkspace.sharedWorkspace().iconForFile(folder);image.setSize(NSMakeSize(16,16));return image;}catch(_){return null;}};
+ function rebuild(){
+  popup.removeAllItems();
+  const titles=destination.titles(folders);
+  folders.forEach((folder,i)=>{popup.addItemWithTitle(String(titles[i]));const item=popup.lastItem();item.setToolTip(String(folder));const image=icon(folder);if(image)item.setImage(image);});
+  if(folders.length)popup.menu().addItem(NSMenuItem.separatorItem());
+  popup.addItemWithTitle('Choose…');
+  popup.selectItemAtIndex(selected);caption.setStringValue(folders[selected]?String(destination.where(folders[selected])):'');
+ }
+ popup.setCOSJSTargetFunction(()=>{
+  const index=Number(popup.indexOfSelectedItem());
+  if(index>=0&&index<folders.length){selected=index;rebuild();return;}
+  const picked=destination.choose();
+  if(picked){const at=folders.indexOf(picked);if(at>=0)folders.splice(at,1);folders.unshift(picked);selected=0;}
+  rebuild();
+ });
+ rebuild();views.push(popup);
+ return {views,folder:()=>folders[selected]||null};
+}
+// `destination` (new recordings): {folders, titles, where(folder), choose()} for the Save in menu.
+// `savedIn` (continuing): {title, where} shown as a line of text. `manual`: started from the menu, so
+// there is no "always" checkbox.
+function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDismiss,destination=null,savedIn=null,manual=false}){
  const O=OFFER,W=O.width,M=O.margin,text=offerText({resume,name}),textX=M,textW=W-M*2;
  const fiber=asyncAPI.createFiber();let closed=false,timer,shown=false;
  const field=(value,{size=13,weight=0,secondary=false,wrap=false}={})=>{
@@ -28,10 +69,13 @@ function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDis
  };
  const title=field(text.title,{size:15,weight:0.4}),body=field(text.body,{size:12,secondary:true,wrap:true});
  let bodyH=32;try{bodyH=Math.min(48,Math.ceil(Number(body.fittingSize().height))||32);}catch(_){}
- const always=NSButton.alloc().initWithFrame(NSMakeRect(0,0,textW,18));always.setButtonType(3);always.setTitle(text.always);
- try{always.setControlSize(1);always.setFont(NSFont.systemFontOfSize(11));}catch(_){}
+ // A prompt opened from the menu (Start or New Recording) has no "always" checkbox.
+ const always=manual?null:NSButton.alloc().initWithFrame(NSMakeRect(0,0,textW,18));
+ if(always){always.setButtonType(3);always.setTitle(text.always);try{always.setControlSize(1);always.setFont(NSFont.systemFontOfSize(11));}catch(_){}}
+ const S=O.save,saveRow=destination||savedIn?S.popup+S.captionGap+S.caption:0,checkRow=manual?0:18;
  // Laid out top-down; y() turns a distance from the top into AppKit's bottom-up coordinates.
- const titleTop=M+2,bodyTop=titleTop+20+O.titleGap,checkTop=bodyTop+bodyH+O.checkGap,buttonTop=checkTop+18+O.buttonGap;
+ const titleTop=M+2,bodyTop=titleTop+20+O.titleGap,saveTop=bodyTop+bodyH+S.gap;
+ const checkTop=saveRow?saveTop+saveRow+O.checkGap:bodyTop+bodyH+O.checkGap,buttonTop=checkTop+checkRow+(checkRow?O.buttonGap:O.buttonGap-O.checkGap);
  const H=buttonTop+O.button.h+M,y=(t,h)=>H-t-h;
  const window=NSPanel.alloc().initWithContentRect_styleMask_backing_defer(NSMakeRect(0,0,W,H),1|128|(1<<15),2,false);
  window.setTitle('Artboard Time-lapse');window.setFloatingPanel(true);window.setHidesOnDeactivate(true);window.setReleasedWhenClosed(false);
@@ -40,13 +84,15 @@ function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDis
  const content=window.contentView();
  title.setFrame(NSMakeRect(textX,y(titleTop,20),textW,20));title.setLineBreakMode(4);content.addSubview(title);
  body.setFrame(NSMakeRect(textX,y(bodyTop,bodyH),textW,bodyH));content.addSubview(body);
- always.setFrame(NSMakeRect(textX,y(checkTop,18),textW,18));content.addSubview(always);
+ if(always){always.setFrame(NSMakeRect(textX,y(checkTop,18),textW,18));content.addSubview(always);}
+ const save=saveRow?saveIn({destination,savedIn,top:saveTop,x:textX,w:textW,y}):null;
+ if(save)for(const view of save.views)content.addSubview(view);
  const bw=O.button.w,bh=O.button.h,by=y(buttonTop,bh);
  const make=(label,x,key,callback)=>{const b=NSButton.alloc().initWithFrame(NSMakeRect(x,by,bw,bh));b.setTitle(label);b.setBezelStyle(1);b.setKeyEquivalent(key);b.setCOSJSTargetFunction(callback);content.addSubview(b);return b;};
  function close(){if(closed)return;closed=true;if(timer!==undefined)timers.clearInterval(timer);window.orderOut(null);window.close();fiber.cleanup();}
  fiber.onCleanup(()=>{if(timer!==undefined)timers.clearInterval(timer);if(!closed){closed=true;window.orderOut(null);window.close();}});
  make('Not now',W-M-bw*2-O.between,'\u001b',()=>{close();onDismiss();});
- make(text.accept,W-M-bw,'\r',()=>{const automatic=Number(always.state())===1;close();if(isAvailable())onAccept(automatic);});
+ make(text.accept,W-M-bw,'\r',()=>{const automatic=!!always&&Number(always.state())===1,folder=save?save.folder():null;close();if(isAvailable())onAccept(automatic,folder);});
  // Centred over the document each time it (re)appears; between appearances it stays where the
  // person dragged it.
  function place(){
@@ -63,7 +109,7 @@ function offer({resume=false,name,getWindow,isAvailable,isVisible,onAccept,onDis
  show();return {close};
 }
 // Settings: a small window laid out like macOS System Settings. Grouped rounded sections (Recording,
-// Save recordings to, Frames), labels on the left and controls on the right, switches for the frame
+// Default folder, Frames), labels on the left and controls on the right, switches for the frame
 // options, and Cancel / Save at the bottom right (Esc and Return).
 const MODES=[['ask','Ask before recording'],['auto','Record automatically'],['manual','Only when I start it']];
 const MODE_NOTES={
@@ -83,7 +129,7 @@ function folderParts(folder,home){
 function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,chooseFolder,showFolder}){
  const S=SETTINGS,W=S.width,M=S.margin,boxW=W-M*2;
  // Laid out top-down; y() turns a distance from the top into AppKit's bottom-up coordinates.
- const sections=[{title:'Recording',rows:[S.row],note:true},{title:'Save recordings to',rows:[S.tallRow]},{title:'Frames',rows:[S.tallRow,S.tallRow]}];
+ const sections=[{title:'Recording',rows:[S.row],note:true},{title:'Default folder',rows:[S.tallRow]},{title:'Frames',rows:[S.tallRow,S.tallRow]}];
  let top=M;const placed=sections.map(section=>{
   const header=top;top+=S.header+S.headerGap;const box=top;const h=section.rows.reduce((a,b)=>a+b,0);top+=h;
   let note=null;if(section.note){note=top+6;top+=6+28;}
@@ -123,7 +169,7 @@ function buildSettings({mode='ask',root=null,deleteFrames=false,lossless=false,c
  const note=label('',M+2,placed[0].note,boxW-4,30,{size:11,secondary:true,wrap:true});view.addSubview(note);
  const describe=()=>note.setStringValue(MODE_NOTES[MODES[Number(popup.indexOfSelectedItem())][0]]);describe();
  popup.setCOSJSTargetFunction(describe);
- // Save recordings to: the folder's icon, name and location, with Show in Finder and Change….
+ // Default folder: the folder's icon, name and location, with Show in Finder and Change….
  const save=group(placed[1]),r1=save.rows[0];let folder=root;
  const icon=NSImageView.alloc().initWithFrame(NSMakeRect(0,0,32,32));save.put(r1,icon,S.inset-2,Math.round((S.tallRow-32)/2),32,32);
  const change=NSButton.alloc().initWithFrame(NSMakeRect(0,0,10,10));change.setTitle('Change…');change.setBezelStyle(1);change.sizeToFit();
