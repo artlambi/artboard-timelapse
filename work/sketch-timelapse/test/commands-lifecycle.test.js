@@ -20,13 +20,13 @@ function fixture(t){
   'timers':{setInterval:fn=>(interval=fn,intervals.push(fn),intervals.length),clearInterval:n=>{intervals[n-1]=null;}},
   './sketch-adapter':{resolveTarget:documentId=>open&&documentId===doc.id?target:(others.find(o=>o.id===documentId)||{}).target||null,
    capture(_target,format,folder,expected){(ui.captures=ui.captures||[]).push({folder,expected});assert.ok(open,'must not capture after document closure');captures++;return format==='jpg'?jpeg(ui.vary?captures:0):png(ui.vary?[captures%256,0,0,255]:undefined);},
-   freeSpace:()=>5e9,trashFolder(folder){if(ui.trashError)throw ui.trashError;ui.trashed=folder;},documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
+   freeSpace:()=>5e9,moveFolder(from,to){if(ui.moveError)throw ui.moveError;fs.renameSync(from,to);},trashFolder(folder){if(ui.trashError)throw ui.trashError;ui.trashed=folder;},documentIsOpen:documentId=>open&&documentId===doc.id||others.some(o=>o.id===documentId)},
   './native-ui':{reviewWindow:options=>(ui.reviews=(ui.reviews||[]).concat(options),ui.review===undefined?{from:null,to:null,leftOut:[]}:typeof ui.review==='function'?ui.review(options):ui.review),activityMonitor:()=>({sample(){},idleFor:()=>true}),recordingIndicator:options=>(indicators.push(options),{update(){},close(){}}),confirmFinish:options=>(ui.confirmed=(ui.confirmed||[]).concat(options),ui.confirm!==false),confirmTrash:options=>(ui.trashAsked=options,ui.trash!==false),offer:options=>(offers.push(options),{close(){}}),settingsWindow:()=>ui.settings,missingRecording:options=>(ui.asked=options,ui.missing),savedBanner:options=>(ui.banners=(ui.banners||[]).concat(options),{close(){}})},
   './video':{exportVideo:async(session,options)=>{ui.videoOptions=options;if(ui.exportError)throw ui.exportError;exports.push(loadSession(session.folder).manifest);return {path:'/video.mp4'};}}};
  const filename=path.resolve(__dirname,'../src/commands.js'),requireSource=createRequire(filename),module={exports:{}};
  const context={module,exports:module.exports,require:id=>Object.hasOwn(mocks,id)?mocks[id]:requireSource(id),console,
   NSWorkspace:{sharedWorkspace:()=>({activateFileViewerSelectingURLs:urls=>ui.revealed=urls[0]})},NSURL:{fileURLWithPath:x=>x},
-  NSOpenPanel:{openPanel:()=>({setMessage(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
+  NSOpenPanel:{openPanel:()=>({setMessage(){},setPrompt(){},setCanChooseDirectories(){},setCanChooseFiles(){},setAllowsMultipleSelection(){},setCanCreateDirectories(){},
    runModal:()=>(panels++,picker.folder?1:0),URL:()=>({path:()=>picker.folder})})}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
  const commands=module.exports,session=createSession(root(t),target);
@@ -503,5 +503,44 @@ test('Record with “Always” ticked and no folder chosen yet asks for a folder
  assert.deepEqual(f.offers[0].destination.folders,[],'nothing to suggest yet');
  f.picker.folder=root(t);f.offers[0].onAccept(true,null);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.panels(),1);assert.equal(f.latest.state,'recording');assert.equal(f.values.recordingMode,'auto');
+ f.close();await f.tick();
+});
+
+// Starts a recording in its own root and returns it with that root.
+async function recordingIn(t){
+ const f=fixture(t);oneArtboard(f);const home=root(t);
+ f.commands.startNew();f.offers.at(-1).onAccept(false,home);await new Promise(resolve=>setImmediate(resolve));
+ return {f,home,recording:path.dirname(f.latest.folder)};
+}
+const moveTo=async(f,folder)=>{f.picker.folder=folder;f.indicators.at(-1).onMove();await f.tick();};
+test('Move Recording moves the recording folder, and recording carries on in the new place',async t=>{
+ const {f,recording}=await recordingIn(t);const project=root(t);
+ fs.writeFileSync(path.join(recording,'Header.mp4'),'video');
+ await moveTo(f,project);
+ const moved=path.join(project,path.basename(recording));
+ assert.deepEqual(f.alerts,[]);assert.equal(fs.existsSync(recording),false);
+ assert.equal(fs.existsSync(path.join(moved,'Header.mp4')),true,'videos go with it');
+ assert.equal(f.latest.folder,path.join(moved,'Frames'));
+ assert.equal(f.values.documentRecordingsV1['path:/design.sketch'].folder,path.join(moved,'Frames'),'reopening the document finds it there');
+ assert.equal(f.values.recentFolders[0],project);
+ const before=loadSession(path.join(moved,'Frames')).manifest.frames.length;
+ f.ui.vary=true;f.values.lastArtworkChangeV2={[f.doc.id]:Date.now()};
+ for(let i=0;i<40&&loadSession(path.join(moved,'Frames')).manifest.frames.length===before;i++){await new Promise(r=>setTimeout(r,150));await f.tick();}
+ assert.ok(loadSession(path.join(moved,'Frames')).manifest.frames.length>before,'new snapshots land in the moved folder');
+ f.close();await f.tick();
+});
+test('Move Recording into the folder it is already in, into itself, or cancelled, changes nothing',async t=>{
+ const {f,home,recording}=await recordingIn(t);const frames=f.latest.folder;
+ await moveTo(f,null);assert.equal(f.latest.folder,frames);
+ await moveTo(f,home);assert.equal(f.latest.folder,frames);assert.deepEqual(f.alerts,[]);
+ await moveTo(f,path.join(recording,'Frames'));assert.match(f.alerts[0],/outside the recording/);
+ assert.equal(f.latest.folder,frames);assert.equal(fs.existsSync(frames),true);
+ f.close();await f.tick();
+});
+test('a failed move leaves the recording where it was, still recording',async t=>{
+ const {f}=await recordingIn(t);const frames=f.latest.folder;
+ f.ui.moveError=Error('The disk is full.');await moveTo(f,root(t));
+ assert.match(f.alerts[0],/couldn’t be moved: The disk is full\. It’s still at/);
+ assert.equal(f.latest.folder,frames);assert.equal(f.latest.state,'recording');
  f.close();await f.tick();
 });

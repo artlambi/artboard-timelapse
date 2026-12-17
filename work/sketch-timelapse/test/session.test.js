@@ -152,3 +152,19 @@ test('Trash Recording takes the whole recording folder only when it holds just t
  // Recordings from before 0.5.0 keep session.json in the recording folder itself.
  assert.equal(trashTarget(at('/r/old','legacy'),['x']),'/r/old');
 });
+
+test('Move Recording takes the whole recording folder, or only Frames when that folder holds other files',t=>{
+ const {movePlan,createSession}=require('../src/session');
+ const os=require('node:os'),base=fs.mkdtempSync(path.join(os.tmpdir(),'move-')),dest=fs.mkdtempSync(path.join(os.tmpdir(),'dest-'));
+ t.after(()=>{fs.rmSync(base,{recursive:true,force:true});fs.rmSync(dest,{recursive:true,force:true});});
+ const session=createSession(base,{documentId:'d',layerId:'l',name:'Header',width:3,height:3},{title:'Logo',stamp:'1 Dec'});
+ const recording=path.dirname(session.folder),name=path.basename(recording);
+ assert.deepEqual(movePlan(session,['Frames','Logo.mp4','.DS_Store'],dest),{from:recording,container:null,to:path.join(dest,name),frames:path.join(dest,name,'Frames')});
+ fs.mkdirSync(path.join(dest,name));
+ assert.equal(movePlan(session,['Frames'],dest).to,path.join(dest,name+' 2'),'never over another folder');
+ assert.deepEqual(movePlan(session,['Frames','notes.txt'],dest),{from:session.folder,container:path.join(dest,name+' 2'),to:path.join(dest,name+' 2','Frames'),frames:path.join(dest,name+' 2','Frames')});
+ assert.equal(movePlan(session,['Frames'],base),null,'already there');
+ assert.throws(()=>movePlan(session,['Frames'],session.folder),/outside the recording/);
+ const flat=createSession(base,{documentId:'d',layerId:'l',name:'Old',width:3,height:3});
+ assert.equal(movePlan(flat,[],dest).frames,path.join(dest,path.basename(flat.folder)));
+});

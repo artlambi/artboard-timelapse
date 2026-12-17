@@ -584,6 +584,7 @@ function menuModel(status){
   {title:'Finish & Create Video',action:'finish'},
   {separator:true},
   {title:'Show Recording Folder',action:'folder'},
+  {title:'Move Recording…',action:'move'},
   {separator:true},
   {title:'Trash Recording…',action:'trash'}
  ];
@@ -974,7 +975,7 @@ function activityMonitor({clock=Date.now}={}){
   idleFor(ms){return !appActive()||clock()-activeAt>=ms;}
  };
 }
-function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,onTrash=()=>{},clock=Date.now,isIdle=()=>true}){
+function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,onTrash=()=>{},onMove=()=>{},clock=Date.now,isIdle=()=>true}){
  const holder=NSView.alloc().initWithFrame(NSMakeRect(0,0,INDICATOR.light,PILL_HEIGHT));
  holder.setIdentifier('timelapse-indicator');holder.setAutoresizingMask(1|4|8);holder.setHidden(true);
  // The invisible panel over the indicator: transparent buttons in the same places take the pointer and
@@ -1053,7 +1054,7 @@ function recordingIndicator({getWindow,onToggle,onFinish,onShowFolder,onTrash=()
    close(){hide();tipPanel.close();}
   };
  }
- function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();if(action==='trash')onTrash();}
+ function run(action){if(action==='toggle')onToggle();if(action==='finish')onFinish();if(action==='folder')onShowFolder();if(action==='trash')onTrash();if(action==='move')onMove();}
  // A click hides the tooltip, like Sketch's; it comes back only after the pointer leaves and returns.
  const doToggle=()=>{tip.dismiss();if(status&&!closed)onToggle();},doStop=()=>{tip.dismiss();if(status&&!closed)onFinish();};
  toggleButton.setCOSJSTargetFunction(doToggle);shields.toggle.button.setCOSJSTargetFunction(doToggle);
