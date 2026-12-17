@@ -1,3 +1,0 @@
-function panels(){return Array.from(NSApplication.sharedApplication().windows()).filter(w=>String(w.title())==='Artboard Time-lapse');}
-function inspect(){console.log(JSON.stringify(panels().map(w=>({number:Number(w.windowNumber()),visible:!!w.isVisible(),class:String(w.class()),labels:Array.from(w.contentView().subviews()).map(v=>v.respondsToSelector('stringValue')?String(v.stringValue()):v.respondsToSelector('title')?String(v.title()):String(v.class()))}))));}
-function clear(){const found=panels();found.forEach(w=>{w.orderOut(null);w.close();});console.log('Closed '+found.length+' time-lapse panels.');}
