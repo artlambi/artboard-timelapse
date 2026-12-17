@@ -4,7 +4,9 @@
   "version": "0.6.2",
   "disableCocoaScriptPreprocessor": true,
   "description": "Record an artboard’s progress and export a local time-lapse.",
-  "author": "Artboard Time-lapse",
+  "author": "@artlambi",
+  "homepage": "https://github.com/artlambi/artboard-timelapse",
+  "appcast": "https://raw.githubusercontent.com/artlambi/artboard-timelapse/main/.appcast.xml",
   "compatibleVersion": "2026.3",
   "commands": [
     {

@@ -77,7 +77,7 @@ Automatic following applies to any same-sized artboard you edit in the original 
 
 ## Installation
 
-The plugin is supplied as `Artboard Time-lapse.zip`. Unzip it and double-click `Artboard Time-lapse.sketchplugin`. Sketch copies it into its Plugins folder. To update an installed version, open the new bundle and replace the previous copy when prompted.
+Download `Artboard.Time-lapse.sketchplugin.zip` from the [latest release](https://github.com/artlambi/artboard-timelapse/releases/latest). Unzip it and double-click `Artboard Time-lapse.sketchplugin`. Sketch copies it into its Plugins folder, and offers updates when a new version is released.
 
 Tested with Sketch **2026.3.1** on this Mac. Videos are made by macOS's own video encoder, through a small program inside the plugin (`Contents/Resources/timelapse-encoder`, built from `native/encoder.swift` for Apple silicon and Intel), so nothing else needs installing. The encoder isn't notarized by Apple, so when the plugin arrives as a download, macOS would refuse to run it; the plugin clears the "downloaded from the internet" flag on that one bundled file right before running it, and touches nothing else. The plugin does not download anything or upload artwork.
 
@@ -106,7 +106,7 @@ Choose **Plugins → Manage Plugins…**, select **Artboard Time-lapse**, then u
 
 ## Source
 
-`Artboard Time-lapse Source.zip` contains the source, tests, dependency lockfile, and build script. Unzip in its own folder, run `npm ci`, then `npm test` and `npm run build`. The build script writes the plugin into the `outputs` directory two levels above the source folder, matching the supplied workspace layout; adjust its output path if building elsewhere.
+See [Build from source](../README.md#build-from-source) in the README.
 
 ## Preview
 
